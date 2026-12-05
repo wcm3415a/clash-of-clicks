@@ -111,6 +111,7 @@ class ClickEconomy(metaclass=Singleton):
         self._last_error: str = ""
         self._resources_state_o: str = ""
         self._validated_action_o: str = ""
+        self._paused: bool = False
 
     # --- Properties ---
     @property
@@ -120,6 +121,11 @@ class ClickEconomy(metaclass=Singleton):
     @property
     def player_id(self) -> int:
         return self._player_id
+
+    @property
+    def paused(self) -> bool:
+        with self._lock:
+            return self._paused
 
     @property
     def resources_state_o(self) -> str:
@@ -241,6 +247,8 @@ class ClickEconomy(metaclass=Singleton):
 
     def timer_timeout(self) -> None:
         with self._lock:
+            if self._paused:
+                return
             dt_sec = self._economy_tick_ms / 1000.0
             changed = False
 
@@ -496,6 +504,10 @@ class ClickEconomy(metaclass=Singleton):
             self._xp += xp_bonus
             self.publish_resources_state()
             return True
+
+    def on_game_paused(self, paused: Any) -> None:
+        with self._lock:
+            self._paused = bool(paused)
 
     def on_reset_game(self) -> None:
         with self._lock:

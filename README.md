@@ -36,7 +36,13 @@ Option de difficulté IA (`easy`, `medium`, `hard`, défaut `medium`) :
 ./scripts/launch_1v1.sh --device en0 --port 5670
 ```
 
-Options communes aux deux scripts :
+### Mode 2 Joueurs en Réseau LAN (2 PC distincts)
+Sur le **PC 1** (avec Whiteboard, `GameEngineAgent`, `CentralDisplayAgent` et poste P1), puis sur le **PC 2** (même réseau local, port `5670`) pour lancer uniquement `ClickEconomyAgent_P2` et `InputControllerAgent_P2` :
+```bash
+./scripts/launch_p2_remote.sh --device en0 --port 5670
+```
+
+Options communes aux scripts :
 * `-d, --device <iface>` : interface réseau Ingescape (défaut : `en0`).
 * `-p, --port <port>` : port d'autodiscovery Ingescape (défaut : `5670`).
 * `--no-auto-map` : désactive l'auto-câblage Python (à utiliser si les liens sont déployés via **Ingescape Circle**).
@@ -91,12 +97,15 @@ python3 agents/input_controller/main.py --port 5670 --device <iface> --player 1 
 
 ---
 
-## 5. Contrôles Joueur & Fin de Partie
+## 5. Contrôles Joueur, Village & Fin de Partie
 
+* **Écran d'accueil :** choix entre **1 Joueur (vs IA — Facile/Moyen/Difficile)** et **2 Joueurs (Réseau LAN — port 5670)** avec rappel de la commande PC 2 (`./scripts/launch_p2_remote.sh`).
+* **Mon Village :** vue évolutive de l'HDV (Âge 1 → 4) et des 6 bâtiments de farm/mines achetés qui apparaissent et s'améliorent visuellement avec leur niveau.
 * **Clic sur le coffre** ou `Espace` : récolter de l'Or manuellement (`click_farm`).
 * **Touches `1` / `2` / `3`** : recruter une des 3 troupes de l'onglet d'Âge sélectionné.
 * **Touche `U`** : passer à l'Âge supérieur (Âge 1 → 4).
 * **Touche `S`** : déclencher le Sort ultime de l'Âge courant lorsque la jauge atteint 100 %.
+* **Touche `M` ou bouton `[M] Son / Muet`** : activer ou couper la musique de fond épique générée procéduralement.
 * **Bouton `Reset` / Fin de partie (`[R] Rejouer (Reset)`)** : lorsque les PV d'un HDV tombent à 0, les écrans joueurs et le Whiteboard affichent les statistiques complètes du match (**temps écoulé**, **clics effectués**, **troupes déployées**, **âge atteint**). Un clic sur **Rejouer** (ou touche `R`) émet `reset_game` et réinitialise proprement tous les agents.
 
 ---

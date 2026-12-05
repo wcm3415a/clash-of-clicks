@@ -78,6 +78,7 @@ Tous les agents doivent respecter strictement ces noms de canaux, types Ingescap
 ```json
 {
   "match_status": "waiting | running | p1_win | p2_win",
+  "paused": false,
   "elapsed_sec": 142,
   "bases": {
     "p1": { "hp": 850, "max_hp": 1000, "age": 2, "turrets": ["archer_tower"] },
@@ -97,6 +98,11 @@ Tous les agents doivent respecter strictement ces noms de canaux, types Ingescap
 * **Émetteur :** `InputControllerAgent_P1` / `_P2` (ou Ingescape Circle)
 * **Destinataire :** `GameEngineAgent`, `ClickEconomyAgent_P1` / `_P2`, `CentralDisplayAgent`
 * **Rôle :** Réinitialise proprement une nouvelle partie sur tous les agents.
+
+### `game_paused` (`BOOL_T`)
+* **Émetteur :** `InputControllerAgent_P1` / `_P2`
+* **Destinataire :** `GameEngineAgent`, `ClickEconomyAgent_P1` / `_P2`, `EnemyAIAgent`
+* **Rôle :** Met en pause (`True`) ou reprend (`False`) la simulation, le farm passif et l'IA lorsque l'écran d'accueil/menu est affiché.
 
 ---
 

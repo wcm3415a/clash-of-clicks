@@ -4,43 +4,48 @@
 #
 #  ui.py
 #  InputController
-#  Clash of Clicks — Phase 3 (Interface Joueur Pygame complète)
+#  Clash of Clicks — Interface Joueur Pygame complète (Polish UX & Gameplay)
 #
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pygame
 
+from audio import EpicMusicPlayer
+
 if TYPE_CHECKING:
     from InputController import InputController
 
-WIDTH = 1220
-HEIGHT = 820
+WIDTH = 1280
+HEIGHT = 880
 FPS = 60
 
-# Palette sombre thème Clash / Or
-BG = (22, 26, 36)
-PANEL = (32, 38, 52)
-CARD = (42, 49, 68)
-CARD_HOVER = (54, 63, 86)
-BORDER = (72, 82, 108)
-GOLD = (245, 196, 66)
-GOLD_DARK = (176, 126, 28)
+# Palette médiévale épique cohérente (Ardoise sombre / Or royal / Émeraude)
+BG = (15, 20, 30)
+PANEL = (24, 31, 46)
+PANEL_ALT = (30, 38, 56)
+CARD = (37, 46, 68)
+CARD_HOVER = (51, 63, 92)
+BORDER = (72, 86, 118)
+BORDER_BRIGHT = (108, 128, 172)
+GOLD = (247, 201, 72)
+GOLD_DARK = (182, 132, 30)
 WOOD = (128, 76, 38)
-WOOD_LIGHT = (158, 98, 52)
-BLUE_XP = (79, 172, 254)
+WOOD_LIGHT = (164, 102, 54)
+BLUE_XP = (86, 182, 255)
 P1_BLUE = (66, 165, 245)
 P2_RED = (239, 83, 80)
-GREEN_OK = (67, 181, 129)
-AMBER_WAIT = (245, 166, 35)
+GREEN_OK = (67, 191, 135)
+AMBER_WAIT = (245, 170, 40)
 RED_ERR = (235, 87, 87)
-PURPLE_SPELL = (165, 94, 234)
-LOCKED = (62, 68, 84)
-TEXT = (240, 244, 252)
-MUTED = (160, 170, 190)
+PURPLE_SPELL = (171, 104, 240)
+LOCKED = (46, 52, 68)
+TEXT = (242, 246, 255)
+MUTED = (158, 170, 194)
 
 
 @dataclass
@@ -75,10 +80,23 @@ def _hex_to_rgb(
 
 
 class ClickerUI:
-    """Interface Pygame complète : Mini-map, Clicker, 4 Âges, Sorts, Tourelles, 12 Unités."""
+    """Interface Pygame complète : Accueil 1J/2J, Mon Village, Mini-map, Clicker & Boutique."""
 
-    def __init__(self, agent: InputController) -> None:
+    def __init__(
+        self,
+        agent: InputController,
+        show_menu: bool = False,
+        port: int = 5670,
+        device: str = "en0",
+        enable_audio: bool | None = None,
+    ) -> None:
         self._agent = agent
+        self._show_menu = bool(show_menu)
+        self._port = int(port)
+        self._device = str(device)
+        self._selected_mode = "solo" if self._agent.player_id == 1 else "lan"
+        self._selected_difficulty = "medium"
+
         pygame.init()
         pygame.font.init()
 
@@ -89,15 +107,21 @@ class ClickerUI:
         self.clock = pygame.time.Clock()
         self.running = True
 
-        self._font_title = pygame.font.SysFont("sans", 22, bold=True)
-        self._font_heading = pygame.font.SysFont("sans", 17, bold=True)
-        self._font_body = pygame.font.SysFont("sans", 14)
+        self._font_title = pygame.font.SysFont("sans", 24, bold=True)
+        self._font_heading = pygame.font.SysFont("sans", 16, bold=True)
+        self._font_body = pygame.font.SysFont("sans", 14, bold=False)
+        self._font_body_bold = pygame.font.SysFont("sans", 14, bold=True)
         self._font_small = pygame.font.SysFont("sans", 12)
-        self._font_big_stat = pygame.font.SysFont("sans", 24, bold=True)
+        self._font_tiny = pygame.font.SysFont("sans", 11)
+        self._font_big_stat = pygame.font.SysFont("sans", 22, bold=True)
 
+        self._music = EpicMusicPlayer(enabled=enable_audio)
+        self._music.start()
+
+        self._anim_time = 0.0
         self._chest_pulse = 0.0
         self._particles: list[FloatingText] = []
-        self._last_click_pos: tuple[int, int] = (220, 290)
+        self._last_click_pos: tuple[int, int] = (222, 274)
 
         self._selected_troop_age: int = 1
         self._last_known_age: int = 1
@@ -107,7 +131,10 @@ class ClickerUI:
         self.minimap_rect = pygame.Rect(0, 0, 0, 0)
         self.chest_rect = pygame.Rect(0, 0, 0, 0)
         self.reset_rect = pygame.Rect(0, 0, 0, 0)
-        self.play_again_rect = pygame.Rect(WIDTH // 2 - 120, HEIGHT // 2 + 115, 240, 48)
+        self.mute_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_btn_rect = pygame.Rect(0, 0, 0, 0)
+        self.village_rect = pygame.Rect(0, 0, 0, 0)
+        self.play_again_rect = pygame.Rect(WIDTH // 2 - 125, HEIGHT // 2 + 125, 250, 48)
         self.age_upgrade_rect = pygame.Rect(0, 0, 0, 0)
         self.spell_rect = pygame.Rect(0, 0, 0, 0)
         self.troop_age_tabs: list[tuple[pygame.Rect, int]] = []
@@ -115,74 +142,122 @@ class ClickerUI:
         self.shop_buttons: list[tuple[pygame.Rect, str, str]] = []
         self.turret_slot_buttons: list[tuple[pygame.Rect, int]] = []
         self.turret_buy_buttons: list[tuple[pygame.Rect, str]] = []
+
+        self.menu_difficulty_buttons: list[tuple[pygame.Rect, str]] = []
+        self.menu_solo_btn_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_lan_btn_rect = pygame.Rect(0, 0, 0, 0)
         self._build_layout()
 
+    @property
+    def show_menu(self) -> bool:
+        return self._show_menu
+
+    @property
+    def selected_mode(self) -> str:
+        return self._selected_mode
+
+    @property
+    def selected_difficulty(self) -> str:
+        return self._selected_difficulty
+
+    @property
+    def is_muted(self) -> bool:
+        return self._music.muted
+
     def _build_layout(self) -> None:
-        self.reset_rect = pygame.Rect(WIDTH - 116, 18, 92, 38)
-        self.minimap_rect = pygame.Rect(16, 84, WIDTH - 32, 76)
+        self.mute_rect = pygame.Rect(WIDTH - 314, 21, 96, 38)
+        self.menu_btn_rect = pygame.Rect(WIDTH - 210, 21, 88, 38)
+        self.reset_rect = pygame.Rect(WIDTH - 114, 21, 92, 38)
+        self.minimap_rect = pygame.Rect(16, 82, WIDTH - 32, 74)
 
-        # Colonne gauche (x: 16..426, y: 168..766)
-        self.chest_rect = pygame.Rect(120, 212, 200, 130)
-        self.age_upgrade_rect = pygame.Rect(30, 402, 184, 62)
-        self.spell_rect = pygame.Rect(226, 402, 186, 62)
+        # Colonne gauche (x: 16..428, y: 164..828)
+        self.chest_rect = pygame.Rect(122, 208, 200, 126)
+        self.age_upgrade_rect = pygame.Rect(30, 394, 184, 62)
+        self.spell_rect = pygame.Rect(226, 394, 186, 62)
 
-        # Onglets d'âges pour les unités (1..4)
         self.troop_age_tabs.clear()
         for idx in range(4):
-            tab_rect = pygame.Rect(236 + idx * 44, 478, 40, 24)
+            tab_rect = pygame.Rect(236 + idx * 44, 472, 40, 24)
             self.troop_age_tabs.append((tab_rect, idx + 1))
 
         self._rebuild_troop_buttons(self._selected_troop_age)
 
-        # Colonne droite (x: 438..1204, y: 168..766)
+        # Colonne droite (x: 442..1264, y: 164..828)
+        self.village_rect = pygame.Rect(456, 174, 794, 152)
+
         self.shop_buttons.clear()
-        col_x = 454
-        card_w = 362
+        col_x = 456
+        card_w = 390
         gap_x = 14
-        gap_y = 8
 
         # 1. Améliorations de clic (2x2)
-        upgrade_y_start = 204
+        upgrade_y_start = 362
         for idx, cfg in enumerate(self._agent.click_upgrades_config):
             col = idx % 2
             row = idx // 2
             rect = pygame.Rect(
                 col_x + col * (card_w + gap_x),
-                upgrade_y_start + row * (76 + gap_y),
+                upgrade_y_start + row * 72,
                 card_w,
-                76,
+                64,
             )
             self.shop_buttons.append((rect, "click_upgrade", str(cfg["id"])))
 
         # 2. Bâtiments de farm passif (2x3)
-        building_y_start = 400
+        building_y_start = 532
         for idx, cfg in enumerate(self._agent.farm_buildings_config):
             col = idx % 2
             row = idx // 2
             rect = pygame.Rect(
                 col_x + col * (card_w + gap_x),
-                building_y_start + row * (64 + gap_y),
+                building_y_start + row * 58,
                 card_w,
-                64,
+                52,
             )
             self.shop_buttons.append((rect, "building", str(cfg["id"])))
 
         # 3. Tourelles défensives : 3 slots + 4 boutons d'achat
         self.turret_slot_buttons.clear()
         for slot_idx in range(3):
-            s_rect = pygame.Rect(col_x + slot_idx * 248, 640, 240, 42)
+            s_rect = pygame.Rect(col_x + slot_idx * 268, 730, 258, 36)
             self.turret_slot_buttons.append((s_rect, slot_idx))
 
         self.turret_buy_buttons.clear()
         for idx, cfg in enumerate(self._agent.turrets_config[:4]):
-            b_rect = pygame.Rect(col_x + idx * 186, 690, 178, 64)
+            b_rect = pygame.Rect(col_x + idx * 201, 772, 191, 50)
             self.turret_buy_buttons.append((b_rect, str(cfg["id"])))
+
+        # Menu d'accueil 1J / 2J LAN
+        card_w_menu = 486
+        card_h_menu = 420
+        left_card_x = WIDTH // 2 - card_w_menu - 22
+        right_card_x = WIDTH // 2 + 22
+        cards_y = 225
+
+        self.menu_difficulty_buttons.clear()
+        diff_w = 136
+        diff_gap = 12
+        for idx, diff in enumerate(("easy", "medium", "hard")):
+            d_rect = pygame.Rect(
+                left_card_x + 28 + idx * (diff_w + diff_gap),
+                cards_y + 130,
+                diff_w,
+                58,
+            )
+            self.menu_difficulty_buttons.append((d_rect, diff))
+
+        self.menu_solo_btn_rect = pygame.Rect(
+            left_card_x + 28, cards_y + card_h_menu - 76, card_w_menu - 56, 52
+        )
+        self.menu_lan_btn_rect = pygame.Rect(
+            right_card_x + 28, cards_y + card_h_menu - 76, card_w_menu - 56, 52
+        )
 
     def _rebuild_troop_buttons(self, age_level: int) -> None:
         self.troop_buttons.clear()
-        troop_y_start = 514
-        troop_h = 68
-        troop_gap = 10
+        troop_y_start = 508
+        troop_h = 72
+        troop_gap = 12
         units = self._agent.get_units_for_age(age_level)
         for idx, cfg in enumerate(units[:3]):
             rect = pygame.Rect(
@@ -207,10 +282,8 @@ class ClickerUI:
             return
         current_age = int(state.get("age", 1))
         if current_age < self._last_known_age:
-            # Reset détecté
             self._reset_ui_state()
         elif current_age > self._last_known_age:
-            # Passage à l'âge supérieur : bascule sur les nouvelles troupes
             self._selected_troop_age = current_age
             self._rebuild_troop_buttons(current_age)
         self._last_known_age = current_age
@@ -233,6 +306,25 @@ class ClickerUI:
         )
 
     def handle_click(self, pos: tuple[int, int]) -> str | None:
+        if self.mute_rect.collidepoint(pos):
+            self._music.toggle_mute()
+            return "toggle_mute"
+
+        if self._show_menu:
+            for d_rect, diff in self.menu_difficulty_buttons:
+                if d_rect.collidepoint(pos):
+                    self._selected_difficulty = diff
+                    return f"menu:difficulty:{diff}"
+            if self.menu_solo_btn_rect.collidepoint(pos):
+                self._selected_mode = "solo"
+                self._show_menu = False
+                return f"menu:start_solo:{self._selected_difficulty}"
+            if self.menu_lan_btn_rect.collidepoint(pos):
+                self._selected_mode = "lan"
+                self._show_menu = False
+                return "menu:start_lan"
+            return None
+
         state = self._agent.get_resources_state()
         self._sync_age_selection(state)
         summary = self._agent.get_match_summary()
@@ -242,6 +334,10 @@ class ClickerUI:
             self._seen_reset_gen = self._agent.reset_generation
             self._reset_ui_state()
             return "reset_game"
+
+        if self.menu_btn_rect.collidepoint(pos):
+            self._show_menu = True
+            return "open_menu"
 
         if self.chest_rect.collidepoint(pos):
             self._agent.emit_click_farm()
@@ -309,6 +405,11 @@ class ClickerUI:
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     self.running = False
+                elif event.key == pygame.K_m:
+                    self._music.toggle_mute()
+                elif self._show_menu:
+                    if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                        self._show_menu = False
                 elif event.key == pygame.K_SPACE:
                     self._agent.emit_click_farm()
                     self._trigger_click_feedback(self.chest_rect.center)
@@ -333,6 +434,7 @@ class ClickerUI:
                 self.handle_click(event.pos)
 
     def update(self, dt: float) -> None:
+        self._anim_time += dt
         state = self._agent.get_resources_state()
         self._sync_age_selection(state)
 
@@ -347,23 +449,53 @@ class ClickerUI:
                 alive.append(p)
         self._particles = alive
 
+    @staticmethod
+    def _draw_panel(
+        surface: pygame.Surface,
+        rect: pygame.Rect,
+        bg: tuple[int, int, int] = PANEL,
+        border: tuple[int, int, int] = BORDER,
+        radius: int = 12,
+        border_width: int = 1,
+    ) -> None:
+        shadow = rect.move(0, 3)
+        pygame.draw.rect(surface, (8, 11, 18), shadow, border_radius=radius)
+        pygame.draw.rect(surface, bg, rect, border_radius=radius)
+        pygame.draw.rect(surface, border, rect, width=border_width, border_radius=radius)
+
+    def _draw_speaker_icon(self, cx: int, cy: int, muted: bool, color: tuple[int, int, int]) -> None:
+        pts = [(cx - 7, cy - 3), (cx - 3, cy - 3), (cx + 2, cy - 7), (cx + 2, cy + 7), (cx - 3, cy + 3), (cx - 7, cy + 3)]
+        pygame.draw.polygon(self.screen, color, pts)
+        if muted:
+            pygame.draw.line(self.screen, RED_ERR, (cx + 4, cy - 5), (cx + 10, cy + 5), 2)
+            pygame.draw.line(self.screen, RED_ERR, (cx + 4, cy + 5), (cx + 10, cy - 5), 2)
+        else:
+            pygame.draw.arc(self.screen, color, pygame.Rect(cx + 1, cy - 5, 7, 10), -0.9, 0.9, 2)
+            pygame.draw.arc(self.screen, color, pygame.Rect(cx + 3, cy - 8, 10, 16), -0.9, 0.9, 2)
+
     def _draw_header(self, state: dict[str, Any]) -> None:
-        header_rect = pygame.Rect(16, 10, WIDTH - 32, 66)
-        pygame.draw.rect(self.screen, PANEL, header_rect, border_radius=12)
-        pygame.draw.rect(self.screen, BORDER, header_rect, width=1, border_radius=12)
+        header_rect = pygame.Rect(16, 10, WIDTH - 32, 64)
+        self._draw_panel(self.screen, header_rect, PANEL, BORDER, radius=12)
 
         age_num = int(state.get("age", 1))
         age_name = self._agent.get_age_name(age_num)
-        badge_rect = pygame.Rect(28, 17, 194, 52)
-        pygame.draw.rect(self.screen, CARD, badge_rect, border_radius=8)
+        badge_rect = pygame.Rect(26, 16, 206, 52)
+        pygame.draw.rect(self.screen, CARD, badge_rect, border_radius=9)
+        pygame.draw.rect(
+            self.screen,
+            P1_BLUE if self._agent.player_id == 1 else P2_RED,
+            badge_rect,
+            width=1,
+            border_radius=9,
+        )
         p_surf = self._font_heading.render(
             f"JOUEUR {self._agent.player_id}", True, GOLD
         )
         age_surf = self._font_small.render(
             f"Âge {age_num} — {age_name}", True, TEXT
         )
-        self.screen.blit(p_surf, (40, 22))
-        self.screen.blit(age_surf, (40, 45))
+        self.screen.blit(p_surf, (38, 21))
+        self.screen.blit(age_surf, (38, 44))
 
         gold_val = _fmt_number(state.get("gold", 0))
         gps_val = _fmt_number(state.get("gold_per_sec", 0.0))
@@ -371,35 +503,68 @@ class ClickerUI:
         gpc_val = _fmt_number(state.get("gold_per_click", 1))
 
         stats = [
-            ("OR", f"{gold_val}", GOLD, 250),
-            ("OR / SEC", f"+{gps_val}/s", GREEN_OK, 440),
-            ("OR / CLIC", f"+{gpc_val}", GOLD_DARK, 630),
-            ("XP", f"{xp_val}", BLUE_XP, 810),
+            ("OR", f"{gold_val}", GOLD, 246),
+            ("OR / SEC", f"+{gps_val}/s", GREEN_OK, 408),
+            ("OR / CLIC", f"+{gpc_val}", AMBER_WAIT, 566),
+            ("XP", f"{xp_val}", BLUE_XP, 706),
         ]
         for label, value_str, color, x_pos in stats:
-            lbl_s = self._font_small.render(label, True, MUTED)
+            lbl_s = self._font_tiny.render(label, True, MUTED)
             val_s = self._font_big_stat.render(value_str, True, color)
-            self.screen.blit(lbl_s, (x_pos, 18))
-            self.screen.blit(val_s, (x_pos, 37))
+            self.screen.blit(lbl_s, (x_pos, 17))
+            self.screen.blit(val_s, (x_pos, 34))
 
+        # Pill Mode + Statut Économie
         connected = self._agent.economy_connected
         dot_color = GREEN_OK if connected else AMBER_WAIT
-        status_label = "Éco OK" if connected else "Attente..."
-        pygame.draw.circle(self.screen, dot_color, (985, 43), 6)
-        conn_s = self._font_small.render(status_label, True, MUTED)
-        self.screen.blit(conn_s, (998, 35))
+        diff_fr = {"easy": "Facile", "medium": "Moyen", "hard": "Difficile"}.get(
+            self._selected_difficulty, "Moyen"
+        )
+        mode_lbl = f"1J ({diff_fr})" if self._selected_mode == "solo" else "2J LAN"
+        pill = pygame.Rect(834, 21, 122, 38)
+        pygame.draw.rect(self.screen, CARD, pill, border_radius=8)
+        pygame.draw.rect(self.screen, BORDER, pill, width=1, border_radius=8)
+        pygame.draw.circle(self.screen, dot_color, (847, 33), 5)
+        conn_s = self._font_tiny.render("Éco OK" if connected else "Attente", True, MUTED)
+        mode_s = self._font_small.render(mode_lbl, True, GOLD)
+        self.screen.blit(conn_s, (857, 25))
+        self.screen.blit(mode_s, (844, 41))
 
-        hover_reset = self.reset_rect.collidepoint(pygame.mouse.get_pos())
-        reset_bg = (165, 58, 58) if hover_reset else (130, 46, 46)
+        mouse_pos = pygame.mouse.get_pos()
+
+        # Bouton Mute [M]
+        muted = self._music.muted
+        hover_mute = self.mute_rect.collidepoint(mouse_pos)
+        mute_bg = CARD_HOVER if hover_mute else CARD
+        mute_bd = RED_ERR if muted else GREEN_OK
+        pygame.draw.rect(self.screen, mute_bg, self.mute_rect, border_radius=8)
+        pygame.draw.rect(self.screen, mute_bd, self.mute_rect, width=1, border_radius=8)
+        self._draw_speaker_icon(
+            self.mute_rect.x + 17, self.mute_rect.centery, muted, TEXT if not muted else MUTED
+        )
+        mute_txt = self._font_small.render("[M] " + ("Muet" if muted else "Son"), True, TEXT)
+        self.screen.blit(mute_txt, (self.mute_rect.x + 33, self.mute_rect.y + 11))
+
+        # Bouton Menu
+        hover_menu = self.menu_btn_rect.collidepoint(mouse_pos)
+        pygame.draw.rect(
+            self.screen, CARD_HOVER if hover_menu else CARD, self.menu_btn_rect, border_radius=8
+        )
+        pygame.draw.rect(self.screen, BORDER_BRIGHT, self.menu_btn_rect, width=1, border_radius=8)
+        menu_s = self._font_body_bold.render("Menu", True, TEXT)
+        self.screen.blit(menu_s, menu_s.get_rect(center=self.menu_btn_rect.center))
+
+        # Bouton Reset
+        hover_reset = self.reset_rect.collidepoint(mouse_pos)
+        reset_bg = (168, 56, 56) if hover_reset else (130, 44, 44)
         pygame.draw.rect(self.screen, reset_bg, self.reset_rect, border_radius=8)
         pygame.draw.rect(self.screen, RED_ERR, self.reset_rect, width=1, border_radius=8)
-        reset_s = self._font_body.render("Reset", True, TEXT)
+        reset_s = self._font_body_bold.render("Reset", True, TEXT)
         self.screen.blit(reset_s, reset_s.get_rect(center=self.reset_rect.center))
 
     def _draw_minimap_banner(self, world: dict[str, Any]) -> None:
         rect = self.minimap_rect
-        pygame.draw.rect(self.screen, PANEL, rect, border_radius=12)
-        pygame.draw.rect(self.screen, BORDER, rect, width=1, border_radius=12)
+        self._draw_panel(self.screen, rect, PANEL, BORDER, radius=12)
 
         bases = world.get("bases", {})
         p1 = bases.get("p1", {"hp": 1000, "max_hp": 1000, "age": 1, "turrets": []})
@@ -435,7 +600,7 @@ class ClickerUI:
             st_surf, st_surf.get_rect(center=(rect.centerx, rect.y + 14))
         )
 
-        bar_w = 175
+        bar_w = 190
         bar_h = 12
         p1_hp = max(0, int(p1.get("hp", 1000)))
         p1_max = max(1, int(p1.get("max_hp", 1000)))
@@ -450,7 +615,7 @@ class ClickerUI:
         )
         self.screen.blit(p1_lbl, (rect.x + 16, rect.y + 24))
         p1_bg = pygame.Rect(rect.x + 16, rect.y + 44, bar_w, bar_h)
-        pygame.draw.rect(self.screen, (20, 24, 34), p1_bg, border_radius=4)
+        pygame.draw.rect(self.screen, (18, 22, 32), p1_bg, border_radius=4)
         p1_fill_w = max(0, int(round(bar_w * min(1.0, p1_hp / p1_max))))
         if p1_fill_w > 0:
             pygame.draw.rect(
@@ -462,25 +627,24 @@ class ClickerUI:
         )
         self.screen.blit(p2_lbl, (rect.right - p2_lbl.get_width() - 16, rect.y + 24))
         p2_bg = pygame.Rect(rect.right - bar_w - 16, rect.y + 44, bar_w, bar_h)
-        pygame.draw.rect(self.screen, (20, 24, 34), p2_bg, border_radius=4)
+        pygame.draw.rect(self.screen, (18, 22, 32), p2_bg, border_radius=4)
         p2_fill_w = max(0, int(round(bar_w * min(1.0, p2_hp / p2_max))))
         if p2_fill_w > 0:
             pygame.draw.rect(
                 self.screen, P2_RED, (p2_bg.x, p2_bg.y, p2_fill_w, bar_h), border_radius=4
             )
 
-        track_left = p1_bg.right + 26
-        track_right = p2_bg.left - 26
+        track_left = p1_bg.right + 28
+        track_right = p2_bg.left - 28
         track_w = max(60, track_right - track_left)
         track_y = rect.y + 49
-        track_col = PURPLE_SPELL if active_spells else (52, 60, 80)
+        track_col = PURPLE_SPELL if active_spells else (52, 62, 86)
         track_rect = pygame.Rect(track_left, track_y - 3, track_w, 6)
         pygame.draw.rect(self.screen, track_col, track_rect, border_radius=3)
 
         pygame.draw.circle(self.screen, P1_BLUE, (track_left, track_y), 5)
         pygame.draw.circle(self.screen, P2_RED, (track_right, track_y), 5)
 
-        # Pastilles tourelles près de chaque extrémité
         for idx, _ in enumerate(p1.get("turrets", [])):
             pygame.draw.rect(
                 self.screen, GOLD, pygame.Rect(track_left - 12, track_y - 16 + idx * 6, 6, 4)
@@ -509,17 +673,35 @@ class ClickerUI:
             pygame.draw.circle(self.screen, fill_col, (ux, uy), 5)
             pygame.draw.circle(self.screen, outline_col, (ux, uy), 5, width=2)
 
-    def _draw_left_panel(self, state: dict[str, Any]) -> None:
-        panel_rect = pygame.Rect(16, 168, 410, 598)
-        pygame.draw.rect(self.screen, PANEL, panel_rect, border_radius=12)
-        pygame.draw.rect(self.screen, BORDER, panel_rect, width=1, border_radius=12)
+    def _draw_unit_badge_icon(self, cx: int, cy: int, unit_id: str, swatch: tuple[int, int, int], cfg: dict[str, Any]) -> None:
+        pygame.draw.circle(self.screen, (22, 28, 42), (cx, cy), 15)
+        if unit_id in ("geant", "pekka", "golem", "chevalier", "barbare"):
+            size = 16 if unit_id in ("geant", "pekka", "golem") else 13
+            r = pygame.Rect(cx - size // 2, cy - size // 2, size, size)
+            pygame.draw.rect(self.screen, swatch, r, border_radius=3)
+            pygame.draw.rect(self.screen, TEXT, r, width=1, border_radius=3)
+        elif cfg.get("is_air"):
+            pts = [(cx, cy - 8), (cx + 9, cy + 2), (cx, cy + 6), (cx - 9, cy + 2)]
+            pygame.draw.polygon(self.screen, swatch, pts)
+            pygame.draw.polygon(self.screen, TEXT, pts, width=1)
+        elif float(cfg.get("range", 0.0)) >= 100.0:
+            pts = [(cx, cy - 9), (cx + 8, cy + 6), (cx - 8, cy + 6)]
+            pygame.draw.polygon(self.screen, swatch, pts)
+            pygame.draw.polygon(self.screen, TEXT, pts, width=1)
+        else:
+            pygame.draw.circle(self.screen, swatch, (cx, cy), 8)
+            pygame.draw.circle(self.screen, TEXT, (cx, cy), 8, width=1)
 
-        title_s = self._font_heading.render("Récolte Active", True, TEXT)
-        self.screen.blit(title_s, (30, 178))
+    def _draw_left_panel(self, state: dict[str, Any]) -> None:
+        panel_rect = pygame.Rect(16, 164, 412, 664)
+        self._draw_panel(self.screen, panel_rect, PANEL, BORDER, radius=12)
+
+        title_s = self._font_heading.render("Récolte Active", True, GOLD)
+        self.screen.blit(title_s, (30, 174))
         hint_s = self._font_small.render(
             "Cliquez sur le coffre (ou touche Espace)", True, MUTED
         )
-        self.screen.blit(hint_s, (30, 196))
+        self.screen.blit(hint_s, (30, 192))
 
         mouse_pos = pygame.mouse.get_pos()
         hovered = self.chest_rect.collidepoint(mouse_pos)
@@ -529,10 +711,14 @@ class ClickerUI:
             (6 if hovered else 0) - scale_offset,
         )
 
+        # Halo doux derrière le coffre
+        halo_r = pygame.Rect(draw_rect.x - 10, draw_rect.y - 6, draw_rect.w + 20, draw_rect.h + 12)
+        pygame.draw.ellipse(self.screen, (34, 40, 58), halo_r)
+
         shadow = draw_rect.move(0, 6)
         pygame.draw.ellipse(
             self.screen,
-            (14, 17, 24),
+            (11, 14, 22),
             pygame.Rect(shadow.x + 14, shadow.bottom - 18, shadow.w - 28, 22),
         )
 
@@ -569,13 +755,13 @@ class ClickerUI:
         gpc = state.get("gold_per_click", 1)
         chest_lbl = self._font_heading.render(f"+{gpc} Or / clic", True, GOLD)
         self.screen.blit(
-            chest_lbl, chest_lbl.get_rect(center=(draw_rect.centerx, draw_rect.bottom + 16))
+            chest_lbl, chest_lbl.get_rect(center=(draw_rect.centerx, draw_rect.bottom + 15))
         )
         clicks_s = self._font_small.render(
             f"Clics session : {self._agent.total_clicks}", True, MUTED
         )
         self.screen.blit(
-            clicks_s, clicks_s.get_rect(center=(draw_rect.centerx, draw_rect.bottom + 36))
+            clicks_s, clicks_s.get_rect(center=(draw_rect.centerx, draw_rect.bottom + 34))
         )
 
         # Bouton Passer à l'Âge supérieur
@@ -584,19 +770,21 @@ class ClickerUI:
         current_age = int(state.get("age", 1))
         next_age = self._agent.get_next_age_config(current_age)
         if next_age is None:
-            pygame.draw.rect(self.screen, LOCKED, self.age_upgrade_rect, border_radius=8)
-            pygame.draw.rect(self.screen, GOLD_DARK, self.age_upgrade_rect, width=1, border_radius=8)
-            t1 = self._font_body.render("ÂGE MAXIMUM", True, GOLD)
+            pygame.draw.rect(self.screen, LOCKED, self.age_upgrade_rect, border_radius=9)
+            pygame.draw.rect(self.screen, GOLD_DARK, self.age_upgrade_rect, width=1, border_radius=9)
+            t1 = self._font_body_bold.render("ÂGE MAXIMUM", True, GOLD)
             t2 = self._font_small.render("Forteresse Légendaire", True, MUTED)
         else:
             req_g = int(next_age["upgrade_cost_gold"])
             req_x = int(next_age["upgrade_cost_xp"])
             can_up = gold >= req_g and xp >= req_x
-            bg_age = (CARD_HOVER if self.age_upgrade_rect.collidepoint(mouse_pos) else CARD)
+            bg_age = CARD_HOVER if self.age_upgrade_rect.collidepoint(mouse_pos) else CARD
             bd_age = GREEN_OK if can_up else BORDER
-            pygame.draw.rect(self.screen, bg_age, self.age_upgrade_rect, border_radius=8)
-            pygame.draw.rect(self.screen, bd_age, self.age_upgrade_rect, width=2 if can_up else 1, border_radius=8)
-            t1 = self._font_body.render(f"[U] Âge {next_age['level']}", True, TEXT)
+            pygame.draw.rect(self.screen, bg_age, self.age_upgrade_rect, border_radius=9)
+            pygame.draw.rect(
+                self.screen, bd_age, self.age_upgrade_rect, width=2 if can_up else 1, border_radius=9
+            )
+            t1 = self._font_body_bold.render(f"[U] Âge {next_age['level']}", True, TEXT)
             t2 = self._font_small.render(
                 f"{_fmt_number(req_g)} Or | {req_x} XP",
                 True,
@@ -609,16 +797,18 @@ class ClickerUI:
         spell_cfg = self._agent.get_active_spell(current_age)
         charge = max(0.0, min(1.0, float(state.get("spell_charge", 0.0))))
         ready = charge >= 1.0 - 1e-6 and spell_cfg is not None
-        sp_bg = (68, 42, 102) if ready else CARD
+        sp_bg = (68, 42, 108) if ready else CARD
         sp_bd = PURPLE_SPELL if ready else BORDER
-        pygame.draw.rect(self.screen, sp_bg, self.spell_rect, border_radius=8)
-        pygame.draw.rect(self.screen, sp_bd, self.spell_rect, width=2 if ready else 1, border_radius=8)
+        pygame.draw.rect(self.screen, sp_bg, self.spell_rect, border_radius=9)
+        pygame.draw.rect(self.screen, sp_bd, self.spell_rect, width=2 if ready else 1, border_radius=9)
         sp_name = str(spell_cfg["name"]) if spell_cfg else "Sort"
-        sp_lbl = self._font_body.render(f"[S] {sp_name}", True, TEXT)
+        sp_lbl = self._font_body_bold.render(f"[S] {sp_name}", True, TEXT)
         self.screen.blit(sp_lbl, (self.spell_rect.x + 10, self.spell_rect.y + 8))
 
-        gauge_bg = pygame.Rect(self.spell_rect.x + 10, self.spell_rect.y + 34, self.spell_rect.w - 20, 14)
-        pygame.draw.rect(self.screen, (20, 24, 34), gauge_bg, border_radius=5)
+        gauge_bg = pygame.Rect(
+            self.spell_rect.x + 10, self.spell_rect.y + 34, self.spell_rect.w - 20, 14
+        )
+        pygame.draw.rect(self.screen, (18, 22, 34), gauge_bg, border_radius=5)
         fill_w = int(round(gauge_bg.w * charge))
         if fill_w > 0:
             pygame.draw.rect(
@@ -632,15 +822,15 @@ class ClickerUI:
         self.screen.blit(pct_s, pct_s.get_rect(center=gauge_bg.center))
 
         # Section Recrutement Unités + onglets d'âge
-        pygame.draw.line(self.screen, BORDER, (28, 472), (414, 472), 1)
+        pygame.draw.line(self.screen, BORDER, (28, 464), (414, 464), 1)
         troop_sec = self._font_heading.render("Recrutement Unités", True, P1_BLUE)
-        self.screen.blit(troop_sec, (30, 480))
+        self.screen.blit(troop_sec, (30, 474))
 
         for tab_rect, age_lvl in self.troop_age_tabs:
             unlocked_tab = age_lvl <= current_age
             selected_tab = age_lvl == self._selected_troop_age
             t_bg = P1_BLUE if selected_tab else (CARD if unlocked_tab else LOCKED)
-            t_col = (18, 22, 30) if selected_tab else (TEXT if unlocked_tab else MUTED)
+            t_col = (16, 20, 28) if selected_tab else (TEXT if unlocked_tab else MUTED)
             pygame.draw.rect(self.screen, t_bg, tab_rect, border_radius=6)
             pygame.draw.rect(self.screen, BORDER, tab_rect, width=1, border_radius=6)
             tab_s = self._font_small.render(f"Â{age_lvl}", True, t_col)
@@ -660,21 +850,24 @@ class ClickerUI:
             pygame.draw.rect(self.screen, border, rect, width=2 if affordable else 1, border_radius=10)
 
             swatch = _hex_to_rgb(str(cfg.get("shape_color", "#FFB300")), GOLD)
-            pygame.draw.circle(self.screen, swatch, (rect.x + 22, rect.centery), 10)
-            pygame.draw.circle(self.screen, TEXT, (rect.x + 22, rect.centery), 10, width=1)
+            self._draw_unit_badge_icon(rect.x + 24, rect.centery, unit_id, swatch, cfg)
 
             tags: list[str] = []
             if cfg.get("is_air"):
                 tags.append("Air")
-            if cfg.get("is_healer"):
-                tags.append("Soin")
-            if cfg.get("is_explosive"):
-                tags.append("Expl.")
-            elif float(cfg.get("aoe_radius", 0.0)) > 0.0:
+            elif float(cfg.get("range", 0.0)) >= 100.0:
+                tags.append("Dist.")
+            elif int(cfg.get("hp", 0)) >= 450:
+                tags.append("Tank")
+            elif float(cfg.get("speed", 0.0)) >= 85.0:
+                tags.append("Rapide")
+            else:
+                tags.append("Mêlée")
+            if float(cfg.get("aoe_radius", 0.0)) > 0.0:
                 tags.append("AoE")
-            tag_str = f" ({', '.join(tags)})" if tags else ""
+            tag_str = f" ({', '.join(tags)})"
 
-            name_s = self._font_body.render(
+            name_s = self._font_body_bold.render(
                 f"[{idx + 1}] {cfg.get('name', unit_id)}{tag_str}",
                 True,
                 TEXT if unlocked else MUTED,
@@ -684,30 +877,262 @@ class ClickerUI:
                 True,
                 MUTED,
             )
-            cost_s = self._font_body.render(
+            cost_s = self._font_body_bold.render(
                 f"{_fmt_number(cost)} Or", True, GOLD if affordable else RED_ERR
             )
-            self.screen.blit(name_s, (rect.x + 42, rect.y + 11))
-            self.screen.blit(stats_s, (rect.x + 42, rect.y + 38))
-            self.screen.blit(cost_s, (rect.right - cost_s.get_width() - 12, rect.y + 22))
+            self.screen.blit(name_s, (rect.x + 48, rect.y + 12))
+            self.screen.blit(stats_s, (rect.x + 48, rect.y + 40))
+            self.screen.blit(cost_s, (rect.right - cost_s.get_width() - 14, rect.y + 24))
+
+        # Encart récapitulatif tactique en bas de colonne gauche
+        tip_rect = pygame.Rect(30, 756, 382, 58)
+        pygame.draw.rect(self.screen, PANEL_ALT, tip_rect, border_radius=9)
+        pygame.draw.rect(self.screen, BORDER, tip_rect, width=1, border_radius=9)
+        t_deployed = self._agent.troops_deployed
+        lbl1 = self._font_small.render(
+            f"Armée déployée : {t_deployed} troupes | Âge affiché : Â{self._selected_troop_age}",
+            True,
+            TEXT,
+        )
+        lbl2 = self._font_tiny.render(
+            "Astuce : Les troupes AoE/Distance ciblent aussi les Dragons ennemis.",
+            True,
+            MUTED,
+        )
+        self.screen.blit(lbl1, (tip_rect.x + 12, tip_rect.y + 10))
+        self.screen.blit(lbl2, (tip_rect.x + 12, tip_rect.y + 32))
 
         for p in self._particles:
             p_surf = self._font_heading.render(p.text, True, GOLD)
             self.screen.blit(p_surf, p_surf.get_rect(center=(int(p.x), int(p.y))))
 
+    def _draw_village_diorama(self, state: dict[str, Any]) -> None:
+        v_rect = self.village_rect
+        pygame.draw.rect(self.screen, (18, 26, 40), v_rect, border_radius=11)
+
+        # Ciel & prairie stylisés
+        sky_rect = pygame.Rect(v_rect.x + 2, v_rect.y + 2, v_rect.w - 4, 88)
+        horizon_rect = pygame.Rect(v_rect.x + 2, v_rect.y + 56, v_rect.w - 4, 34)
+        grass_rect = pygame.Rect(v_rect.x + 2, v_rect.y + 88, v_rect.w - 4, v_rect.h - 90)
+        pygame.draw.rect(self.screen, (25, 42, 68), sky_rect, border_top_left_radius=10, border_top_right_radius=10)
+        pygame.draw.rect(self.screen, (36, 58, 92), horizon_rect)
+        pygame.draw.rect(self.screen, (34, 72, 48), grass_rect, border_bottom_left_radius=10, border_bottom_right_radius=10)
+        # Chemin du village
+        pygame.draw.rect(self.screen, (78, 70, 58), pygame.Rect(v_rect.x + 18, v_rect.y + 114, v_rect.w - 36, 10), border_radius=4)
+
+        # Titre & niveau village
+        age_lvl = max(1, min(4, int(state.get("age", 1))))
+        age_name = self._agent.get_age_name(age_lvl)
+        buildings_map = state.get("buildings", {}) if isinstance(state.get("buildings"), dict) else {}
+        total_bld = sum(int(v) for v in buildings_map.values())
+
+        v_title = self._font_heading.render(
+            f"Mon Village — {age_name} (Âge {age_lvl})", True, GOLD
+        )
+        v_sub = self._font_small.render(
+            f"Bâtiments : {total_bld} | Production : +{_fmt_number(state.get('gold_per_sec', 0.0))} Or/s",
+            True,
+            TEXT,
+        )
+        self.screen.blit(v_title, (v_rect.x + 12, v_rect.y + 8))
+        self.screen.blit(v_sub, (v_rect.right - v_sub.get_width() - 12, v_rect.y + 10))
+
+        # 1. Dessin du HDV évolutif à gauche du diorama
+        hdv_x = v_rect.x + 36
+        ground_y = v_rect.y + 116
+        age_cfg = next((a for a in self._agent.ages_config if int(a["level"]) == age_lvl), {})
+        hdv_col = _hex_to_rgb(str(age_cfg.get("theme_color", "#8D6E63")), WOOD_LIGHT)
+        team_col = P1_BLUE if self._agent.player_id == 1 else P2_RED
+
+        if age_lvl == 1:
+            # Campement Primitif : tente/hutte en bois + feu de camp
+            pygame.draw.polygon(
+                self.screen,
+                hdv_col,
+                [(hdv_x, ground_y), (hdv_x + 38, ground_y - 46), (hdv_x + 76, ground_y)],
+            )
+            pygame.draw.polygon(
+                self.screen,
+                GOLD_DARK,
+                [(hdv_x, ground_y), (hdv_x + 38, ground_y - 46), (hdv_x + 76, ground_y)],
+                width=2,
+            )
+            pygame.draw.rect(self.screen, (36, 24, 16), pygame.Rect(hdv_x + 28, ground_y - 22, 20, 22), border_radius=4)
+        else:
+            # Âges 2-4 : château avec remparts, tours, donjon & bannière
+            keep_h = 36 + age_lvl * 8
+            keep_w = 56 + age_lvl * 6
+            # Tours latérales
+            pygame.draw.rect(self.screen, hdv_col, pygame.Rect(hdv_x - 8, ground_y - keep_h - 6, 18, keep_h + 6), border_radius=3)
+            pygame.draw.rect(self.screen, hdv_col, pygame.Rect(hdv_x + keep_w - 10, ground_y - keep_h - 6, 18, keep_h + 6), border_radius=3)
+            # Corps principal
+            pygame.draw.rect(self.screen, hdv_col, pygame.Rect(hdv_x, ground_y - keep_h, keep_w, keep_h), border_radius=4)
+            pygame.draw.rect(self.screen, team_col, pygame.Rect(hdv_x, ground_y - keep_h, keep_w, keep_h), width=2, border_radius=4)
+            # Toit/couronne d'âge
+            roof_col = GOLD if age_lvl >= 3 else (196, 118, 64)
+            pygame.draw.polygon(
+                self.screen,
+                roof_col,
+                [(hdv_x - 4, ground_y - keep_h), (hdv_x + keep_w // 2, ground_y - keep_h - 18), (hdv_x + keep_w + 4, ground_y - keep_h)],
+            )
+            # Porte
+            pygame.draw.rect(self.screen, (22, 26, 36), pygame.Rect(hdv_x + keep_w // 2 - 9, ground_y - 22, 18, 22), border_radius=5)
+
+        # Drapeau équipe au-dessus du HDV
+        flag_x = hdv_x + 36
+        flag_y = ground_y - (52 if age_lvl == 1 else 62 + age_lvl * 7)
+        pygame.draw.line(self.screen, TEXT, (flag_x, flag_y + 14), (flag_x, flag_y - 4), 2)
+        pygame.draw.polygon(self.screen, team_col, [(flag_x, flag_y - 4), (flag_x + 15, flag_y + 1), (flag_x, flag_y + 6)])
+
+        # Tourelles installées sur les créneaux
+        turrets = list(state.get("turrets", []))
+        for t_idx, t_id in enumerate(turrets):
+            if t_id:
+                tx = hdv_x + t_idx * 24
+                ty = ground_y - 16
+                pygame.draw.rect(self.screen, (88, 102, 124), pygame.Rect(tx, ty, 12, 14), border_radius=2)
+                pygame.draw.circle(self.screen, GOLD, (tx + 6, ty), 4)
+
+        hdv_tag = self._font_tiny.render(f"HDV Â{age_lvl}", True, TEXT)
+        self.screen.blit(hdv_tag, (hdv_x + 16, ground_y + 12))
+
+        # 2. Dessin des 6 parcelles de bâtiments de farm / mines
+        farm_list = self._agent.farm_buildings_config
+        slot_start_x = v_rect.x + 160
+        slot_step = 104
+        for idx, cfg in enumerate(farm_list[:6]):
+            b_id = str(cfg["id"])
+            lvl = int(buildings_map.get(b_id, 0))
+            bx = slot_start_x + idx * slot_step
+            cx = bx + 42
+
+            # Socle parcelle
+            plot_rect = pygame.Rect(bx + 6, ground_y - 4, 72, 10)
+            pygame.draw.ellipse(
+                self.screen, (48, 86, 56) if lvl > 0 else (40, 56, 48), plot_rect
+            )
+
+            if lvl <= 0:
+                # Emplacement vide constructible
+                empty_r = pygame.Rect(bx + 16, ground_y - 34, 52, 30)
+                pygame.draw.rect(self.screen, (32, 48, 44), empty_r, width=1, border_radius=6)
+                short_name = str(cfg["name"]).split()[0][:8]
+                s_lbl = self._font_tiny.render(short_name, True, (118, 138, 132))
+                self.screen.blit(s_lbl, s_lbl.get_rect(center=(cx, ground_y - 18)))
+                continue
+
+            # Tier visuel (1 = niv 1-2, 2 = niv 3-5, 3 = niv 6+)
+            tier = 3 if lvl >= 6 else (2 if lvl >= 3 else 1)
+            self._draw_farm_building_sprite(b_id, cx, ground_y, tier)
+
+            # Badge de niveau
+            lvl_bg = pygame.Rect(cx - 16, ground_y + 10, 32, 16)
+            pygame.draw.rect(self.screen, GOLD if tier >= 2 else CARD, lvl_bg, border_radius=5)
+            pygame.draw.rect(self.screen, GOLD_DARK, lvl_bg, width=1, border_radius=5)
+            lvl_s = self._font_tiny.render(
+                f"x{lvl}", True, (18, 22, 30) if tier >= 2 else GOLD
+            )
+            self.screen.blit(lvl_s, lvl_s.get_rect(center=lvl_bg.center))
+
+        pygame.draw.rect(self.screen, BORDER_BRIGHT, v_rect, width=1, border_radius=11)
+
+    def _draw_farm_building_sprite(self, building_id: str, cx: int, ground_y: int, tier: int) -> None:
+        if building_id == "mine_or_1":
+            # Mine d'or avec arche de pierre + rail + tas de pépites (évolue en taille et brillance)
+            w = 46 + tier * 6
+            h = 30 + tier * 5
+            pygame.draw.polygon(
+                self.screen,
+                (108, 114, 128),
+                [(cx - w // 2, ground_y), (cx - w // 3, ground_y - h), (cx + w // 3, ground_y - h), (cx + w // 2, ground_y)],
+            )
+            pygame.draw.rect(self.screen, (26, 28, 36), pygame.Rect(cx - 10, ground_y - 20, 20, 20), border_radius=6)
+            pygame.draw.rect(self.screen, WOOD_LIGHT, pygame.Rect(cx - 13, ground_y - 22, 26, 4))
+            # Pépites d'or animées
+            for off in range(tier):
+                gx = cx - 14 + off * 11
+                pygame.draw.circle(self.screen, GOLD, (gx, ground_y - 4), 4)
+        elif building_id == "ferme_clics":
+            # Moulin de ferme avec pales tournantes
+            h = 34 + tier * 6
+            pygame.draw.polygon(
+                self.screen,
+                (176, 128, 82) if tier == 1 else (210, 158, 86),
+                [(cx - 16, ground_y), (cx - 10, ground_y - h), (cx + 10, ground_y - h), (cx + 16, ground_y)],
+            )
+            pygame.draw.polygon(
+                self.screen,
+                (192, 68, 56) if tier < 3 else GOLD,
+                [(cx - 14, ground_y - h), (cx, ground_y - h - 12), (cx + 14, ground_y - h)],
+            )
+            hub = (cx, ground_y - h + 6)
+            angle = self._anim_time * (1.8 + tier * 0.4)
+            blade_len = 16 + tier * 3
+            for k in range(4):
+                a = angle + k * (math.pi / 2.0)
+                ex = hub[0] + int(round(math.cos(a) * blade_len))
+                ey = hub[1] + int(round(math.sin(a) * blade_len))
+                pygame.draw.line(self.screen, TEXT, hub, (ex, ey), 2)
+            pygame.draw.circle(self.screen, GOLD, hub, 3)
+        elif building_id == "cabane_ouvrier":
+            # Atelier d'ouvrier + cheminée fumante
+            w = 40 + tier * 5
+            h = 26 + tier * 4
+            pygame.draw.rect(self.screen, WOOD_LIGHT, pygame.Rect(cx - w // 2, ground_y - h, w, h), border_radius=3)
+            pygame.draw.polygon(
+                self.screen,
+                (70, 130, 180) if tier >= 2 else (140, 82, 46),
+                [(cx - w // 2 - 4, ground_y - h), (cx, ground_y - h - 14), (cx + w // 2 + 4, ground_y - h)],
+            )
+            # Cheminée + fumée animée
+            pygame.draw.rect(self.screen, (90, 96, 110), pygame.Rect(cx + 8, ground_y - h - 14, 7, 12))
+            puff_y = ground_y - h - 20 - int((self._anim_time * 18) % 12)
+            pygame.draw.circle(self.screen, (200, 210, 224), (cx + 11, puff_y), 3 + tier)
+        elif building_id == "mine_or_avancee":
+            # Carrière industrielle dorée + derrick
+            w = 48 + tier * 5
+            h = 34 + tier * 5
+            pygame.draw.rect(self.screen, (72, 92, 118), pygame.Rect(cx - w // 2, ground_y - h + 10, w, h - 10), border_radius=4)
+            pygame.draw.line(self.screen, GOLD, (cx - 12, ground_y - 10), (cx, ground_y - h - 8), 3)
+            pygame.draw.line(self.screen, GOLD, (cx + 12, ground_y - 10), (cx, ground_y - h - 8), 3)
+            pygame.draw.circle(self.screen, BLUE_XP if tier >= 2 else GOLD, (cx, ground_y - h - 8), 4 + tier)
+        elif building_id == "tresorerie_imperiale":
+            # Palais / coupole impériale dorée
+            w = 48 + tier * 5
+            pygame.draw.rect(self.screen, (118, 128, 152), pygame.Rect(cx - w // 2, ground_y - 28, w, 28), border_radius=3)
+            pygame.draw.ellipse(self.screen, GOLD, pygame.Rect(cx - 18, ground_y - 46 - tier * 3, 36, 26))
+            pygame.draw.rect(self.screen, (220, 230, 245), pygame.Rect(cx - 14, ground_y - 22, 6, 22))
+            pygame.draw.rect(self.screen, (220, 230, 245), pygame.Rect(cx + 8, ground_y - 22, 6, 22))
+        else:
+            # Banque du Clan : coffre-fort royal violet & or
+            w = 50 + tier * 5
+            h = 32 + tier * 4
+            pygame.draw.rect(self.screen, (92, 54, 138), pygame.Rect(cx - w // 2, ground_y - h, w, h), border_radius=6)
+            pygame.draw.rect(self.screen, GOLD, pygame.Rect(cx - w // 2, ground_y - h, w, h), width=2, border_radius=6)
+            pygame.draw.circle(self.screen, GOLD, (cx, ground_y - h // 2), 7 + tier)
+
+        # Étincelle dorée pour les bâtiments haut niveau
+        if tier >= 2:
+            spark_x = cx + int(math.sin(self._anim_time * 3.0) * 14)
+            spark_y = ground_y - 44 - abs(int(math.cos(self._anim_time * 2.5) * 6))
+            pygame.draw.circle(self.screen, GOLD, (spark_x, spark_y), 2)
+
     def _draw_shop_panel(self, state: dict[str, Any]) -> None:
-        panel_rect = pygame.Rect(438, 168, WIDTH - 454, 598)
-        pygame.draw.rect(self.screen, PANEL, panel_rect, border_radius=12)
-        pygame.draw.rect(self.screen, BORDER, panel_rect, width=1, border_radius=12)
+        panel_rect = pygame.Rect(442, 164, WIDTH - 458, 664)
+        self._draw_panel(self.screen, panel_rect, PANEL, BORDER, radius=12)
+
+        self._draw_village_diorama(state)
 
         sec1 = self._font_heading.render("Améliorations de Clic", True, GOLD)
-        self.screen.blit(sec1, (454, 178))
+        self.screen.blit(sec1, (456, 336))
 
         sec2 = self._font_heading.render("Bâtiments de Farm Passif", True, GREEN_OK)
-        self.screen.blit(sec2, (454, 374))
+        self.screen.blit(sec2, (456, 506))
 
-        sec3 = self._font_heading.render("Tourelles Défensives (Cliquer slot occupé = Revendre 50%)", True, P1_BLUE)
-        self.screen.blit(sec3, (454, 616))
+        sec3 = self._font_heading.render(
+            "Tourelles Défensives (Cliquer slot occupé = Revendre 50%)", True, P1_BLUE
+        )
+        self.screen.blit(sec3, (456, 706))
 
         gold = float(state.get("gold", 0))
         current_age = int(state.get("age", 1))
@@ -731,7 +1156,7 @@ class ClickerUI:
 
             if not unlocked:
                 bg = LOCKED
-                border = (85, 92, 110)
+                border = (74, 82, 102)
             elif affordable:
                 bg = CARD_HOVER if hovered else CARD
                 border = GREEN_OK
@@ -740,13 +1165,15 @@ class ClickerUI:
                 border = BORDER
 
             pygame.draw.rect(self.screen, bg, rect, border_radius=8)
-            pygame.draw.rect(self.screen, border, rect, width=2 if affordable else 1, border_radius=8)
+            pygame.draw.rect(
+                self.screen, border, rect, width=2 if affordable else 1, border_radius=8
+            )
 
             name_color = TEXT if unlocked else MUTED
-            name_s = self._font_body.render(str(cfg["name"]), True, name_color)
+            name_s = self._font_body_bold.render(str(cfg["name"]), True, name_color)
             lvl_s = self._font_small.render(f"Niv. {level}", True, MUTED)
-            self.screen.blit(name_s, (rect.x + 12, rect.y + 8))
-            self.screen.blit(lvl_s, (rect.right - lvl_s.get_width() - 12, rect.y + 10))
+            self.screen.blit(name_s, (rect.x + 12, rect.y + 7))
+            self.screen.blit(lvl_s, (rect.right - lvl_s.get_width() - 12, rect.y + 8))
 
             if category == "click_upgrade":
                 bonus_txt = f"+{cfg['gold_per_click_bonus']} Or/clic"
@@ -755,8 +1182,11 @@ class ClickerUI:
                 bonus_txt = f"+{cfg['gold_per_sec']:.0f} Or/s"
                 bonus_col = GREEN_OK
 
-            bonus_s = self._font_small.render(bonus_txt, True, bonus_col if unlocked else MUTED)
-            self.screen.blit(bonus_s, (rect.x + 12, rect.y + 36))
+            bonus_s = self._font_small.render(
+                bonus_txt, True, bonus_col if unlocked else MUTED
+            )
+            sub_y = rect.y + (36 if rect.h >= 60 else 28)
+            self.screen.blit(bonus_s, (rect.x + 12, sub_y))
 
             if not unlocked:
                 cost_txt = f"Âge {age_req} requis"
@@ -767,7 +1197,7 @@ class ClickerUI:
 
             cost_s = self._font_small.render(cost_txt, True, cost_col)
             self.screen.blit(
-                cost_s, (rect.right - cost_s.get_width() - 12, rect.y + 36)
+                cost_s, (rect.right - cost_s.get_width() - 12, sub_y)
             )
 
         # Slots de tourelles (1..3)
@@ -778,7 +1208,7 @@ class ClickerUI:
             is_selected = self._selected_turret_slot == slot_idx
             if not slot_unlocked:
                 s_bg = LOCKED
-                s_bd = (85, 92, 110)
+                s_bd = (74, 82, 102)
                 lbl = f"Slot {slot_idx + 1} (Verrouillé)"
                 col = MUTED
             elif installed_id:
@@ -786,7 +1216,7 @@ class ClickerUI:
                 refund = self._agent.get_turret_sell_refund(installed_id)
                 s_bg = CARD_HOVER if s_rect.collidepoint(mouse_pos) else CARD
                 s_bd = AMBER_WAIT
-                lbl = f"Slot {slot_idx + 1}: {t_cfg.get('name', installed_id)} (Vendre +{refund})"
+                lbl = f"Slot {slot_idx + 1}: {t_cfg.get('name', installed_id)} (+{refund})"
                 col = GOLD
             else:
                 s_bg = CARD_HOVER if (is_selected or s_rect.collidepoint(mouse_pos)) else CARD
@@ -795,7 +1225,9 @@ class ClickerUI:
                 col = TEXT
 
             pygame.draw.rect(self.screen, s_bg, s_rect, border_radius=8)
-            pygame.draw.rect(self.screen, s_bd, s_rect, width=2 if is_selected else 1, border_radius=8)
+            pygame.draw.rect(
+                self.screen, s_bd, s_rect, width=2 if is_selected else 1, border_radius=8
+            )
             s_txt = self._font_small.render(lbl, True, col)
             self.screen.blit(s_txt, s_txt.get_rect(center=s_rect.center))
 
@@ -814,18 +1246,19 @@ class ClickerUI:
             pygame.draw.rect(self.screen, bg, b_rect, border_radius=8)
             pygame.draw.rect(self.screen, bd, b_rect, width=2 if affordable else 1, border_radius=8)
 
-            t_name = self._font_body.render(str(cfg.get("name", turret_id)), True, TEXT if unlocked else MUTED)
-            self.screen.blit(t_name, (b_rect.x + 8, b_rect.y + 8))
+            t_name = self._font_body_bold.render(
+                str(cfg.get("name", turret_id)), True, TEXT if unlocked else MUTED
+            )
+            self.screen.blit(t_name, (b_rect.x + 10, b_rect.y + 6))
 
             sub_txt = f"Âge {age_req} requis" if not unlocked else f"{_fmt_number(cost)} Or"
             sub_col = RED_ERR if (not unlocked or gold < cost) else GOLD
             t_cost = self._font_small.render(sub_txt, True, sub_col)
-            self.screen.blit(t_cost, (b_rect.x + 8, b_rect.y + 36))
+            self.screen.blit(t_cost, (b_rect.x + 10, b_rect.y + 27))
 
     def _draw_footer(self, state: dict[str, Any]) -> None:
-        footer_rect = pygame.Rect(16, 774, WIDTH - 32, 36)
-        pygame.draw.rect(self.screen, PANEL, footer_rect, border_radius=8)
-        pygame.draw.rect(self.screen, BORDER, footer_rect, width=1, border_radius=8)
+        footer_rect = pygame.Rect(16, 836, WIDTH - 32, 34)
+        self._draw_panel(self.screen, footer_rect, PANEL, BORDER, radius=8)
 
         last_err = str(state.get("last_error", "")).strip()
         if last_err:
@@ -833,24 +1266,219 @@ class ClickerUI:
             color = RED_ERR
         else:
             msg = (
-                f"Prêt — Bus Ingescape : ClickEconomyAgent_P{self._agent.player_id} | "
-                "Espace = Cliquer | 1/2/3 = Recruter | S = Sort | U = Âge+ | Échap = Quitter"
+                f"Bus Ingescape (port {self._port}) : ClickEconomyAgent_P{self._agent.player_id} | "
+                "Espace = Cliquer | 1/2/3 = Recruter | S = Sort | U = Âge+ | M = Son | Échap = Quitter"
             )
             color = MUTED
 
         msg_s = self._font_small.render(msg, True, color)
-        self.screen.blit(msg_s, (30, 784))
+        self.screen.blit(msg_s, (30, 846))
+
+    def _draw_welcome_menu(self) -> None:
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((10, 14, 24, 232))
+        self.screen.blit(overlay, (0, 0))
+
+        # En-tête du menu d'accueil
+        hero = pygame.Rect(WIDTH // 2 - 490, 56, 980, 130)
+        self._draw_panel(self.screen, hero, PANEL, GOLD_DARK, radius=16, border_width=2)
+
+        title = pygame.font.SysFont("sans", 34, bold=True).render(
+            "CLASH OF CLICKS — ARÈNE MULTI-ÉCRANS", True, GOLD
+        )
+        subtitle = self._font_heading.render(
+            f"Poste Joueur {self._agent.player_id} | Architecture Ingescape (port {self._port}, interface {self._device})",
+            True,
+            TEXT,
+        )
+        hint = self._font_body.render(
+            "Choisissez votre mode de partie ci-dessous ou activez/coupez la musique épique [M].",
+            True,
+            MUTED,
+        )
+        self.screen.blit(title, title.get_rect(center=(hero.centerx, hero.y + 38)))
+        self.screen.blit(subtitle, subtitle.get_rect(center=(hero.centerx, hero.y + 76)))
+        self.screen.blit(hint, hint.get_rect(center=(hero.centerx, hero.y + 104)))
+
+        mouse_pos = pygame.mouse.get_pos()
+
+        # Carte 1 : 1 Joueur (vs IA)
+        card_w = 486
+        card_h = 420
+        left_x = WIDTH // 2 - card_w - 22
+        right_x = WIDTH // 2 + 22
+        cards_y = 225
+
+        c1_rect = pygame.Rect(left_x, cards_y, card_w, card_h)
+        self._draw_panel(
+            self.screen,
+            c1_rect,
+            PANEL_ALT if self._selected_mode == "solo" else PANEL,
+            P1_BLUE if self._selected_mode == "solo" else BORDER,
+            radius=16,
+            border_width=2,
+        )
+        self.screen.blit(
+            self._font_title.render("1 Joueur (vs IA)", True, P1_BLUE),
+            (left_x + 28, cards_y + 24),
+        )
+        self.screen.blit(
+            self._font_body.render(
+                "Affrontez EnemyAIAgent sur votre poste avec 3 profils :", True, MUTED
+            ),
+            (left_x + 28, cards_y + 62),
+        )
+
+        ai_connected = self._agent.ai_connected
+        ai_badge_col = GREEN_OK if ai_connected else AMBER_WAIT
+        ai_badge_txt = (
+            "EnemyAIAgent détecté sur le bus"
+            if ai_connected
+            else "Lancement solo : ./scripts/launch_solo.sh"
+        )
+        pygame.draw.circle(self.screen, ai_badge_col, (left_x + 36, cards_y + 98), 5)
+        self.screen.blit(
+            self._font_small.render(ai_badge_txt, True, ai_badge_col),
+            (left_x + 48, cards_y + 90),
+        )
+
+        # Boutons de difficulté
+        profiles = self._agent.ai_profiles_config
+        diff_labels = {"easy": "Facile", "medium": "Moyen", "hard": "Difficile"}
+        for d_rect, diff in self.menu_difficulty_buttons:
+            is_sel = self._selected_difficulty == diff
+            hov = d_rect.collidepoint(mouse_pos)
+            d_bg = (52, 82, 128) if is_sel else (CARD_HOVER if hov else CARD)
+            d_bd = GOLD if is_sel else BORDER
+            pygame.draw.rect(self.screen, d_bg, d_rect, border_radius=10)
+            pygame.draw.rect(self.screen, d_bd, d_rect, width=2 if is_sel else 1, border_radius=10)
+            prof = profiles.get(diff, {})
+            cps = prof.get("clicks_per_sec", "?")
+            lbl_s = self._font_body_bold.render(diff_labels[diff], True, GOLD if is_sel else TEXT)
+            sub_s = self._font_tiny.render(f"{cps} clics/s", True, MUTED)
+            self.screen.blit(lbl_s, lbl_s.get_rect(center=(d_rect.centerx, d_rect.y + 20)))
+            self.screen.blit(sub_s, sub_s.get_rect(center=(d_rect.centerx, d_rect.y + 42)))
+
+        solo_cmd = (
+            f"./scripts/launch_solo.sh --device {self._device} --port {self._port} "
+            f"--difficulty {self._selected_difficulty}"
+        )
+        cmd_box1 = pygame.Rect(left_x + 28, cards_y + 212, card_w - 56, 98)
+        pygame.draw.rect(self.screen, (16, 22, 34), cmd_box1, border_radius=10)
+        pygame.draw.rect(self.screen, BORDER, cmd_box1, width=1, border_radius=10)
+        self.screen.blit(
+            self._font_small.render("Commande Solo complète (PC principal) :", True, MUTED),
+            (cmd_box1.x + 14, cmd_box1.y + 12),
+        )
+        self.screen.blit(
+            self._font_small.render(solo_cmd, True, GOLD),
+            (cmd_box1.x + 14, cmd_box1.y + 38),
+        )
+        self.screen.blit(
+            self._font_tiny.render(
+                "Note : si l'IA tourne déjà, sélectionnez la difficulté et cliquez ci-dessous.",
+                True,
+                MUTED,
+            ),
+            (cmd_box1.x + 14, cmd_box1.y + 68),
+        )
+
+        hov_solo = self.menu_solo_btn_rect.collidepoint(mouse_pos)
+        pygame.draw.rect(
+            self.screen,
+            (84, 180, 255) if hov_solo else P1_BLUE,
+            self.menu_solo_btn_rect,
+            border_radius=10,
+        )
+        solo_btn_s = self._font_heading.render(
+            f"Jouer en Solo ({diff_labels[self._selected_difficulty]})", True, (12, 18, 28)
+        )
+        self.screen.blit(solo_btn_s, solo_btn_s.get_rect(center=self.menu_solo_btn_rect.center))
+
+        # Carte 2 : 2 Joueurs (Réseau LAN - port 5670)
+        c2_rect = pygame.Rect(right_x, cards_y, card_w, card_h)
+        self._draw_panel(
+            self.screen,
+            c2_rect,
+            PANEL_ALT if self._selected_mode == "lan" else PANEL,
+            GOLD if self._selected_mode == "lan" else BORDER,
+            radius=16,
+            border_width=2,
+        )
+        self.screen.blit(
+            self._font_title.render(f"2 Joueurs (Réseau LAN — port {self._port})", True, GOLD),
+            (right_x + 28, cards_y + 24),
+        )
+        self.screen.blit(
+            self._font_body.render(
+                "PC 1 héberge GameEngine + CentralDisplay + P1. PC 2 rejoint via LAN :",
+                True,
+                MUTED,
+            ),
+            (right_x + 28, cards_y + 62),
+        )
+
+        p2_connected = self._agent.p2_connected
+        p2_col = GREEN_OK if p2_connected else AMBER_WAIT
+        p2_txt = (
+            "Joueur 2 connecté sur le bus Ingescape"
+            if p2_connected
+            else "En attente du Joueur 2 sur le réseau local"
+        )
+        pygame.draw.circle(self.screen, p2_col, (right_x + 36, cards_y + 98), 5)
+        self.screen.blit(
+            self._font_small.render(p2_txt, True, p2_col),
+            (right_x + 48, cards_y + 90),
+        )
+
+        lan_cmd = f"./scripts/launch_p2_remote.sh --device {self._device} --port {self._port}"
+        cmd_box2 = pygame.Rect(right_x + 28, cards_y + 130, card_w - 56, 180)
+        pygame.draw.rect(self.screen, (16, 22, 34), cmd_box2, border_radius=10)
+        pygame.draw.rect(self.screen, GOLD_DARK, cmd_box2, width=1, border_radius=10)
+        lines = [
+            ("Commande à lancer sur le 2e PC (Joueur 2) :", MUTED),
+            (lan_cmd, GOLD),
+            ("Agents lancés sur PC 2 uniquement :", TEXT),
+            ("• ClickEconomyAgent_P2 & InputControllerAgent_P2", BLUE_XP),
+            (f"• Même réseau local + port UDP/TCP {self._port} + --device <iface>", MUTED),
+            ("• Autodécouverte Ingescape Zyre automatique (--auto-map)", GREEN_OK),
+        ]
+        ly = cmd_box2.y + 14
+        for l_txt, l_col in lines:
+            self.screen.blit(self._font_small.render(l_txt, True, l_col), (cmd_box2.x + 14, ly))
+            ly += 25
+
+        hov_lan = self.menu_lan_btn_rect.collidepoint(mouse_pos)
+        pygame.draw.rect(
+            self.screen,
+            (255, 214, 96) if hov_lan else GOLD,
+            self.menu_lan_btn_rect,
+            border_radius=10,
+        )
+        lan_btn_s = self._font_heading.render(
+            "Rejoindre / Jouer en 2 Joueurs LAN", True, (14, 18, 26)
+        )
+        self.screen.blit(lan_btn_s, lan_btn_s.get_rect(center=self.menu_lan_btn_rect.center))
+
+        # Bouton Son [M] accessible en haut à droite même depuis le menu
+        muted = self._music.muted
+        pygame.draw.rect(self.screen, CARD, self.mute_rect, border_radius=8)
+        pygame.draw.rect(self.screen, RED_ERR if muted else GREEN_OK, self.mute_rect, width=1, border_radius=8)
+        self._draw_speaker_icon(
+            self.mute_rect.x + 17, self.mute_rect.centery, muted, TEXT if not muted else MUTED
+        )
+        mute_txt = self._font_small.render("[M] " + ("Muet" if muted else "Son"), True, TEXT)
+        self.screen.blit(mute_txt, (self.mute_rect.x + 33, self.mute_rect.y + 11))
 
     def _draw_match_end_overlay(self, summary: dict[str, Any]) -> None:
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        overlay.fill((10, 14, 22, 185))
+        overlay.fill((10, 14, 22, 195))
         self.screen.blit(overlay, (0, 0))
 
-        card = pygame.Rect(WIDTH // 2 - 260, HEIGHT // 2 - 185, 520, 370)
+        card = pygame.Rect(WIDTH // 2 - 265, HEIGHT // 2 - 190, 530, 380)
         is_victory = bool(summary["is_victory"])
         accent = GREEN_OK if is_victory else RED_ERR
-        pygame.draw.rect(self.screen, PANEL, card, border_radius=16)
-        pygame.draw.rect(self.screen, accent, card, width=3, border_radius=16)
+        self._draw_panel(self.screen, card, PANEL, accent, radius=16, border_width=3)
 
         title_txt = "VICTOIRE !" if is_victory else "DÉFAITE"
         title_s = self._font_big_stat.render(title_txt, True, accent)
@@ -906,8 +1534,10 @@ class ClickerUI:
         self._draw_shop_panel(state)
         self._draw_footer(state)
         summary = self._agent.get_match_summary()
-        if summary["is_finished"]:
+        if summary["is_finished"] and not self._show_menu:
             self._draw_match_end_overlay(summary)
+        if self._show_menu:
+            self._draw_welcome_menu()
         pygame.display.flip()
 
     def step(self) -> None:
@@ -917,4 +1547,5 @@ class ClickerUI:
         self.render()
 
     def close(self) -> None:
+        self._music.stop()
         pygame.quit()

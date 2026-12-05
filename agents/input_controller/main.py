@@ -30,6 +30,7 @@ device: str | None = None
 verbose = False
 auto_map = False
 headless = False
+no_menu = False
 config_path: str | None = None
 is_interrupted = False
 
@@ -45,6 +46,7 @@ long_flag = [
     "config=",
     "auto-map",
     "headless",
+    "no-menu",
 ]
 
 ingescape_path = Path("~/Documents/Ingescape").expanduser()
@@ -62,6 +64,7 @@ def print_usage() -> None:
     print("--config path : path to config.json (default: config/config.json)")
     print("--auto-map : automatically map resources_state from ClickEconomyAgent_P<player> and world_state from GameEngineAgent")
     print("--headless : run Pygame with SDL_VIDEODRIVER=dummy")
+    print("--no-menu : skip the welcome mode-selection menu on startup")
     print("--interactive_loop : enables interactive loop to pass commands in CLI (default: false)")
 
 
@@ -202,6 +205,8 @@ if __name__ == "__main__":
             auto_map = True
         elif o == "--headless":
             headless = True
+        elif o == "--no-menu":
+            no_menu = True
         else:
             assert False, "unhandled option"
 
@@ -271,6 +276,7 @@ if __name__ == "__main__":
     igs.output_create("click_farm", igs.IMPULSION_T, None)
     igs.output_create("action_request", igs.STRING_T, None)
     igs.output_create("reset_game", igs.IMPULSION_T, None)
+    igs.output_create("game_paused", igs.BOOL_T, False)
 
     if auto_map:
         source_agent = f"ClickEconomyAgent_P{player_id}"
@@ -312,7 +318,12 @@ if __name__ == "__main__":
         else:
             from ui import ClickerUI
 
-            ui = ClickerUI(agent)
+            ui = ClickerUI(
+                agent,
+                show_menu=(not headless and not no_menu),
+                port=port,
+                device=device or "en0",
+            )
             while (not is_interrupted) and igs.is_started() and ui.running:
                 ui.step()
     finally:

@@ -95,6 +95,7 @@ class EnemyAI(metaclass=Singleton):
 
         self._validated_action_o: str = ""
         self._resources_state_o: str = ""
+        self._paused: bool = False
         self._init_state()
 
     @staticmethod
@@ -132,6 +133,11 @@ class EnemyAI(metaclass=Singleton):
     @property
     def difficulty(self) -> str:
         return self._difficulty
+
+    @property
+    def paused(self) -> bool:
+        with self._lock:
+            return self._paused
 
     @property
     def ai_tick_ms(self) -> int:
@@ -302,6 +308,10 @@ class EnemyAI(metaclass=Singleton):
             self.publish_resources_state()
         return True
 
+    def on_game_paused(self, paused: Any) -> None:
+        with self._lock:
+            self._paused = bool(paused)
+
     def on_reset_game(self) -> None:
         with self._lock:
             self._init_state()
@@ -313,6 +323,8 @@ class EnemyAI(metaclass=Singleton):
 
     def step(self, dt_sec: float) -> None:
         with self._lock:
+            if self._paused:
+                return
             status = str(self._world_state.get("match_status", "waiting"))
             if status in ("p1_win", "p2_win"):
                 return

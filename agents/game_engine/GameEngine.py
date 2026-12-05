@@ -85,8 +85,6 @@ class UnitState:
     speed: float
     aoe_radius: float
     is_air: bool
-    is_healer: bool
-    is_explosive: bool
     kill_reward_gold: int
     kill_reward_xp: int
     state: str = "moving"
@@ -126,6 +124,7 @@ class GameEngine(metaclass=Singleton):
         self._world_state_o: str = ""
         self._kill_reward_p1_o: str = ""
         self._kill_reward_p2_o: str = ""
+        self._paused: bool = False
 
         self._init_state()
 
@@ -183,6 +182,11 @@ class GameEngine(metaclass=Singleton):
             return self._match_status
 
     @property
+    def paused(self) -> bool:
+        with self._lock:
+            return self._paused
+
+    @property
     def world_state_o(self) -> str:
         return self._world_state_o
 
@@ -235,7 +239,6 @@ class GameEngine(metaclass=Singleton):
                 "max_hp": int(round(u.max_hp)),
                 "state": u.state,
                 "is_air": u.is_air,
-                "is_healer": u.is_healer,
             }
             for u in self._units
         ]
@@ -253,6 +256,7 @@ class GameEngine(metaclass=Singleton):
 
         return {
             "match_status": self._match_status,
+            "paused": self._paused,
             "elapsed_sec": int(self._elapsed_sec),
             "bases": {
                 "p1": _base_dict(self._bases[1]),
@@ -346,6 +350,10 @@ class GameEngine(metaclass=Singleton):
                 igs.info("[GameEngine] Action ignorée : partie terminée")
                 return False
 
+            if self._paused:
+                igs.info("[GameEngine] Action ignorée : jeu en pause")
+                return False
+
             if "clicks" in data:
                 try:
                     self._clicks_reported[expected_player] = max(
@@ -411,8 +419,6 @@ class GameEngine(metaclass=Singleton):
             speed=float(cfg["speed"]),
             aoe_radius=float(cfg.get("aoe_radius", 0.0)),
             is_air=bool(cfg.get("is_air", False)),
-            is_healer=bool(cfg.get("is_healer", False)),
-            is_explosive=bool(cfg.get("is_explosive", False)),
             kill_reward_gold=int(cfg.get("kill_reward_gold", 0)),
             kill_reward_xp=int(cfg.get("kill_reward_xp", 0)),
             state="moving",
@@ -535,6 +541,13 @@ class GameEngine(metaclass=Singleton):
         self.publish_world_state()
         return True
 
+    def on_game_paused(self, paused: Any) -> None:
+        with self._lock:
+            new_state = bool(paused)
+            if self._paused != new_state:
+                self._paused = new_state
+                self.publish_world_state()
+
     def on_reset_game(self) -> None:
         with self._lock:
             self._init_state()
@@ -549,27 +562,7 @@ class GameEngine(metaclass=Singleton):
         return unit.is_air or unit.range >= 100.0
 
     def _select_target(self, unit: UnitState) -> tuple[str, UnitState | None]:
-        """Retourne ('heal'|'unit', cible) ou ('base'|'none', None)."""
-        if unit.is_healer:
-            wounded_allies: list[tuple[float, UnitState]] = []
-            for candidate in self._units:
-                if (
-                    candidate.owner != unit.owner
-                    or candidate.uid == unit.uid
-                    or candidate.is_healer
-                    or candidate.hp <= 0.0
-                    or candidate.hp >= candidate.max_hp
-                ):
-                    continue
-                if abs(candidate.x - unit.x) <= unit.range:
-                    wounded_allies.append(
-                        (candidate.hp / max(1.0, candidate.max_hp), candidate)
-                    )
-            if wounded_allies:
-                wounded_allies.sort(key=lambda pair: pair[0])
-                return "heal", wounded_allies[0][1]
-            return "none", None
-
+        """Retourne ('unit', cible) ou ('base'|'none', None)."""
         direction = 1.0 if unit.owner == 1 else -1.0
         enemy_owner = 2 if unit.owner == 1 else 1
         can_hit_air = self._can_hit_air(unit)
@@ -596,20 +589,6 @@ class GameEngine(metaclass=Singleton):
 
     def _compute_movement_limit(self, unit: UnitState) -> float | None:
         """Empêche les unités opposées compatibles de se traverser sur la ligne 1D."""
-        if unit.is_healer:
-            ally_positions = [
-                a.x
-                for a in self._units
-                if a.owner == unit.owner and not a.is_healer and a.hp > 0.0
-            ]
-            if unit.owner == 1:
-                if ally_positions:
-                    return max(0.0, max(ally_positions) - 50.0)
-                return self._lane_length * 0.25
-            if ally_positions:
-                return min(self._lane_length, min(ally_positions) + 50.0)
-            return self._lane_length * 0.75
-
         enemy_owner = 2 if unit.owner == 1 else 1
         if unit.is_air:
             return None
@@ -738,7 +717,7 @@ class GameEngine(metaclass=Singleton):
 
     def step(self, dt_sec: float) -> None:
         with self._lock:
-            if self._match_status != "running":
+            if self._paused or self._match_status != "running":
                 return
 
             self._elapsed_sec += dt_sec
@@ -774,7 +753,6 @@ class GameEngine(metaclass=Singleton):
             unit_damage: dict[str, float] = {}
             unit_heal: dict[str, float] = {}
             base_damage: dict[int, float] = {1: 0.0, 2: 0.0}
-            self_destruct_uids: set[str] = set()
 
             for unit in self._units:
                 if unit.state != "attacking" or unit.attack_cooldown > 0.0:
@@ -788,23 +766,7 @@ class GameEngine(metaclass=Singleton):
                 enemy_owner = 2 if unit.owner == 1 else 1
                 enemy_base_x = self._lane_length if unit.owner == 1 else 0.0
 
-                if target_kind == "heal" and target_unit is not None:
-                    if unit.aoe_radius > 0.0:
-                        for cand in self._units:
-                            if (
-                                cand.owner == unit.owner
-                                and not cand.is_healer
-                                and cand.hp > 0.0
-                                and abs(cand.x - target_unit.x) <= unit.aoe_radius
-                            ):
-                                unit_heal[cand.uid] = (
-                                    unit_heal.get(cand.uid, 0.0) + unit.damage
-                                )
-                    else:
-                        unit_heal[target_unit.uid] = (
-                            unit_heal.get(target_unit.uid, 0.0) + unit.damage
-                        )
-                elif target_kind == "unit" and target_unit is not None:
+                if target_kind == "unit" and target_unit is not None:
                     can_hit_air = self._can_hit_air(unit)
                     if unit.aoe_radius > 0.0:
                         for cand in self._units:
@@ -817,8 +779,6 @@ class GameEngine(metaclass=Singleton):
                                 unit_damage[cand.uid] = (
                                     unit_damage.get(cand.uid, 0.0) + unit.damage
                                 )
-                        if unit.is_explosive and abs(enemy_base_x - target_unit.x) <= unit.aoe_radius:
-                            base_damage[enemy_owner] += unit.damage
                     else:
                         unit_damage[target_unit.uid] = (
                             unit_damage.get(target_unit.uid, 0.0) + unit.damage
@@ -826,10 +786,11 @@ class GameEngine(metaclass=Singleton):
                 elif target_kind == "base":
                     base_damage[enemy_owner] += unit.damage
                     if unit.aoe_radius > 0.0:
+                        can_hit_air = self._can_hit_air(unit)
                         for cand in self._units:
                             if (
                                 cand.owner == enemy_owner
-                                and not cand.is_air
+                                and (not cand.is_air or can_hit_air)
                                 and cand.hp > 0.0
                                 and abs(cand.x - enemy_base_x) <= unit.aoe_radius
                             ):
@@ -837,17 +798,12 @@ class GameEngine(metaclass=Singleton):
                                     unit_damage.get(cand.uid, 0.0) + unit.damage
                                 )
 
-                if unit.is_explosive:
-                    self_destruct_uids.add(unit.uid)
-
             self._resolve_turrets(dt_sec, unit_damage)
             self._resolve_active_spells(dt_sec, unit_damage, unit_heal)
 
             for unit in self._units:
                 net = unit_heal.get(unit.uid, 0.0) - unit_damage.get(unit.uid, 0.0)
                 unit.hp = min(unit.max_hp, unit.hp + net)
-                if unit.uid in self_destruct_uids:
-                    unit.hp = 0.0
 
             self._bases[1].hp = max(0.0, self._bases[1].hp - base_damage[1])
             self._bases[2].hp = max(0.0, self._bases[2].hp - base_damage[2])
@@ -856,20 +812,19 @@ class GameEngine(metaclass=Singleton):
             survivors: list[UnitState] = []
             for unit in self._units:
                 if unit.hp <= 0.0:
-                    if unit.uid not in self_destruct_uids:
-                        killer = 2 if unit.owner == 1 else 1
-                        self._units_killed[killer] = self._units_killed.get(killer, 0) + 1
-                        self._emit_kill_reward(killer, unit)
-                        self._pending_events.append(
-                            {
-                                "type": "kill",
-                                "player": killer,
-                                "label": (
-                                    f"J{killer} élimine {unit.name} "
-                                    f"(+{unit.kill_reward_gold} Or, +{unit.kill_reward_xp} XP)"
-                                ),
-                            }
-                        )
+                    killer = 2 if unit.owner == 1 else 1
+                    self._units_killed[killer] = self._units_killed.get(killer, 0) + 1
+                    self._emit_kill_reward(killer, unit)
+                    self._pending_events.append(
+                        {
+                            "type": "kill",
+                            "player": killer,
+                            "label": (
+                                f"J{killer} élimine {unit.name} "
+                                f"(+{unit.kill_reward_gold} Or, +{unit.kill_reward_xp} XP)"
+                            ),
+                        }
+                    )
                 else:
                     survivors.append(unit)
             self._units = survivors

@@ -21,6 +21,10 @@
             {
               "name": "reset_game",
               "type": "IMPULSION"
+            },
+            {
+              "name": "game_paused",
+              "type": "BOOL"
             }
           ],
           "outputs": [
@@ -68,6 +72,10 @@
             {
               "name": "reset_game",
               "type": "IMPULSION"
+            },
+            {
+              "name": "game_paused",
+              "type": "BOOL"
             }
           ],
           "services": []
@@ -95,6 +103,10 @@
             {
               "name": "reset_game",
               "type": "IMPULSION"
+            },
+            {
+              "name": "game_paused",
+              "type": "BOOL"
             }
           ],
           "outputs": [
@@ -706,6 +718,10 @@
             {
               "name": "reset_game",
               "type": "IMPULSION"
+            },
+            {
+              "name": "game_paused",
+              "type": "BOOL"
             }
           ],
           "outputs": [
@@ -1253,6 +1269,90 @@
             "source": "a1000001-0001-4000-8000-000000000001",
             "sourceIO": {
               "name": "reset_game",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e1000001-0001-4000-8000-000000000001",
+            "destinationIO": {
+              "name": "game_paused",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "game_paused",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e1000001-0001-4000-8000-000000000001",
+            "destinationIO": {
+              "name": "game_paused",
+              "type": "INPUT"
+            },
+            "source": "a2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "game_paused",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e2000002-0002-4000-8000-000000000002",
+            "destinationIO": {
+              "name": "game_paused",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "game_paused",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e2000002-0002-4000-8000-000000000002",
+            "destinationIO": {
+              "name": "game_paused",
+              "type": "INPUT"
+            },
+            "source": "a2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "game_paused",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "6e000003-0003-4000-8000-000000000003",
+            "destinationIO": {
+              "name": "game_paused",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "game_paused",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "6e000003-0003-4000-8000-000000000003",
+            "destinationIO": {
+              "name": "game_paused",
+              "type": "INPUT"
+            },
+            "source": "a2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "game_paused",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "ea000005-0005-4000-8000-000000000005",
+            "destinationIO": {
+              "name": "game_paused",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "game_paused",
               "type": "OUTPUT"
             }
           }

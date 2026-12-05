@@ -675,7 +675,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
         self.assertEqual(engine.get_world_state_dict()["units"], [])
 
     def test_req06_all_12_units_special_behaviors(self) -> None:
-        """REQ-06/07: 12 unités spawnables + is_air, is_healer, is_explosive, aoe_radius."""
+        """REQ-06/07: 12 unités offensives spawnables + chevalier, archimage (AoE/distance), is_air."""
         sys_agents = _wire_solo_vs_ai(MOCK_BUS)
         engine: GameEngine = sys_agents["engine"]
 
@@ -689,28 +689,49 @@ class TestPhase3ProgressionVV(unittest.TestCase):
             self.assertTrue(ok, f"Spawn échoué pour {u_cfg['id']}")
         self.assertEqual(len(engine.get_world_state_dict()["units"]), 12)
 
-        # 2. Casse-briques (is_explosive=True, aoe_radius=70, damage=160) : AoE + autodestruction
-        engine.on_reset_game()
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "casse_briques"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "archer"}))
-        engine._units[0].x = 400.0
-        engine._units[1].x = 420.0
-        engine._units[2].x = 450.0  # dans rayon 70 de 420
-        engine.step(0.05)
-        self.assertEqual(engine.get_world_state_dict()["units"], [])
+        # Vérifier que chaque unité attaque efficacement l'HDV ennemi
+        for u_cfg in self.cfg["units"]:
+            engine.on_reset_game()
+            engine.on_validated_action(
+                1, json.dumps({"player_id": 1, "category": "troop", "item_id": u_cfg["id"]})
+            )
+            engine._units[0].x = engine.lane_length - min(15.0, float(u_cfg["range"]))
+            hp_before = engine.get_world_state_dict()["bases"]["p2"]["hp"]
+            engine.step(0.05)
+            hp_after = engine.get_world_state_dict()["bases"]["p2"]["hp"]
+            self.assertLess(
+                hp_after,
+                hp_before,
+                f"L'unité {u_cfg['id']} n'a pas infligé de dégâts à l'HDV ennemi",
+            )
 
-        # 3. Guérisseuse (is_healer=True, is_air=True) soigne un allié blessé sans être bloquée au sol
+        # 2. Chevalier (corps-à-corps résistant Âge 2) bat un Barbare et survit
         engine.on_reset_game()
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "geant"}))
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "guerisseuse"}))
-        geant = engine._units[0]
-        healer = engine._units[1]
-        geant.x = 300.0
-        geant.hp = 200.0
-        healer.x = 250.0
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "chevalier"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
+        for _ in range(300):
+            engine.step(0.05)
+            units = engine.get_world_state_dict()["units"]
+            if len(units) == 1:
+                break
+        remaining = engine.get_world_state_dict()["units"]
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]["type"], "chevalier")
+        self.assertEqual(remaining[0]["owner"], 1)
+
+        # 3. Archimage (distance AoE Âge 3) touche plusieurs ennemis dont aérien (Dragon)
+        engine.on_reset_game()
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "archimage"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "archer"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "dragon"}))
+        engine._units[0].x = 400.0
+        engine._units[1].x = 530.0
+        engine._units[2].x = 550.0  # dans aoe_radius=65 de 530 et portée 175
+        dragon_hp_before = engine._units[2].hp
         engine.step(0.05)
-        self.assertGreater(geant.hp, 200.0)
+        # Archer (65 PV) éliminé par les 74 dégâts AoE, Dragon blessé de 74 PV
+        self.assertEqual(len(engine.get_world_state_dict()["units"]), 2)
+        self.assertAlmostEqual(engine._units[1].hp, dragon_hp_before - 74.0, places=2)
 
         # 4. Unité sol mêlée ne touche pas une unité is_air (Dragon)
         engine.on_reset_game()
@@ -827,7 +848,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
             # La bascule automatique sur Âge 2 affiche les 3 unités d'Âge 2
             self.assertEqual(
                 [item_id for _r, _c, item_id in ui.troop_buttons],
-                ["geant", "casse_briques", "sorcier"],
+                ["geant", "chevalier", "sorcier"],
             )
 
             # 2. Achat puis revente tourelle via Pygame UI

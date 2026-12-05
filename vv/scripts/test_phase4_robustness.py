@@ -606,7 +606,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
                     elif isinstance(node, ast.ImportFrom) and node.module:
                         self.assertNotIn(node.module.split(".")[0], forbidden)
 
-        for script_name in ("launch_solo.sh", "launch_1v1.sh"):
+        for script_name in ("launch_solo.sh", "launch_1v1.sh", "launch_p2_remote.sh"):
             script_path = SCRIPTS_DIR / script_name
             self.assertTrue(script_path.exists(), f"{script_name} manquant")
             self.assertTrue(os.access(script_path, os.X_OK), f"{script_name} non exécutable")
@@ -617,6 +617,13 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             self.assertIn("--port", src)
             self.assertIn("SIGINT", src)
             self.assertIn("trap ", src)
+            if script_name == "launch_p2_remote.sh":
+                self.assertIn("click_economy/main.py", src)
+                self.assertIn("input_controller/main.py", src)
+                self.assertIn("--player 2", src)
+                self.assertNotIn("game_engine/main.py", src)
+                self.assertNotIn("central_display/main.py", src)
+                self.assertNotIn("enemy_ai/main.py", src)
 
             res = subprocess.run(
                 ["bash", "-n", str(script_path)],
@@ -745,13 +752,14 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             display.element_created(10000, "SUMMARY:BG")
             self.assertEqual(display.total_tracked_elements, 0)
 
-            # Reconstruction propre au tick suivant (10 statiques + 2 badges d'âge = 12)
+            # Reconstruction propre au tick suivant (12 décor + 10 statiques + 2 badges d'âge = 24)
             MOCK_BUS.set_active_agent("CentralDisplayAgent")
             MOCK_BUS.fire_timer(display)
+            self.assertEqual(len(display.decor_element_ids), 12)
             self.assertEqual(len(display.static_element_ids), 10)
             self.assertEqual(len(display.age_badge_element_ids), 2)
             self.assertEqual(display.summary_element_ids, {})
-            self.assertEqual(len(wb.elements), 12)
+            self.assertEqual(len(wb.elements), display.total_tracked_elements)
 
             # 3. Rejouabilité : démarrer une 2e partie immédiatement
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
@@ -949,6 +957,91 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             if p.is_file() and "__pycache__" not in p.parts
         )
         self.assertLess(total_bytes, 9 * 1024 * 1024)
+
+    def test_polish_village_menu_audio_and_whiteboard(self) -> None:
+        """Polish UX/Gameplay: musique procédurale [M], menu 1J/2J LAN, Mon Village et Whiteboard."""
+        import io
+        import wave
+        from audio import generate_epic_loop_wav
+
+        wav_bytes = generate_epic_loop_wav()
+        self.assertTrue(wav_bytes.startswith(b"RIFF"))
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            self.assertEqual(wf.getnchannels(), 1)
+            self.assertEqual(wf.getsampwidth(), 2)
+            duration_s = wf.getnframes() / float(wf.getframerate())
+            self.assertGreater(duration_s, 10.0)
+            frames = wf.readframes(min(4096, wf.getnframes()))
+            self.assertTrue(any(b != 0 for b in frames))
+
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        ui = ClickerUI(ctrl_p1, show_menu=True, port=5670, device="en0", enable_audio=False)
+        try:
+            self.assertTrue(ui.show_menu)
+            ui.render()
+
+            # Sélection difficulté & lancement Solo
+            hard_rect = next(r for r, d in ui.menu_difficulty_buttons if d == "hard")
+            self.assertEqual(ui.handle_click(hard_rect.center), "menu:difficulty:hard")
+            self.assertEqual(ui.selected_difficulty, "hard")
+            self.assertEqual(ui.handle_click(ui.menu_solo_btn_rect.center), "menu:start_solo:hard")
+            self.assertFalse(ui.show_menu)
+            self.assertEqual(ui.selected_mode, "solo")
+
+            # Bouton Mute [M]
+            self.assertFalse(ui.is_muted)
+            self.assertEqual(ui.handle_click(ui.mute_rect.center), "toggle_mute")
+            self.assertTrue(ui.is_muted)
+            self.assertEqual(ui.handle_click(ui.mute_rect.center), "toggle_mute")
+            self.assertFalse(ui.is_muted)
+
+            # Réouvrir le menu et passer en mode 2J LAN
+            self.assertEqual(ui.handle_click(ui.menu_btn_rect.center), "open_menu")
+            self.assertTrue(ui.show_menu)
+            self.assertEqual(ui.handle_click(ui.menu_lan_btn_rect.center), "menu:start_lan")
+            self.assertFalse(ui.show_menu)
+            self.assertEqual(ui.selected_mode, "lan")
+
+            # Achat de bâtiments de farm + passage d'âges pour tester le rendu Mon Village
+            MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+            econ_p1.on_kill_reward(json.dumps({"gold_bonus": 50000, "xp_bonus": 5000}))
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(3):
+                ctrl_p1.emit_upgrade_age()
+            for b_cfg in self.cfg["farm_buildings"]:
+                for _ in range(3):
+                    ctrl_p1.emit_action_request("building", b_cfg["id"])
+
+            ui.update(0.25)
+            ui.render()
+
+            # Whiteboard : unités distinctes + mini-barres PV + dirty checking
+            ctrl_p1.emit_action_request("troop", "chevalier")
+            ctrl_p1.emit_action_request("troop", "archimage")
+            MOCK_BUS.set_active_agent("CentralDisplayAgent")
+            MOCK_BUS.fire_timer(display)
+            self.assertEqual(len(display.decor_element_ids), 12)
+            self.assertEqual(len(display.unit_element_ids), 2)
+            self.assertEqual(len(display.unit_hp_element_ids), 2)
+            self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+            before_rpc = display.rpc_updates_sent
+            MOCK_BUS.fire_timer(display)
+            self.assertEqual(display.rpc_updates_sent, before_rpc)
+
+            # Reset nettoie tout sans fuite
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            ctrl_p1.emit_reset_game()
+            self.assertEqual(display.total_tracked_elements, 0)
+            self.assertEqual(wb.elements, {})
+        finally:
+            ui.close()
 
 
 def _terminate_proc(proc: subprocess.Popen[Any]) -> None:

@@ -92,7 +92,10 @@ class InputController(metaclass=Singleton):
         self._last_match_status: str = "waiting"
         self._economy_connected: bool = False
         self._engine_connected: bool = False
+        self._ai_connected: bool = False
+        self._p2_connected: bool = False
         self._has_synced: bool = False
+        self._is_paused: bool = False
 
         self._resources_state: dict[str, Any] = {
             "player_id": self._player_id,
@@ -146,9 +149,28 @@ class InputController(metaclass=Singleton):
             return self._engine_connected
 
     @property
+    def ai_connected(self) -> bool:
+        with self._lock:
+            return self._ai_connected
+
+    @property
+    def p2_connected(self) -> bool:
+        with self._lock:
+            return self._p2_connected
+
+    @property
+    def ai_profiles_config(self) -> dict[str, dict[str, Any]]:
+        return dict(self._config.get("ai_profiles", {}))
+
+    @property
     def has_synced(self) -> bool:
         with self._lock:
             return self._has_synced
+
+    @property
+    def is_paused(self) -> bool:
+        with self._lock:
+            return self._is_paused
 
     @property
     def click_upgrades_config(self) -> list[dict[str, Any]]:
@@ -246,6 +268,12 @@ class InputController(metaclass=Singleton):
             self._last_match_status = "waiting"
         igs.output_set_impulsion("reset_game")
 
+    def emit_game_paused(self, paused: bool) -> None:
+        val = bool(paused)
+        with self._lock:
+            self._is_paused = val
+        igs.output_set_bool("game_paused", val)
+
     def emit_buy_turret(
         self, turret_id: str, slot: int | None = None
     ) -> dict[str, Any]:
@@ -324,18 +352,36 @@ class InputController(metaclass=Singleton):
 
     def on_agent_event(self, event: int, name: str) -> None:
         expected_economy = f"ClickEconomyAgent_P{self._player_id}"
+        should_sync_pause = False
         if name == expected_economy:
             with self._lock:
                 if event == igs.AGENT_KNOWS_US:
                     self._economy_connected = True
+                    should_sync_pause = self._is_paused
                 elif event == igs.AGENT_EXITED:
                     self._economy_connected = False
         elif name == "GameEngineAgent":
             with self._lock:
                 if event == igs.AGENT_KNOWS_US:
                     self._engine_connected = True
+                    should_sync_pause = self._is_paused
                 elif event == igs.AGENT_EXITED:
                     self._engine_connected = False
+        elif name == "EnemyAIAgent":
+            with self._lock:
+                if event == igs.AGENT_KNOWS_US:
+                    self._ai_connected = True
+                    should_sync_pause = self._is_paused
+                elif event == igs.AGENT_EXITED:
+                    self._ai_connected = False
+        elif name in ("ClickEconomyAgent_P2", "InputControllerAgent_P2"):
+            with self._lock:
+                if event == igs.AGENT_KNOWS_US:
+                    self._p2_connected = True
+                elif event == igs.AGENT_EXITED:
+                    self._p2_connected = False
+        if should_sync_pause:
+            igs.output_set_bool("game_paused", True)
 
     def timer_timeout(self) -> None:
         # Heartbeat interne léger pour maintenance future
