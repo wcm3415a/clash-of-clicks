@@ -4,7 +4,7 @@
 #
 #  CentralDisplay.py
 #  CentralDisplay
-#  Clash of Clicks — Phase 2
+#  Clash of Clicks — Phase 3
 #
 
 from __future__ import annotations
@@ -42,6 +42,20 @@ STATIC_TOKENS = (
     "HP_TXT_P2",
     "BANNER",
 )
+
+TURRET_COLORS: dict[str, tuple[str, str]] = {
+    "tour_archers": ("rectangle", "#8D6E63"),
+    "canon": ("ellipse", "#78909C"),
+    "mortier": ("ellipse", "#FF7043"),
+    "tour_enfer": ("rectangle", "#E53935"),
+}
+
+SPELL_COLORS: dict[str, str] = {
+    "pluie_fleches": "#FFB300",
+    "sort_guerison": "#66BB6A",
+    "sort_foudre": "#29B6F6",
+    "pluie_meteores": "#E53935",
+}
 
 
 class CentralDisplay(metaclass=Singleton):
@@ -97,6 +111,14 @@ class CentralDisplay(metaclass=Singleton):
         with self._lock:
             self._static_ids: dict[str, int] = {}
             self._pending_static: set[str] = set()
+            self._age_badge_ids: dict[str, int] = {}
+            self._pending_age_badges: set[str] = set()
+            self._turret_ids: dict[str, int] = {}
+            self._pending_turrets: set[str] = set()
+            self._orphaned_turret_keys: set[str] = set()
+            self._spell_ids: dict[str, int] = {}
+            self._pending_spells: set[str] = set()
+            self._orphaned_spell_keys: set[str] = set()
             self._unit_ids: dict[str, int] = {}
             self._pending_units: set[str] = set()
             self._orphaned_unit_uids: set[str] = set()
@@ -155,6 +177,21 @@ class CentralDisplay(metaclass=Singleton):
     def unit_element_ids(self) -> dict[str, int]:
         with self._lock:
             return dict(self._unit_ids)
+
+    @property
+    def turret_element_ids(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._turret_ids)
+
+    @property
+    def spell_element_ids(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._spell_ids)
+
+    @property
+    def age_badge_element_ids(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._age_badge_ids)
 
     @property
     def title_o(self) -> str:
@@ -228,6 +265,29 @@ class CentralDisplay(metaclass=Singleton):
             self.background_color_o = bg
             self._last_bg_color = bg
 
+    def _active_turret_keys(self) -> set[str]:
+        keys: set[str] = set()
+        bases = self._world_state.get("bases", {})
+        for pkey in ("p1", "p2"):
+            bdata = bases.get(pkey, {})
+            slots = bdata.get("turret_slots")
+            if isinstance(slots, list):
+                for idx, tid in enumerate(slots):
+                    if tid:
+                        keys.add(f"{pkey}:{idx}")
+            else:
+                for idx, tid in enumerate(bdata.get("turrets", [])):
+                    if tid:
+                        keys.add(f"{pkey}:{idx}")
+        return keys
+
+    def _active_spell_keys(self) -> set[str]:
+        keys: set[str] = set()
+        for sp in self._world_state.get("active_spells", []):
+            if isinstance(sp, dict) and sp.get("id"):
+                keys.add(f"{sp.get('owner', 1)}:{sp['id']}")
+        return keys
+
     def element_created(self, element_id: int, token: str) -> None:
         with self._lock:
             if not token:
@@ -235,6 +295,32 @@ class CentralDisplay(metaclass=Singleton):
             if token in STATIC_TOKENS:
                 self._pending_static.discard(token)
                 self._static_ids[token] = int(element_id)
+                return
+
+            if token.startswith("AGE_BADGE:"):
+                key = token.split(":", 1)[1]
+                self._pending_age_badges.discard(key)
+                self._age_badge_ids[key] = int(element_id)
+                return
+
+            if token.startswith("TURRET:"):
+                key = token.split(":", 1)[1]
+                self._pending_turrets.discard(key)
+                if key in self._active_turret_keys() and key not in self._orphaned_turret_keys:
+                    self._turret_ids[key] = int(element_id)
+                else:
+                    self._orphaned_turret_keys.discard(key)
+                    igs.service_call("Whiteboard", "remove", (int(element_id),), None)
+                return
+
+            if token.startswith("SPELL:"):
+                key = token.split(":", 1)[1]
+                self._pending_spells.discard(key)
+                if key in self._active_spell_keys() and key not in self._orphaned_spell_keys:
+                    self._spell_ids[key] = int(element_id)
+                else:
+                    self._orphaned_spell_keys.discard(key)
+                    igs.service_call("Whiteboard", "remove", (int(element_id),), None)
                 return
 
             if token.startswith("UNIT:"):
@@ -260,6 +346,9 @@ class CentralDisplay(metaclass=Singleton):
             has_elements = bool(
                 self._static_ids
                 or self._unit_ids
+                or self._turret_ids
+                or self._spell_ids
+                or self._age_badge_ids
                 or self._pending_static
                 or self._pending_units
             )
@@ -325,7 +414,7 @@ class CentralDisplay(metaclass=Singleton):
                 return
             igs.error(f"[Whiteboard] ui_error: {msg}")
             if self._whiteboard_connected and (
-                self._static_ids or self._unit_ids
+                self._static_ids or self._unit_ids or self._turret_ids
             ):
                 igs.service_call("Whiteboard", "clear", None, None)
                 self.clean_ids()
@@ -491,7 +580,7 @@ class CentralDisplay(metaclass=Singleton):
                 )
                 ops_this_tick += 1
 
-            # 2. Bases HDV & Barres de PV
+            # 2. Bases HDV, badges d'Âge & Barres de PV
             base_w = max(48.0, wb_w * 0.07)
             base_h = max(72.0, wb_h * 0.18)
             bar_w = max(110.0, wb_w * 0.15)
@@ -499,15 +588,22 @@ class CentralDisplay(metaclass=Singleton):
 
             p1_age = int(p1.get("age", 1))
             p2_age = int(p2.get("age", 1))
-            p1_fill = str(self._ages_by_level.get(p1_age, {}).get("theme_color", "#8D6E63"))
-            p2_fill = str(self._ages_by_level.get(p2_age, {}).get("theme_color", "#8D6E63"))
+            p1_age_cfg = self._ages_by_level.get(p1_age, {})
+            p2_age_cfg = self._ages_by_level.get(p2_age, {})
+            p1_fill = str(p1_age_cfg.get("theme_color", "#8D6E63"))
+            p2_fill = str(p2_age_cfg.get("theme_color", "#8D6E63"))
 
             base_specs = [
-                ("BASE_P1", "HP_BG_P1", "HP_FILL_P1", "HP_TXT_P1", 1, p1, p1_fill, "#42A5F5", wb_w * 0.03),
-                ("BASE_P2", "HP_BG_P2", "HP_FILL_P2", "HP_TXT_P2", 2, p2, p2_fill, "#EF5350", wb_w - wb_w * 0.03 - base_w),
+                ("p1", "BASE_P1", "HP_BG_P1", "HP_FILL_P1", "HP_TXT_P1", 1, p1, p1_age_cfg, p1_fill, "#42A5F5", wb_w * 0.03),
+                ("p2", "BASE_P2", "HP_BG_P2", "HP_FILL_P2", "HP_TXT_P2", 2, p2, p2_age_cfg, p2_fill, "#EF5350", wb_w - wb_w * 0.03 - base_w),
             ]
-            for base_tok, hp_bg_tok, hp_fill_tok, hp_txt_tok, pid, bdata, bfill, bstroke, bx in base_specs:
+            active_turrets: dict[str, tuple[str, float, float]] = {}
+
+            for pkey, base_tok, hp_bg_tok, hp_fill_tok, hp_txt_tok, pid, bdata, age_cfg, bfill, bstroke, bx in base_specs:
                 by = lane_y - base_h
+                age_lvl = int(bdata.get("age", 1))
+                age_name = str(age_cfg.get("name", f"Âge {age_lvl}"))
+
                 if base_tok not in self._static_ids and base_tok not in self._pending_static:
                     self._pending_static.add(base_tok)
                     self._add_shape(
@@ -536,8 +632,66 @@ class CentralDisplay(metaclass=Singleton):
                         self._rpc_updates_sent += 1
                         ops_this_tick += 1
 
+                # Badge/toit d'âge sur l'HDV (évolue en couleur et largeur avec l'âge)
+                badge_w = round(min(base_w, base_w * (0.45 + 0.14 * age_lvl)), 1)
+                badge_x = round(bx + (base_w - badge_w) / 2.0, 1)
+                badge_y = round(by - 14.0, 1)
+                badge_tok = f"AGE_BADGE:{pkey}"
+                if pkey not in self._age_badge_ids and pkey not in self._pending_age_badges:
+                    self._pending_age_badges.add(pkey)
+                    self._add_shape(
+                        badge_tok,
+                        "rectangle",
+                        badge_x,
+                        badge_y,
+                        badge_w,
+                        12.0,
+                        bfill,
+                        "#FFD54F",
+                        2.0,
+                        {"fill": bfill, "width": badge_w},
+                    )
+                    ops_this_tick += 1
+                elif pkey in self._age_badge_ids:
+                    eid = self._age_badge_ids[pkey]
+                    prev = self._last_rendered.setdefault(badge_tok, {})
+                    if prev.get("fill") != bfill:
+                        igs.service_call(
+                            "Whiteboard",
+                            "setStringProperty",
+                            (eid, "fill", bfill),
+                            None,
+                        )
+                        prev["fill"] = bfill
+                        self._rpc_updates_sent += 1
+                        ops_this_tick += 1
+                    if prev.get("width") != badge_w:
+                        igs.service_call(
+                            "Whiteboard",
+                            "setDoubleProperty",
+                            (eid, "width", float(badge_w)),
+                            None,
+                        )
+                        prev["width"] = badge_w
+                        self._rpc_updates_sent += 1
+                        ops_this_tick += 1
+
+                # Collecte des tourelles actives pour ce joueur
+                raw_slots = bdata.get("turret_slots")
+                slot_list = (
+                    list(raw_slots)
+                    if isinstance(raw_slots, list)
+                    else list(bdata.get("turrets", []))
+                )
+                for s_idx, t_id in enumerate(slot_list):
+                    if t_id:
+                        t_key = f"{pkey}:{s_idx}"
+                        tx = round(bx + 6.0 + s_idx * 24.0, 1)
+                        ty = round(by - 32.0, 1)
+                        active_turrets[t_key] = (str(t_id), tx, ty)
+
                 bar_x = bx if pid == 1 else max(10.0, wb_w - wb_w * 0.03 - bar_w)
-                bar_y = by - 36.0
+                bar_y = by - 58.0
                 if hp_bg_tok not in self._static_ids and hp_bg_tok not in self._pending_static:
                     self._pending_static.add(hp_bg_tok)
                     self._add_shape(
@@ -599,7 +753,7 @@ class CentralDisplay(metaclass=Singleton):
                         self._rpc_updates_sent += 1
                         ops_this_tick += 1
 
-                hp_label = f"J{pid} HDV: {hp_val}/{max_hp} (Âge {bdata.get('age', 1)})"
+                hp_label = f"J{pid} HDV: {hp_val}/{max_hp} (Âge {age_lvl} — {age_name})"
                 if hp_txt_tok not in self._static_ids and hp_txt_tok not in self._pending_static:
                     self._pending_static.add(hp_txt_tok)
                     self._add_text(
@@ -623,6 +777,88 @@ class CentralDisplay(metaclass=Singleton):
                         prev["text"] = hp_label
                         self._rpc_updates_sent += 1
                         ops_this_tick += 1
+
+            # 2b. Tourelles actives
+            for t_key in list(self._turret_ids.keys()):
+                if t_key not in active_turrets:
+                    eid = self._turret_ids.pop(t_key)
+                    self._last_rendered.pop(f"TURRET:{t_key}", None)
+                    igs.service_call("Whiteboard", "remove", (eid,), None)
+                    self._rpc_updates_sent += 1
+                    ops_this_tick += 1
+
+            for t_key in list(self._pending_turrets):
+                if t_key not in active_turrets:
+                    self._orphaned_turret_keys.add(t_key)
+
+            for t_key, (t_id, tx, ty) in active_turrets.items():
+                shape_type, t_fill = TURRET_COLORS.get(t_id, ("rectangle", "#90A4AE"))
+                t_stroke = "#42A5F5" if t_key.startswith("p1:") else "#EF5350"
+                tok = f"TURRET:{t_key}"
+                if t_key not in self._turret_ids and t_key not in self._pending_turrets:
+                    self._pending_turrets.add(t_key)
+                    self._add_shape(
+                        tok,
+                        shape_type,
+                        tx,
+                        ty,
+                        20.0,
+                        20.0,
+                        t_fill,
+                        t_stroke,
+                        2.0,
+                        {"fill": t_fill, "id": t_id},
+                    )
+                    ops_this_tick += 1
+                elif t_key in self._turret_ids:
+                    eid = self._turret_ids[t_key]
+                    prev = self._last_rendered.setdefault(tok, {})
+                    if prev.get("fill") != t_fill:
+                        igs.service_call(
+                            "Whiteboard", "setStringProperty", (eid, "fill", t_fill), None
+                        )
+                        prev["fill"] = t_fill
+                        prev["id"] = t_id
+                        self._rpc_updates_sent += 1
+                        ops_this_tick += 1
+
+            # 2c. Sorts ultimes actifs sur la ligne
+            active_spells_map: dict[str, dict[str, Any]] = {}
+            for sp in self._world_state.get("active_spells", []):
+                if isinstance(sp, dict) and sp.get("id"):
+                    s_key = f"{sp.get('owner', 1)}:{sp['id']}"
+                    active_spells_map[s_key] = sp
+
+            for s_key in list(self._spell_ids.keys()):
+                if s_key not in active_spells_map:
+                    eid = self._spell_ids.pop(s_key)
+                    self._last_rendered.pop(f"SPELL:{s_key}", None)
+                    igs.service_call("Whiteboard", "remove", (eid,), None)
+                    self._rpc_updates_sent += 1
+                    ops_this_tick += 1
+
+            for s_key in list(self._pending_spells):
+                if s_key not in active_spells_map:
+                    self._orphaned_spell_keys.add(s_key)
+
+            for s_key, sp in active_spells_map.items():
+                if s_key not in self._spell_ids and s_key not in self._pending_spells:
+                    self._pending_spells.add(s_key)
+                    sp_col = SPELL_COLORS.get(str(sp.get("id", "")), "#FFD54F")
+                    owner_stroke = "#42A5F5" if int(sp.get("owner", 1)) == 1 else "#EF5350"
+                    self._add_shape(
+                        f"SPELL:{s_key}",
+                        "rectangle",
+                        lane_left,
+                        round(lane_y - 115.0, 1),
+                        lane_w,
+                        10.0,
+                        sp_col,
+                        owner_stroke,
+                        2.0,
+                        {"fill": sp_col},
+                    )
+                    ops_this_tick += 1
 
             # 3. Bandeau statut central
             banner_txt, banner_col = self._banner_for_status(status, elapsed_sec)
@@ -655,7 +891,7 @@ class CentralDisplay(metaclass=Singleton):
                     self._rpc_updates_sent += 1
                     ops_this_tick += 1
 
-            # 4. Unités sur la ligne 1D (création, déplacement dirty-checked, suppression)
+            # 4. Unités sur la ligne 1D (sol + aériennes, création, déplacement dirty-checked, suppression)
             units = [
                 u for u in self._world_state.get("units", []) if isinstance(u, dict)
             ]
@@ -677,20 +913,21 @@ class CentralDisplay(metaclass=Singleton):
             unit_h = 28.0
             for uid, unit in alive_by_uid.items():
                 x_norm = max(0.0, min(1.0, float(unit.get("x", 0.0))))
-                ux = round(lane_left + x_norm * lane_w - unit_w / 2.0, 1)
-                uy = round(lane_y - unit_h - 4.0, 1)
                 u_type = str(unit.get("type", "barbare"))
                 owner = int(unit.get("owner", 1))
                 u_state = str(unit.get("state", "moving"))
-
                 cfg = self._units_cfg.get(u_type, {})
+                is_air = bool(unit.get("is_air", cfg.get("is_air", False)))
+
+                ux = round(lane_left + x_norm * lane_w - unit_w / 2.0, 1)
+                uy = round(lane_y - unit_h - (64.0 if is_air else 4.0), 1)
                 fill = str(cfg.get("shape_color", "#FFB300"))
                 stroke = (
                     "#FFD54F"
                     if u_state == "attacking"
                     else ("#42A5F5" if owner == 1 else "#EF5350")
                 )
-                shape_type = "rectangle" if u_type == "barbare" else "ellipse"
+                shape_type = "rectangle" if u_type in ("barbare", "pekka", "golem") else "ellipse"
                 token = f"UNIT:{uid}"
 
                 if uid not in self._unit_ids and uid not in self._pending_units:

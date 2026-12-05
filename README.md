@@ -10,55 +10,41 @@ Jeu 1v1 hybride (**Cookie Clicker × Age of War**, univers *Clash of Clans*) bas
   * `pygame` (ou `pygame-ce`) pour les postes joueurs (`InputControllerAgent`)
 * **Ingescape Whiteboard** (Moniteur 3) et optionnellement **Ingescape Circle** pour charger [platform/clash_of_clicks.igssystem](platform/clash_of_clicks.igssystem)
 
-## Lancement — Phase 2 (Système complet 1v1 + Whiteboard)
+## Lancement — Phase 3 (Système complet : 4 Âges, Tourelles, Sorts, IA)
 
-Remplacer `<iface>` par votre interface réseau (ex. `en0`, `eth0` ou `lo0` en local sur une seule machine).
+Remplacer `<iface>` par votre interface réseau (ex. `en0`, `eth0` ou `lo0` en local).
 
-### Option A : Avec Ingescape Circle (Recommandé en soutenance)
-1. Ouvrir [platform/clash_of_clicks.igssystem](platform/clash_of_clicks.igssystem) dans **Ingescape Circle** (tous les mappings P1, P2, `GameEngineAgent`, `CentralDisplayAgent` et `Whiteboard` sont pré-câblés).
+### Mode 1v1 Humain vs Humain (avec Ingescape Circle ou `--auto-map`)
+1. Ouvrir [platform/clash_of_clicks.igssystem](platform/clash_of_clicks.igssystem) dans **Ingescape Circle** (ou ajouter `--auto-map` sur chaque commande Python).
 2. Lancer **Whiteboard** (nom d'agent `Whiteboard`, port `5670`, interface `<iface>`).
-3. Démarrer les agents Python dans l'ordre suivant :
+3. Démarrer les agents dans l'ordre suivant :
 
 ```bash
 # Terminal 1 : Moteur de combat 1D (50 ms)
-python3 agents/game_engine/main.py --port 5670 --device <iface>
-
-# Terminal 2 : Pilote Whiteboard central (15 FPS)
-python3 agents/central_display/main.py --port 5670 --device <iface>
-
-# Terminal 3 : Économie Joueur 1
-python3 agents/click_economy/main.py --port 5670 --device <iface> --player 1
-
-# Terminal 4 : Économie Joueur 2
-python3 agents/click_economy/main.py --port 5670 --device <iface> --player 2
-
-# Terminal 5 : Poste Joueur 1 (Pygame + Mini-map + Unités Âge 1)
-python3 agents/input_controller/main.py --port 5670 --device <iface> --player 1
-
-# Terminal 6 : Poste Joueur 2 (Pygame + Mini-map + Unités Âge 1)
-python3 agents/input_controller/main.py --port 5670 --device <iface> --player 2
-```
-
-### Option B : Lancement autonome sans Circle (`--auto-map`)
-L'option `--auto-map` câble automatiquement les mappings PUB/SUB entre tous les agents et le `Whiteboard` :
-
-```bash
-# Terminal 1 : Moteur de combat 1D
 python3 agents/game_engine/main.py --port 5670 --device <iface> --auto-map
 
-# Terminal 2 : Pilote Whiteboard central
+# Terminal 2 : Pilote Whiteboard central (15 FPS)
 python3 agents/central_display/main.py --port 5670 --device <iface> --auto-map
 
 # Terminal 3 & 4 : Économies P1 et P2
 python3 agents/click_economy/main.py --port 5670 --device <iface> --player 1 --auto-map
 python3 agents/click_economy/main.py --port 5670 --device <iface> --player 2 --auto-map
 
-# Terminal 5 & 6 : Postes Joueurs P1 et P2
+# Terminal 5 & 6 : Postes Joueurs P1 et P2 (Pygame)
 python3 agents/input_controller/main.py --port 5670 --device <iface> --player 1 --auto-map
 python3 agents/input_controller/main.py --port 5670 --device <iface> --player 2 --auto-map
 ```
 
-*(Note : dans `agents/click_economy/main.py`, ajouter aussi les mappings `kill_reward <- GameEngineAgent` ou utiliser Circle pour la boucle complète de primes d'élimination).*
+### Mode Solo Humain vs IA (`EnemyAIAgent`)
+Remplacer les agents `_P2` par `EnemyAIAgent` (`--difficulty easy|medium|hard`) :
+
+```bash
+python3 agents/game_engine/main.py --port 5670 --device <iface> --auto-map
+python3 agents/central_display/main.py --port 5670 --device <iface> --auto-map
+python3 agents/click_economy/main.py --port 5670 --device <iface> --player 1 --auto-map
+python3 agents/enemy_ai/main.py --port 5670 --device <iface> --difficulty medium --auto-map
+python3 agents/input_controller/main.py --port 5670 --device <iface> --player 1 --auto-map
+```
 
 Options utiles :
 * `--verbose` (`-v`) : active les logs console Ingescape.
@@ -67,15 +53,15 @@ Options utiles :
 
 ## Vérification & Validation (V&V)
 
-Exécuter les suites de tests (bus Ingescape simulé en mémoire + Pygame headless par défaut) :
+Exécuter les trois suites de tests (bus Ingescape simulé en mémoire + Pygame headless par défaut) :
 
 ```bash
-# Suite Phase 1 (Économie & Clicker)
+# Phase 1 : Économie & Clicker
 python3 vv/scripts/test_phase1_clicker.py -v
 
-# Suite Phase 2 (Moteur 1D, Whiteboard & Mini-map)
+# Phase 2 : Moteur 1D, Whiteboard & Mini-map
 python3 vv/scripts/test_phase2_combat.py -v
 
-# Smoke test live multi-agents sur bus Ingescape réel
-python3 vv/scripts/test_phase2_combat.py --live --device lo0 --port 5670
+# Phase 3 : 4 Âges, Tourelles, 12 Unités, 4 Sorts & EnemyAI
+python3 vv/scripts/test_phase3_progression.py -v
 ```

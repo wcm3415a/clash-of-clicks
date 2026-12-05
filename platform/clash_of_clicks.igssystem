@@ -689,6 +689,43 @@
         "plugin": "ingescape_class",
         "uuid": "118ec52d-5aba-5ee0-baa7-ae34d567f092",
         "version": ""
+      },
+      {
+        "className": "EnemyAI",
+        "color": 10181046,
+        "definition": {
+          "inputs": [
+            {
+              "name": "world_state",
+              "type": "STRING"
+            },
+            {
+              "name": "kill_reward",
+              "type": "STRING"
+            },
+            {
+              "name": "reset_game",
+              "type": "IMPULSION"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "validated_action",
+              "type": "STRING"
+            },
+            {
+              "name": "resources_state",
+              "type": "STRING"
+            }
+          ],
+          "services": []
+        },
+        "description": "Agent IA autonome substituable au binôme P2 (profils easy, medium, hard).",
+        "icon": -1,
+        "package": "",
+        "plugin": "ingescape_class",
+        "uuid": "e4a10005-0005-4000-8000-000000000005",
+        "version": "1.0.0"
       }
     ],
     "snippets": []
@@ -792,6 +829,20 @@
           "width": 252,
           "x": 1540,
           "y": 250,
+          "z": 1.0
+        },
+        {
+          "agent": {
+            "instances": []
+          },
+          "class": "e4a10005-0005-4000-8000-000000000005",
+          "height": 220,
+          "name": "EnemyAIAgent",
+          "simulationTime": 0,
+          "uuid": "ea000005-0005-4000-8000-000000000005",
+          "width": 250,
+          "x": 450,
+          "y": 720,
           "z": 1.0
         }
       ],
@@ -1154,6 +1205,54 @@
             "source": "008143c2-5824-48d7-9bb9-625658feb192",
             "sourceIO": {
               "name": "ui_error",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "6e000003-0003-4000-8000-000000000003",
+            "destinationIO": {
+              "name": "validated_action_p2",
+              "type": "INPUT"
+            },
+            "source": "ea000005-0005-4000-8000-000000000005",
+            "sourceIO": {
+              "name": "validated_action",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "ea000005-0005-4000-8000-000000000005",
+            "destinationIO": {
+              "name": "kill_reward",
+              "type": "INPUT"
+            },
+            "source": "6e000003-0003-4000-8000-000000000003",
+            "sourceIO": {
+              "name": "kill_reward_p2",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "ea000005-0005-4000-8000-000000000005",
+            "destinationIO": {
+              "name": "world_state",
+              "type": "INPUT"
+            },
+            "source": "6e000003-0003-4000-8000-000000000003",
+            "sourceIO": {
+              "name": "world_state",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "ea000005-0005-4000-8000-000000000005",
+            "destinationIO": {
+              "name": "reset_game",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "reset_game",
               "type": "OUTPUT"
             }
           }

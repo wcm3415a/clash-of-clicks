@@ -262,6 +262,7 @@ if __name__ == "__main__":
     if auto_map:
         igs.mapping_add("validated_action_p1", "ClickEconomyAgent_P1", "validated_action")
         igs.mapping_add("validated_action_p2", "ClickEconomyAgent_P2", "validated_action")
+        igs.mapping_add("validated_action_p2", "EnemyAIAgent", "validated_action")
         igs.mapping_add("reset_game", "InputControllerAgent_P1", "reset_game")
         igs.mapping_add("reset_game", "InputControllerAgent_P2", "reset_game")
 

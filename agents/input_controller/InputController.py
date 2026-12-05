@@ -52,6 +52,9 @@ class InputController(metaclass=Singleton):
         )
         self._starting_gold: float = float(sim["starting_gold"])
         self._base_gold_per_click: int = int(sim["base_gold_per_click"])
+        self._turret_sell_refund_ratio: float = float(
+            sim.get("turret_sell_refund_ratio", 0.5)
+        )
 
         self._ages_list: list[dict[str, Any]] = list(self._config.get("ages", []))
         self._ages_by_level: dict[int, dict[str, Any]] = {
@@ -73,6 +76,14 @@ class InputController(metaclass=Singleton):
         self._units_by_id: dict[str, dict[str, Any]] = {
             item["id"]: item for item in self._units_list
         }
+        self._turrets_list: list[dict[str, Any]] = list(self._config.get("turrets", []))
+        self._turrets_by_id: dict[str, dict[str, Any]] = {
+            item["id"]: item for item in self._turrets_list
+        }
+        self._spells_list: list[dict[str, Any]] = list(self._config.get("spells", []))
+        self._spells_by_id: dict[str, dict[str, Any]] = {
+            item["id"]: item for item in self._spells_list
+        }
 
         self._request_seq: int = 0
         self._total_clicks: int = 0
@@ -89,6 +100,8 @@ class InputController(metaclass=Singleton):
             "age": 1,
             "buildings": {item["id"]: 0 for item in self._farm_buildings_list},
             "click_upgrades": {item["id"]: 0 for item in self._click_upgrades_list},
+            "turrets": [""],
+            "active_spell": str(self._spells_list[0]["id"]) if self._spells_list else "",
             "spell_charge": 0.0,
             "last_error": "",
         }
@@ -140,8 +153,55 @@ class InputController(metaclass=Singleton):
     def age1_units_config(self) -> list[dict[str, Any]]:
         return [u for u in self._units_list if int(u.get("age_required", 1)) == 1]
 
+    @property
+    def ages_config(self) -> list[dict[str, Any]]:
+        return list(self._ages_list)
+
+    @property
+    def turrets_config(self) -> list[dict[str, Any]]:
+        return list(self._turrets_list)
+
+    @property
+    def spells_config(self) -> list[dict[str, Any]]:
+        return list(self._spells_list)
+
     def get_unit_config(self, unit_id: str) -> dict[str, Any] | None:
         return self._units_by_id.get(unit_id)
+
+    def get_units_for_age(self, age_level: int) -> list[dict[str, Any]]:
+        return [
+            u for u in self._units_list if int(u.get("age_required", 1)) == int(age_level)
+        ]
+
+    def get_turret_config(self, turret_id: str) -> dict[str, Any] | None:
+        return self._turrets_by_id.get(turret_id)
+
+    def get_turret_sell_refund(self, turret_id: str) -> int:
+        cfg = self._turrets_by_id.get(turret_id)
+        if cfg is None:
+            return 0
+        return int(round(int(cfg["cost"]) * self._turret_sell_refund_ratio))
+
+    def get_spell_config(self, spell_id: str) -> dict[str, Any] | None:
+        return self._spells_by_id.get(spell_id)
+
+    def get_active_spell(self, age_level: int | None = None) -> dict[str, Any] | None:
+        if age_level is None:
+            with self._lock:
+                age_level = int(self._resources_state.get("age", 1))
+        unlocked = [
+            s for s in self._spells_list if int(s.get("age_required", 1)) <= int(age_level)
+        ]
+        if not unlocked:
+            return None
+        unlocked.sort(key=lambda s: int(s.get("age_required", 1)))
+        return unlocked[-1]
+
+    def get_next_age_config(self, age_level: int | None = None) -> dict[str, Any] | None:
+        if age_level is None:
+            with self._lock:
+                age_level = int(self._resources_state.get("age", 1))
+        return self._ages_by_level.get(int(age_level) + 1)
 
     # --- Output emitters ---
     def emit_click_farm(self) -> None:
@@ -169,6 +229,29 @@ class InputController(metaclass=Singleton):
         with self._lock:
             self._total_clicks = 0
         igs.output_set_impulsion("reset_game")
+
+    def emit_buy_turret(
+        self, turret_id: str, slot: int | None = None
+    ) -> dict[str, Any]:
+        return self.emit_action_request("turret", turret_id, slot=slot)
+
+    def emit_sell_turret(self, slot: int) -> dict[str, Any]:
+        return self.emit_action_request("turret", "sell", slot=int(slot))
+
+    def emit_upgrade_age(self) -> dict[str, Any] | None:
+        next_age = self.get_next_age_config()
+        if next_age is None:
+            return None
+        return self.emit_action_request("age", str(next_age["id"]))
+
+    def emit_cast_spell(self, spell_id: str | None = None) -> dict[str, Any] | None:
+        resolved = spell_id
+        if not resolved:
+            cfg = self.get_active_spell()
+            if cfg is None:
+                return None
+            resolved = str(cfg["id"])
+        return self.emit_action_request("spell", resolved)
 
     # --- Input & event handlers ---
     def on_resources_state(self, payload_str: str) -> bool:
@@ -233,6 +316,7 @@ class InputController(metaclass=Singleton):
             copy["click_upgrades"] = dict(
                 self._resources_state.get("click_upgrades", {})
             )
+            copy["turrets"] = list(self._resources_state.get("turrets", [""]))
             return copy
 
     def get_world_state(self) -> dict[str, Any]:
@@ -286,6 +370,14 @@ class InputController(metaclass=Singleton):
             if category == "troop":
                 cfg = self._units_by_id[item_id]
                 return int(cfg["cost"])
+            if category == "turret":
+                cfg = self._turrets_by_id[item_id]
+                return int(cfg["cost"])
+            if category == "age":
+                next_age = self.get_next_age_config()
+                if next_age is not None:
+                    return int(next_age["upgrade_cost_gold"])
+                return 0
             raise KeyError(f"Unknown category: {category}")
 
     def get_age_name(self, age_level: int) -> str:
