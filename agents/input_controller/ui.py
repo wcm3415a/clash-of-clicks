@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pygame
@@ -118,6 +119,10 @@ class ClickerUI:
         self._music = EpicMusicPlayer(enabled=enable_audio)
         self._music.start()
 
+        self._sprite_cache: dict[str, pygame.Surface] = {}
+        self._scaled_sprite_cache: dict[tuple[str, int], pygame.Surface] = {}
+        self._load_village_sprites()
+
         self._anim_time = 0.0
         self._chest_pulse = 0.0
         self._particles: list[FloatingText] = []
@@ -220,6 +225,47 @@ class ClickerUI:
     @property
     def sfx_history(self) -> list[str]:
         return self._music.sfx_history
+
+    @property
+    def loaded_village_sprites_count(self) -> int:
+        return len(self._sprite_cache)
+
+    def _load_village_sprites(self) -> None:
+        sprites_dir = Path(__file__).resolve().parents[2] / "assets" / "sprites"
+        if not sprites_dir.is_dir():
+            return
+        pid = self._agent.player_id
+        suffix = f"_p{pid}"
+        for png_path in sorted(sprites_dir.glob(f"*{suffix}.png")):
+            stem = png_path.stem
+            if not (stem.startswith("farm_") or stem.startswith("hdv_") or stem.startswith("turret_")):
+                continue
+            try:
+                surf = pygame.image.load(str(png_path))
+                if pygame.display.get_surface() is not None:
+                    surf = surf.convert_alpha()
+                self._sprite_cache[stem] = surf
+            except (pygame.error, OSError):
+                continue
+
+    def _get_scaled_sprite(self, key: str, target_h: int) -> pygame.Surface | None:
+        base_surf = self._sprite_cache.get(key)
+        if base_surf is None or target_h <= 0:
+            return None
+        cache_key = (key, target_h)
+        cached = self._scaled_sprite_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        bw, bh = base_surf.get_size()
+        if bw <= 0 or bh <= 0:
+            return None
+        target_w = max(1, int(round(target_h * (bw / float(bh)))))
+        try:
+            scaled = pygame.transform.smoothscale(base_surf, (target_w, target_h))
+        except pygame.error:
+            scaled = pygame.transform.scale(base_surf, (target_w, target_h))
+        self._scaled_sprite_cache[cache_key] = scaled
+        return scaled
 
     def _build_layout(self) -> None:
         self.mute_rect = pygame.Rect(WIDTH - 314, 21, 96, 38)
@@ -1233,17 +1279,32 @@ class ClickerUI:
 
     def _draw_village_diorama(self, state: dict[str, Any]) -> None:
         v_rect = self.village_rect
-        pygame.draw.rect(self.screen, (18, 26, 40), v_rect, border_radius=11)
+        pygame.draw.rect(self.screen, (16, 24, 38), v_rect, border_radius=11)
 
-        # Ciel & prairie stylisés
+        # Ciel nocturne étoilé + montagnes lointaines + prairie 2.5D
         sky_rect = pygame.Rect(v_rect.x + 2, v_rect.y + 2, v_rect.w - 4, 88)
-        horizon_rect = pygame.Rect(v_rect.x + 2, v_rect.y + 56, v_rect.w - 4, 34)
+        horizon_rect = pygame.Rect(v_rect.x + 2, v_rect.y + 52, v_rect.w - 4, 38)
         grass_rect = pygame.Rect(v_rect.x + 2, v_rect.y + 88, v_rect.w - 4, v_rect.h - 90)
-        pygame.draw.rect(self.screen, (25, 42, 68), sky_rect, border_top_left_radius=10, border_top_right_radius=10)
-        pygame.draw.rect(self.screen, (36, 58, 92), horizon_rect)
-        pygame.draw.rect(self.screen, (34, 72, 48), grass_rect, border_bottom_left_radius=10, border_bottom_right_radius=10)
-        # Chemin du village
-        pygame.draw.rect(self.screen, (78, 70, 58), pygame.Rect(v_rect.x + 18, v_rect.y + 114, v_rect.w - 36, 10), border_radius=4)
+        pygame.draw.rect(self.screen, (20, 34, 58), sky_rect, border_top_left_radius=10, border_top_right_radius=10)
+        pygame.draw.rect(self.screen, (30, 50, 82), horizon_rect)
+        # Chaîne de collines en arrière-plan
+        hill_pts = [
+            (v_rect.x + 4, v_rect.y + 90),
+            (v_rect.x + 90, v_rect.y + 62),
+            (v_rect.x + 190, v_rect.y + 80),
+            (v_rect.x + 310, v_rect.y + 56),
+            (v_rect.x + 440, v_rect.y + 78),
+            (v_rect.x + 590, v_rect.y + 58),
+            (v_rect.x + 710, v_rect.y + 76),
+            (v_rect.right - 4, v_rect.y + 64),
+            (v_rect.right - 4, v_rect.y + 90),
+        ]
+        pygame.draw.polygon(self.screen, (26, 46, 70), hill_pts)
+        pygame.draw.rect(self.screen, (34, 74, 48), grass_rect, border_bottom_left_radius=10, border_bottom_right_radius=10)
+        pygame.draw.rect(self.screen, (42, 88, 56), pygame.Rect(v_rect.x + 4, v_rect.y + 88, v_rect.w - 8, 12))
+        # Chemin pavé du village
+        pygame.draw.rect(self.screen, (88, 78, 66), pygame.Rect(v_rect.x + 18, v_rect.y + 114, v_rect.w - 36, 12), border_radius=5)
+        pygame.draw.rect(self.screen, (112, 100, 84), pygame.Rect(v_rect.x + 18, v_rect.y + 114, v_rect.w - 36, 4), border_radius=3)
 
         # Titre & niveau village
         age_lvl = max(1, min(4, int(state.get("age", 1))))
@@ -1259,187 +1320,133 @@ class ClickerUI:
             True,
             TEXT,
         )
-        self.screen.blit(v_title, (v_rect.x + 12, v_rect.y + 8))
-        self.screen.blit(v_sub, (v_rect.right - v_sub.get_width() - 12, v_rect.y + 10))
+        self.screen.blit(v_title, (v_rect.x + 12, v_rect.y + 6))
+        self.screen.blit(v_sub, (v_rect.right - v_sub.get_width() - 12, v_rect.y + 8))
 
-        # 1. Dessin du HDV évolutif à gauche du diorama
-        hdv_x = v_rect.x + 36
-        ground_y = v_rect.y + 116
+        # 1. Dessin du HDV HD à gauche du diorama (sprite HD + tourelles ou repli 2.5D)
+        hdv_x = v_rect.x + 30
+        ground_y = v_rect.y + 118
         age_cfg = next((a for a in self._agent.ages_config if int(a["level"]) == age_lvl), {})
         hdv_col = _hex_to_rgb(str(age_cfg.get("theme_color", "#8D6E63")), WOOD_LIGHT)
         team_col = P1_BLUE if self._agent.player_id == 1 else P2_RED
+        pid = self._agent.player_id
 
-        if age_lvl == 1:
-            # Campement Primitif : tente/hutte en bois + feu de camp
-            pygame.draw.polygon(
-                self.screen,
-                hdv_col,
-                [(hdv_x, ground_y), (hdv_x + 38, ground_y - 46), (hdv_x + 76, ground_y)],
-            )
-            pygame.draw.polygon(
-                self.screen,
-                GOLD_DARK,
-                [(hdv_x, ground_y), (hdv_x + 38, ground_y - 46), (hdv_x + 76, ground_y)],
-                width=2,
-            )
-            pygame.draw.rect(self.screen, (36, 24, 16), pygame.Rect(hdv_x + 28, ground_y - 22, 20, 22), border_radius=4)
+        hdv_sprite = self._get_scaled_sprite(f"hdv_age_{age_lvl}_p{pid}", 94)
+        if hdv_sprite is not None:
+            pygame.draw.ellipse(self.screen, (20, 44, 30), pygame.Rect(hdv_x + 4, ground_y - 6, hdv_sprite.get_width() - 8, 12))
+            self.screen.blit(hdv_sprite, (hdv_x + 6, ground_y - hdv_sprite.get_height() + 4))
+            hdv_center_x = hdv_x + 6 + hdv_sprite.get_width() // 2
         else:
-            # Âges 2-4 : château avec remparts, tours, donjon & bannière
-            keep_h = 36 + age_lvl * 8
-            keep_w = 56 + age_lvl * 6
-            # Tours latérales
-            pygame.draw.rect(self.screen, hdv_col, pygame.Rect(hdv_x - 8, ground_y - keep_h - 6, 18, keep_h + 6), border_radius=3)
-            pygame.draw.rect(self.screen, hdv_col, pygame.Rect(hdv_x + keep_w - 10, ground_y - keep_h - 6, 18, keep_h + 6), border_radius=3)
-            # Corps principal
-            pygame.draw.rect(self.screen, hdv_col, pygame.Rect(hdv_x, ground_y - keep_h, keep_w, keep_h), border_radius=4)
-            pygame.draw.rect(self.screen, team_col, pygame.Rect(hdv_x, ground_y - keep_h, keep_w, keep_h), width=2, border_radius=4)
-            # Toit/couronne d'âge
-            roof_col = GOLD if age_lvl >= 3 else (196, 118, 64)
-            pygame.draw.polygon(
-                self.screen,
-                roof_col,
-                [(hdv_x - 4, ground_y - keep_h), (hdv_x + keep_w // 2, ground_y - keep_h - 18), (hdv_x + keep_w + 4, ground_y - keep_h)],
-            )
-            # Porte
-            pygame.draw.rect(self.screen, (22, 26, 36), pygame.Rect(hdv_x + keep_w // 2 - 9, ground_y - 22, 18, 22), border_radius=5)
-
-        # Drapeau équipe au-dessus du HDV
-        flag_x = hdv_x + 36
-        flag_y = ground_y - (52 if age_lvl == 1 else 62 + age_lvl * 7)
-        pygame.draw.line(self.screen, TEXT, (flag_x, flag_y + 14), (flag_x, flag_y - 4), 2)
-        pygame.draw.polygon(self.screen, team_col, [(flag_x, flag_y - 4), (flag_x + 15, flag_y + 1), (flag_x, flag_y + 6)])
+            hdv_center_x = hdv_x + 38
+            if age_lvl == 1:
+                pygame.draw.polygon(
+                    self.screen,
+                    hdv_col,
+                    [(hdv_x, ground_y), (hdv_x + 38, ground_y - 46), (hdv_x + 76, ground_y)],
+                )
+                pygame.draw.rect(self.screen, (36, 24, 16), pygame.Rect(hdv_x + 28, ground_y - 22, 20, 22), border_radius=4)
+            else:
+                keep_h = 36 + age_lvl * 8
+                keep_w = 56 + age_lvl * 6
+                pygame.draw.rect(self.screen, hdv_col, pygame.Rect(hdv_x, ground_y - keep_h, keep_w, keep_h), border_radius=4)
+                pygame.draw.rect(self.screen, team_col, pygame.Rect(hdv_x, ground_y - keep_h, keep_w, keep_h), width=2, border_radius=4)
 
         # Tourelles installées sur les créneaux
         turrets = list(state.get("turrets", []))
         for t_idx, t_id in enumerate(turrets):
             if t_id:
-                tx = hdv_x + t_idx * 24
-                ty = ground_y - 16
-                pygame.draw.rect(self.screen, (88, 102, 124), pygame.Rect(tx, ty, 12, 14), border_radius=2)
-                pygame.draw.circle(self.screen, GOLD, (tx + 6, ty), 4)
+                t_spr = self._get_scaled_sprite(f"turret_{t_id}_p{pid}", 30)
+                tx = hdv_x + t_idx * 28
+                ty = ground_y - 34
+                if t_spr is not None:
+                    self.screen.blit(t_spr, (tx, ty))
+                else:
+                    pygame.draw.rect(self.screen, (88, 102, 124), pygame.Rect(tx, ty + 14, 12, 14), border_radius=2)
+                    pygame.draw.circle(self.screen, GOLD, (tx + 6, ty + 14), 4)
 
         hdv_tag = self._font_tiny.render(f"HDV Â{age_lvl}", True, TEXT)
-        self.screen.blit(hdv_tag, (hdv_x + 16, ground_y + 12))
+        self.screen.blit(hdv_tag, hdv_tag.get_rect(center=(hdv_center_x, ground_y + 18)))
 
-        # 2. Dessin des 6 parcelles de bâtiments de farm / mines
+        # 2. Dessin des 6 parcelles de bâtiments de farm / mines avec sprites HD ombrés
         farm_list = self._agent.farm_buildings_config
-        slot_start_x = v_rect.x + 160
+        slot_start_x = v_rect.x + 154
         slot_step = 104
         for idx, cfg in enumerate(farm_list[:6]):
             b_id = str(cfg["id"])
             lvl = int(buildings_map.get(b_id, 0))
             bx = slot_start_x + idx * slot_step
-            cx = bx + 42
+            cx = bx + 44
 
-            # Socle parcelle
-            plot_rect = pygame.Rect(bx + 6, ground_y - 4, 72, 10)
+            # Socle parcelle 2.5D
+            plot_rect = pygame.Rect(bx + 6, ground_y - 6, 76, 13)
             pygame.draw.ellipse(
-                self.screen, (48, 86, 56) if lvl > 0 else (40, 56, 48), plot_rect
+                self.screen, (52, 98, 60) if lvl > 0 else (38, 56, 48), plot_rect
+            )
+            pygame.draw.ellipse(
+                self.screen, GOLD_DARK if lvl > 0 else (64, 86, 78), plot_rect, width=1
             )
 
             if lvl <= 0:
-                # Emplacement vide constructible
-                empty_r = pygame.Rect(bx + 16, ground_y - 34, 52, 30)
-                pygame.draw.rect(self.screen, (32, 48, 44), empty_r, width=1, border_radius=6)
-                short_name = str(cfg["name"]).split()[0][:8]
-                s_lbl = self._font_tiny.render(short_name, True, (118, 138, 132))
-                self.screen.blit(s_lbl, s_lbl.get_rect(center=(cx, ground_y - 18)))
+                # Emplacement constructible avec silhouette fantôme du sprite
+                ghost = self._get_scaled_sprite(f"farm_{b_id}_p{pid}", 52)
+                if ghost is not None:
+                    g_copy = ghost.copy()
+                    g_copy.set_alpha(58)
+                    self.screen.blit(g_copy, (cx - g_copy.get_width() // 2, ground_y - g_copy.get_height() + 4))
+                else:
+                    empty_r = pygame.Rect(bx + 16, ground_y - 34, 52, 30)
+                    pygame.draw.rect(self.screen, (32, 48, 44), empty_r, width=1, border_radius=6)
+                short_name = str(cfg["name"]).split()[0][:9]
+                s_lbl = self._font_tiny.render(short_name, True, (152, 174, 166))
+                self.screen.blit(s_lbl, s_lbl.get_rect(center=(cx, ground_y + 18)))
                 continue
 
             # Tier visuel (1 = niv 1-2, 2 = niv 3-5, 3 = niv 6+)
             tier = 3 if lvl >= 6 else (2 if lvl >= 3 else 1)
             self._draw_farm_building_sprite(b_id, cx, ground_y, tier)
 
-            # Badge de niveau
-            lvl_bg = pygame.Rect(cx - 16, ground_y + 10, 32, 16)
-            pygame.draw.rect(self.screen, GOLD if tier >= 2 else CARD, lvl_bg, border_radius=5)
-            pygame.draw.rect(self.screen, GOLD_DARK, lvl_bg, width=1, border_radius=5)
+            # Badge de niveau + étoiles de palier
+            stars = "★" * tier
+            lvl_bg = pygame.Rect(cx - 24, ground_y + 9, 48, 17)
+            pygame.draw.rect(self.screen, GOLD if tier >= 2 else CARD, lvl_bg, border_radius=6)
+            pygame.draw.rect(self.screen, GOLD_DARK, lvl_bg, width=1, border_radius=6)
             lvl_s = self._font_tiny.render(
-                f"x{lvl}", True, (18, 22, 30) if tier >= 2 else GOLD
+                f"x{lvl} {stars}", True, (18, 22, 30) if tier >= 2 else GOLD
             )
             self.screen.blit(lvl_s, lvl_s.get_rect(center=lvl_bg.center))
 
         pygame.draw.rect(self.screen, BORDER_BRIGHT, v_rect, width=1, border_radius=11)
 
     def _draw_farm_building_sprite(self, building_id: str, cx: int, ground_y: int, tier: int) -> None:
-        if building_id == "mine_or_1":
-            # Mine d'or avec arche de pierre + rail + tas de pépites (évolue en taille et brillance)
-            w = 46 + tier * 6
-            h = 30 + tier * 5
-            pygame.draw.polygon(
-                self.screen,
-                (108, 114, 128),
-                [(cx - w // 2, ground_y), (cx - w // 3, ground_y - h), (cx + w // 3, ground_y - h), (cx + w // 2, ground_y)],
-            )
-            pygame.draw.rect(self.screen, (26, 28, 36), pygame.Rect(cx - 10, ground_y - 20, 20, 20), border_radius=6)
-            pygame.draw.rect(self.screen, WOOD_LIGHT, pygame.Rect(cx - 13, ground_y - 22, 26, 4))
-            # Pépites d'or animées
-            for off in range(tier):
-                gx = cx - 14 + off * 11
-                pygame.draw.circle(self.screen, GOLD, (gx, ground_y - 4), 4)
-        elif building_id == "ferme_clics":
-            # Moulin de ferme avec pales tournantes
-            h = 34 + tier * 6
-            pygame.draw.polygon(
-                self.screen,
-                (176, 128, 82) if tier == 1 else (210, 158, 86),
-                [(cx - 16, ground_y), (cx - 10, ground_y - h), (cx + 10, ground_y - h), (cx + 16, ground_y)],
-            )
-            pygame.draw.polygon(
-                self.screen,
-                (192, 68, 56) if tier < 3 else GOLD,
-                [(cx - 14, ground_y - h), (cx, ground_y - h - 12), (cx + 14, ground_y - h)],
-            )
-            hub = (cx, ground_y - h + 6)
-            angle = self._anim_time * (1.8 + tier * 0.4)
-            blade_len = 16 + tier * 3
-            for k in range(4):
-                a = angle + k * (math.pi / 2.0)
-                ex = hub[0] + int(round(math.cos(a) * blade_len))
-                ey = hub[1] + int(round(math.sin(a) * blade_len))
-                pygame.draw.line(self.screen, TEXT, hub, (ex, ey), 2)
-            pygame.draw.circle(self.screen, GOLD, hub, 3)
-        elif building_id == "cabane_ouvrier":
-            # Atelier d'ouvrier + cheminée fumante
-            w = 40 + tier * 5
-            h = 26 + tier * 4
-            pygame.draw.rect(self.screen, WOOD_LIGHT, pygame.Rect(cx - w // 2, ground_y - h, w, h), border_radius=3)
-            pygame.draw.polygon(
-                self.screen,
-                (70, 130, 180) if tier >= 2 else (140, 82, 46),
-                [(cx - w // 2 - 4, ground_y - h), (cx, ground_y - h - 14), (cx + w // 2 + 4, ground_y - h)],
-            )
-            # Cheminée + fumée animée
-            pygame.draw.rect(self.screen, (90, 96, 110), pygame.Rect(cx + 8, ground_y - h - 14, 7, 12))
-            puff_y = ground_y - h - 20 - int((self._anim_time * 18) % 12)
-            pygame.draw.circle(self.screen, (200, 210, 224), (cx + 11, puff_y), 3 + tier)
-        elif building_id == "mine_or_avancee":
-            # Carrière industrielle dorée + derrick
-            w = 48 + tier * 5
-            h = 34 + tier * 5
-            pygame.draw.rect(self.screen, (72, 92, 118), pygame.Rect(cx - w // 2, ground_y - h + 10, w, h - 10), border_radius=4)
-            pygame.draw.line(self.screen, GOLD, (cx - 12, ground_y - 10), (cx, ground_y - h - 8), 3)
-            pygame.draw.line(self.screen, GOLD, (cx + 12, ground_y - 10), (cx, ground_y - h - 8), 3)
-            pygame.draw.circle(self.screen, BLUE_XP if tier >= 2 else GOLD, (cx, ground_y - h - 8), 4 + tier)
-        elif building_id == "tresorerie_imperiale":
-            # Palais / coupole impériale dorée
-            w = 48 + tier * 5
-            pygame.draw.rect(self.screen, (118, 128, 152), pygame.Rect(cx - w // 2, ground_y - 28, w, 28), border_radius=3)
-            pygame.draw.ellipse(self.screen, GOLD, pygame.Rect(cx - 18, ground_y - 46 - tier * 3, 36, 26))
-            pygame.draw.rect(self.screen, (220, 230, 245), pygame.Rect(cx - 14, ground_y - 22, 6, 22))
-            pygame.draw.rect(self.screen, (220, 230, 245), pygame.Rect(cx + 8, ground_y - 22, 6, 22))
-        else:
-            # Banque du Clan : coffre-fort royal violet & or
-            w = 50 + tier * 5
-            h = 32 + tier * 4
-            pygame.draw.rect(self.screen, (92, 54, 138), pygame.Rect(cx - w // 2, ground_y - h, w, h), border_radius=6)
-            pygame.draw.rect(self.screen, GOLD, pygame.Rect(cx - w // 2, ground_y - h, w, h), width=2, border_radius=6)
-            pygame.draw.circle(self.screen, GOLD, (cx, ground_y - h // 2), 7 + tier)
+        pid = self._agent.player_id
+        target_h = 58 + (tier - 1) * 7
+        spr = self._get_scaled_sprite(f"farm_{building_id}_p{pid}", target_h)
 
-        # Étincelle dorée pour les bâtiments haut niveau
+        # Halo doux proportionnel au niveau d'amélioration
         if tier >= 2:
-            spark_x = cx + int(math.sin(self._anim_time * 3.0) * 14)
-            spark_y = ground_y - 44 - abs(int(math.cos(self._anim_time * 2.5) * 6))
+            glow_r = 26 + tier * 5
+            glow_s = pygame.Surface((glow_r * 2, glow_r * 2), pygame.SRCALPHA)
+            glow_col = (247, 201, 72, 42 if tier == 2 else 72)
+            pygame.draw.circle(glow_s, glow_col, (glow_r, glow_r), glow_r)
+            self.screen.blit(glow_s, (cx - glow_r, ground_y - target_h // 2 - glow_r + 2))
+
+        if spr is not None:
+            sx = cx - spr.get_width() // 2
+            sy = ground_y - spr.get_height() + 5
+            self.screen.blit(spr, (sx, sy))
+            if building_id == "cabane_ouvrier":
+                puff_y = sy + 4 - int((self._anim_time * 16) % 12)
+                pygame.draw.circle(self.screen, (218, 226, 238), (cx + 10, puff_y), 3 + tier)
+        else:
+            # Secours 2.5D riche si les sprites ne sont pas présents
+            w = 46 + tier * 5
+            h = 32 + tier * 4
+            pygame.draw.rect(self.screen, WOOD_LIGHT, pygame.Rect(cx - w // 2, ground_y - h, w, h), border_radius=5)
+            pygame.draw.rect(self.screen, GOLD, pygame.Rect(cx - w // 2, ground_y - h, w, h), width=2, border_radius=5)
+
+        if tier >= 2:
+            spark_x = cx + int(math.sin(self._anim_time * 3.0 + cx * 0.1) * 18)
+            spark_y = ground_y - target_h + 6 - abs(int(math.cos(self._anim_time * 2.5) * 6))
             pygame.draw.circle(self.screen, GOLD, (spark_x, spark_y), 2)
 
     def _draw_shop_panel(self, state: dict[str, Any]) -> None:

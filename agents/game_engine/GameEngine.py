@@ -89,6 +89,7 @@ class BaseState:
     max_hp: float
     age: int = 1
     turrets: list[TurretState | None] = field(default_factory=list)
+    buildings: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -258,6 +259,7 @@ class GameEngine(metaclass=Singleton):
                 "turret_slots": [
                     t.turret_id if t is not None else None for t in base.turrets
                 ],
+                "buildings": dict(base.buildings),
             }
 
         units_list = [
@@ -541,6 +543,14 @@ class GameEngine(metaclass=Singleton):
         except (TypeError, ValueError):
             lvl_num = None
         lvl_str = f" (niv. {lvl_num})" if lvl_num and lvl_num > 0 else ""
+        if category == "building":
+            base = self._bases[player_id]
+            next_lvl = (
+                lvl_num
+                if (lvl_num is not None and lvl_num > 0)
+                else (base.buildings.get(item_id, 0) + 1)
+            )
+            base.buildings[item_id] = max(base.buildings.get(item_id, 0), next_lvl)
         self._pending_events.append(
             {
                 "type": "upgrade",

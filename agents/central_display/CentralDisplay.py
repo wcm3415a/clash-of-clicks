@@ -67,18 +67,42 @@ DECOR_TOKENS = (
 
 # (shape_type, width, height, stroke_width, air_offset)
 UNIT_VISUAL_SPECS: dict[str, tuple[str, float, float, float, float]] = {
-    "barbare": ("rectangle", 24.0, 28.0, 3.0, 0.0),
-    "archer": ("ellipse", 18.0, 26.0, 2.5, 0.0),
-    "gobelin": ("ellipse", 16.0, 20.0, 2.5, 0.0),
-    "geant": ("rectangle", 36.0, 44.0, 3.5, 0.0),
-    "chevalier": ("rectangle", 28.0, 34.0, 3.5, 0.0),
-    "sorcier": ("ellipse", 22.0, 30.0, 3.0, 0.0),
-    "valkyrie": ("ellipse", 28.0, 32.0, 3.5, 0.0),
-    "chevaucheur_cochon": ("rectangle", 30.0, 26.0, 3.0, 0.0),
-    "archimage": ("ellipse", 24.0, 34.0, 3.5, 0.0),
-    "pekka": ("rectangle", 40.0, 48.0, 4.0, 0.0),
-    "dragon": ("ellipse", 36.0, 28.0, 3.5, 76.0),
-    "golem": ("rectangle", 46.0, 52.0, 4.0, 0.0),
+    "barbare": ("rectangle", 38.0, 46.0, 3.5, 0.0),
+    "archer": ("ellipse", 30.0, 42.0, 3.0, 0.0),
+    "gobelin": ("ellipse", 28.0, 34.0, 3.0, 0.0),
+    "geant": ("rectangle", 54.0, 66.0, 4.0, 0.0),
+    "chevalier": ("rectangle", 44.0, 52.0, 4.0, 0.0),
+    "sorcier": ("ellipse", 36.0, 48.0, 3.5, 0.0),
+    "valkyrie": ("ellipse", 44.0, 50.0, 4.0, 0.0),
+    "chevaucheur_cochon": ("rectangle", 48.0, 42.0, 3.5, 0.0),
+    "archimage": ("ellipse", 38.0, 52.0, 4.0, 0.0),
+    "pekka": ("rectangle", 60.0, 72.0, 4.5, 0.0),
+    "dragon": ("ellipse", 60.0, 48.0, 4.0, 108.0),
+    "golem": ("rectangle", 68.0, 76.0, 4.5, 0.0),
+}
+
+UNIT_SPRITE_HEIGHTS: dict[str, float] = {
+    "gobelin": 62.0,
+    "archer": 70.0,
+    "barbare": 74.0,
+    "sorcier": 76.0,
+    "chevaucheur_cochon": 78.0,
+    "valkyrie": 80.0,
+    "archimage": 82.0,
+    "chevalier": 84.0,
+    "dragon": 98.0,
+    "geant": 104.0,
+    "pekka": 110.0,
+    "golem": 116.0,
+}
+
+FARM_FALLBACK_COLORS: dict[str, str] = {
+    "mine_or_1": "#FFB300",
+    "ferme_clics": "#8BC34A",
+    "cabane_ouvrier": "#A1887F",
+    "mine_or_avancee": "#29B6F6",
+    "tresorerie_imperiale": "#FFD54F",
+    "banque_clan": "#AB47BC",
 }
 
 TURRET_COLORS: dict[str, tuple[str, str]] = {
@@ -116,6 +140,11 @@ class CentralDisplay(metaclass=Singleton):
         self._units_cfg: dict[str, dict[str, Any]] = {
             str(item["id"]): item for item in self._config.get("units", [])
         }
+        self._farm_order: list[str] = [
+            str(item["id"])
+            for item in self._config.get("farm_buildings", [])
+            if isinstance(item, dict) and item.get("id")
+        ]
 
         self._wb_width: int = 1200
         self._wb_height: int = 600
@@ -203,6 +232,9 @@ class CentralDisplay(metaclass=Singleton):
             self._turret_ids: dict[str, int] = {}
             self._pending_turrets: set[str] = set()
             self._orphaned_turret_keys: set[str] = set()
+            self._farm_ids: dict[str, int] = {}
+            self._pending_farms: set[str] = set()
+            self._orphaned_farm_keys: set[str] = set()
             self._spell_ids: dict[str, int] = {}
             self._pending_spells: set[str] = set()
             self._orphaned_spell_keys: set[str] = set()
@@ -293,6 +325,11 @@ class CentralDisplay(metaclass=Singleton):
             return dict(self._turret_ids)
 
     @property
+    def farm_element_ids(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._farm_ids)
+
+    @property
     def spell_element_ids(self) -> dict[str, int]:
         with self._lock:
             return dict(self._spell_ids)
@@ -325,6 +362,7 @@ class CentralDisplay(metaclass=Singleton):
                 + len(self._static_ids)
                 + len(self._age_badge_ids)
                 + len(self._turret_ids)
+                + len(self._farm_ids)
                 + len(self._spell_ids)
                 + len(self._spell_fx_ids)
                 + len(self._attack_ids)
@@ -436,6 +474,21 @@ class CentralDisplay(metaclass=Singleton):
                 ids.add(str(atk["id"]))
         return ids
 
+    def _active_farm_keys(self) -> set[str]:
+        keys: set[str] = set()
+        bases = self._world_state.get("bases", {})
+        for pkey in ("p1", "p2"):
+            bdata = bases.get(pkey, {})
+            blds = bdata.get("buildings", {})
+            if isinstance(blds, dict):
+                for bid, lvl in blds.items():
+                    try:
+                        if int(lvl) > 0:
+                            keys.add(f"{pkey}:{bid}")
+                    except (TypeError, ValueError):
+                        continue
+        return keys
+
     def element_created(self, element_id: int, token: str) -> None:
         with self._lock:
             if not token:
@@ -478,6 +531,21 @@ class CentralDisplay(metaclass=Singleton):
                     self._turret_ids[key] = int(element_id)
                 else:
                     self._orphaned_turret_keys.discard(key)
+                    igs.service_call("Whiteboard", "remove", (int(element_id),), None)
+                return
+
+            if token.startswith("FARM:"):
+                key = token.split(":", 1)[1]
+                is_pending = key in self._pending_farms
+                self._pending_farms.discard(key)
+                if (
+                    is_pending
+                    and key in self._active_farm_keys()
+                    and key not in self._orphaned_farm_keys
+                ):
+                    self._farm_ids[key] = int(element_id)
+                else:
+                    self._orphaned_farm_keys.discard(key)
                     igs.service_call("Whiteboard", "remove", (int(element_id),), None)
                 return
 
@@ -598,6 +666,7 @@ class CentralDisplay(metaclass=Singleton):
                 or self._unit_ids
                 or self._unit_hp_ids
                 or self._turret_ids
+                or self._farm_ids
                 or self._spell_ids
                 or self._spell_fx_ids
                 or self._attack_ids
@@ -607,6 +676,7 @@ class CentralDisplay(metaclass=Singleton):
                 or self._pending_static
                 or self._pending_age_badges
                 or self._pending_turrets
+                or self._pending_farms
                 or self._pending_spells
                 or self._pending_spell_fx
                 or self._pending_attacks
@@ -662,12 +732,14 @@ class CentralDisplay(metaclass=Singleton):
             or self._static_ids
             or self._unit_ids
             or self._unit_hp_ids
+            or self._farm_ids
             or self._spell_fx_ids
             or self._attack_ids
             or self._pending_decor
             or self._pending_static
             or self._pending_units
             or self._pending_unit_hp
+            or self._pending_farms
             or self._pending_spell_fx
             or self._pending_attacks
         ):
@@ -695,6 +767,7 @@ class CentralDisplay(metaclass=Singleton):
                 or self._unit_ids
                 or self._unit_hp_ids
                 or self._turret_ids
+                or self._farm_ids
                 or self._spell_ids
                 or self._spell_fx_ids
                 or self._attack_ids
@@ -787,14 +860,14 @@ class CentralDisplay(metaclass=Singleton):
         mins = elapsed_sec // 60
         secs = elapsed_sec % 60
         if paused and status not in ("p1_win", "p2_win"):
-            return "CLASH OF CLICKS — EN PAUSE (MENU)", "#90CAF9"
+            return "PAUSE", "#90CAF9"
         if status == "waiting":
-            return "CLASH OF CLICKS — EN ATTENTE", "#E0E6F0"
+            return "00:00", "#E0E6F0"
         if status == "p1_win":
-            return "VICTOIRE JOUEUR 1 !", "#43B581"
+            return "VICTOIRE J1", "#43B581"
         if status == "p2_win":
-            return "VICTOIRE JOUEUR 2 !", "#EF5350"
-        return f"COMBAT EN COURS | {mins:02d}:{secs:02d}", "#FFD54F"
+            return "VICTOIRE J2", "#EF5350"
+        return f"{mins:02d}:{secs:02d}", "#FFD54F"
 
     def _add_image(
         self,
@@ -980,73 +1053,87 @@ class CentralDisplay(metaclass=Singleton):
         if sp_id == "sort_guerison":
             center_norm = sum(target_xs) / len(target_xs) if target_xs else (0.15 if owner == 1 else 0.85)
             pulse = 0.5 + 0.5 * math.sin(progress * 4.0 * math.pi)
-            aura_w = max(90.0, lane_w * (0.22 + 0.06 * pulse))
-            aura_h = 26.0 + 10.0 * pulse
+            aura_w = max(175.0, lane_w * (0.32 + 0.08 * pulse))
+            aura_h = 56.0 + 18.0 * pulse
             cx = lane_left + center_norm * lane_w
             main_shape = (
                 "ellipse",
                 cx - aura_w * 0.5,
-                lane_y - aura_h + 6.0,
+                lane_y - aura_h + 12.0,
                 aura_w,
                 aura_h,
                 "#66BB6A" if pulse > 0.4 else "#43B581",
-                "#C8E6C9",
-                2.0,
+                "#E8F5E9",
+                3.5,
             )
-            for idx in range(3):
-                phase = (progress * 2.0 + idx * 0.33) % 1.0
-                px = cx + (idx - 1) * (aura_w * 0.28)
-                py = lane_y - 12.0 - phase * 68.0
-                sz = 10.0 - 4.0 * phase
-                fx_list.append((str(idx), "ellipse", px - sz * 0.5, py, sz, sz, "#B9F6CA", "#43B581", 1.5))
+            for idx in range(5):
+                phase = (progress * 2.2 + idx * 0.20) % 1.0
+                px = cx + (idx - 2) * (aura_w * 0.19)
+                py = lane_y - 24.0 - phase * 130.0
+                sz = 22.0 - 8.0 * phase
+                fx_list.append((str(idx), "ellipse", px - sz * 0.5, py, sz, sz, "#B9F6CA", "#43B581", 2.0))
             return main_shape, fx_list
 
         if sp_id == "sort_foudre":
             xs = target_xs[:3] if target_xs else ([0.65] if owner == 1 else [0.35])
-            bolt_w = max(8.0, 22.0 * (1.0 - 0.6 * progress))
+            bolt_w = max(20.0, 44.0 * (1.0 - 0.45 * progress))
             drop = min(1.0, progress * 2.4)
             first_x = lane_left + xs[0] * lane_w
-            cloud_y = lane_y - 175.0
+            cloud_y = lane_y - 255.0
             main_shape = (
                 "ellipse",
-                first_x - 36.0,
+                first_x - 70.0,
                 cloud_y,
-                72.0,
-                20.0,
+                140.0,
+                40.0,
                 "#29B6F6",
                 "#E1F5FE",
-                2.0,
+                3.0,
             )
             for idx, x_norm in enumerate(xs):
                 bx = lane_left + x_norm * lane_w
-                bolt_h = max(14.0, (lane_y - (cloud_y + 14.0)) * drop)
+                bolt_h = max(26.0, (lane_y - (cloud_y + 24.0)) * drop)
                 fx_list.append(
                     (
                         str(idx),
                         "rectangle",
                         bx - bolt_w * 0.5,
-                        cloud_y + 14.0,
+                        cloud_y + 24.0,
                         bolt_w,
                         bolt_h,
-                        "#E1F5FE" if progress < 0.4 else "#29B6F6",
+                        "#E1F5FE" if progress < 0.45 else "#29B6F6",
                         "#81D4FA",
-                        1.5,
+                        2.5,
+                    )
+                )
+                ring_w = 48.0 + 36.0 * min(1.0, progress * 1.6)
+                fx_list.append(
+                    (
+                        f"imp_{idx}",
+                        "ellipse",
+                        bx - ring_w * 0.5,
+                        lane_y - 16.0,
+                        ring_w,
+                        24.0,
+                        "#81D4FA",
+                        "#FFFFFF",
+                        2.5,
                     )
                 )
             return main_shape, fx_list
 
         if sp_id == "pluie_meteores":
             wave_x = lane_left + lane_w * progress if owner == 1 else lane_left + lane_w * (1.0 - progress)
-            wave_w = max(80.0, lane_w * 0.25)
+            wave_w = max(145.0, lane_w * 0.34)
             main_shape = (
                 "rectangle",
                 max(lane_left, min(lane_left + lane_w - wave_w, wave_x - wave_w * 0.5)),
-                lane_y - 134.0,
+                lane_y - 225.0,
                 wave_w,
-                14.0,
+                24.0,
                 "#E53935",
                 "#FFAB40",
-                2.0,
+                3.0,
             )
             fall_xs = (target_xs[:4] if target_xs else []) or ([0.25, 0.45, 0.65, 0.85] if owner == 1 else [0.75, 0.55, 0.35, 0.15])
             while len(fall_xs) < 4:
@@ -1056,34 +1143,34 @@ class CentralDisplay(metaclass=Singleton):
                 mx = lane_left + x_norm * lane_w
                 if phase < 0.72:
                     t = phase / 0.72
-                    my = lane_y - 165.0 + t * 150.0
-                    fx_list.append((str(idx), "ellipse", mx - 11.0, my, 22.0, 22.0, "#FF7043", "#FFD54F", 2.0))
+                    my = lane_y - 245.0 + t * 220.0
+                    fx_list.append((str(idx), "ellipse", mx - 21.0, my, 42.0, 42.0, "#FF7043", "#FFD54F", 3.0))
                 else:
                     t = (phase - 0.72) / 0.28
-                    rad = 18.0 + 30.0 * t
-                    fx_list.append((str(idx), "ellipse", mx - rad * 0.5, lane_y - 14.0, rad, 16.0, "#E53935", "#FFAB40", 2.0))
+                    rad = 52.0 + 60.0 * t
+                    fx_list.append((str(idx), "ellipse", mx - rad * 0.5, lane_y - 22.0, rad, 34.0 + 12.0 * t, "#E53935", "#FFAB40", 3.0))
             return main_shape, fx_list
 
-        sweep_w = max(70.0, lane_w * (0.18 + 0.82 * min(1.0, progress * 1.4)))
+        sweep_w = max(120.0, lane_w * (0.24 + 0.76 * min(1.0, progress * 1.4)))
         sweep_x = lane_left if owner == 1 else lane_left + lane_w - sweep_w
         main_shape = (
             "rectangle",
             sweep_x,
-            lane_y - 126.0,
+            lane_y - 205.0,
             sweep_w,
-            10.0,
+            18.0,
             sp_col,
             owner_stroke,
-            2.0,
+            3.0,
         )
-        salve_xs = (target_xs[:4] if target_xs else []) or ([0.2, 0.4, 0.6, 0.8] if owner == 1 else [0.8, 0.6, 0.4, 0.2])
-        while len(salve_xs) < 4:
+        salve_xs = (target_xs[:6] if target_xs else []) or ([0.15, 0.3, 0.45, 0.6, 0.75, 0.9] if owner == 1 else [0.85, 0.7, 0.55, 0.4, 0.25, 0.1])
+        while len(salve_xs) < 6:
             salve_xs.append(salve_xs[-1])
-        for idx, x_norm in enumerate(salve_xs[:4]):
-            phase = (progress * 2.2 + idx * 0.25) % 1.0
+        for idx, x_norm in enumerate(salve_xs[:6]):
+            phase = (progress * 2.2 + idx * 0.17) % 1.0
             ax = lane_left + x_norm * lane_w
-            ay = lane_y - 135.0 + phase * 125.0
-            fx_list.append((str(idx), "rectangle", ax - 2.0, ay, 4.0, 18.0, "#FFD54F", "#FFF8E1", 1.0))
+            ay = lane_y - 210.0 + phase * 195.0
+            fx_list.append((str(idx), "rectangle", ax - 4.0, ay, 8.0, 36.0, "#FFD54F", "#FFF8E1", 2.0))
         return main_shape, fx_list
 
     def _compute_attack_visuals(
@@ -1107,69 +1194,69 @@ class CentralDisplay(metaclass=Singleton):
         slot = atk.get("turret_slot")
 
         src_x = lane_left + src_norm * lane_w
-        src_y = lane_y - (90.0 if src_air else 20.0)
+        src_y = lane_y - (145.0 if src_air else 38.0)
         if atk_type.startswith("turret_") and slot is not None:
             t_key = f"p{owner}:{int(slot)}"
             if t_key in turret_positions:
                 _, tx, ty = turret_positions[t_key]
-                src_x = tx + 10.0
-                src_y = ty + 8.0
+                src_x = tx + 24.0
+                src_y = ty + 20.0
             else:
-                src_y = lane_y - 95.0
+                src_y = lane_y - 140.0
 
         dst_x = lane_left + dst_norm * lane_w
-        dst_y = lane_y - (90.0 if dst_air else 18.0)
+        dst_y = lane_y - (145.0 if dst_air else 34.0)
 
         if atk_type == "melee":
             pulse = math.sin(progress * math.pi)
             if style == "aoe_cleave":
-                diam = max(18.0, min(90.0, max(28.0, aoe_norm * lane_w * 1.4)) * (0.55 + 0.55 * pulse))
-                return [(atk_id, "ellipse", dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, "#FFAB40", "#FFF3E0", 2.0)]
-            diam = 14.0 + 16.0 * pulse
-            return [(atk_id, "ellipse", dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, "#FFD54F", "#FFFFFF", 2.0)]
+                diam = max(48.0, min(145.0, max(56.0, aoe_norm * lane_w * 2.0)) * (0.58 + 0.55 * pulse))
+                return [(atk_id, "ellipse", dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, "#FFAB40", "#FFF3E0", 3.5)]
+            diam = 28.0 + 32.0 * pulse
+            return [(atk_id, "ellipse", dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, "#FFD54F", "#FFFFFF", 3.0)]
 
         if atk_type == "turret_enfer":
             pulse = 0.5 + 0.5 * math.sin(progress * 4.0 * math.pi)
-            thick = 6.0 + 4.0 * pulse
+            thick = 14.0 + 8.0 * pulse
             segs: list[tuple[str, str, float, float, float, float, str, str, float]] = []
-            for seg_i, frac in enumerate((0.2, 0.48, 0.76, 1.0)):
+            for seg_i, frac in enumerate((0.18, 0.38, 0.58, 0.78, 1.0)):
                 px = src_x + (dst_x - src_x) * frac
                 py = src_y + (dst_y - src_y) * frac
-                sz = thick + (6.0 if seg_i == 3 else 0.0)
-                col = "#FFF59D" if seg_i == 3 else ("#FF9800" if seg_i % 2 == 0 else "#FF5722")
-                segs.append((f"{atk_id}:{seg_i}", "ellipse", px - sz * 0.5, py - sz * 0.5, sz, sz, col, "#FFEB3B", 1.5))
+                sz = thick + (14.0 if seg_i == 4 else 0.0)
+                col = "#FFF59D" if seg_i == 4 else ("#FF9800" if seg_i % 2 == 0 else "#FF5722")
+                segs.append((f"{atk_id}:{seg_i}", "ellipse", px - sz * 0.5, py - sz * 0.5, sz, sz, col, "#FFEB3B", 2.5))
             return segs
 
         if atk_type == "turret_mortier":
             if progress < 0.78:
                 t = progress / 0.78
                 px = src_x + (dst_x - src_x) * t
-                py = src_y + (dst_y - src_y) * t - 115.0 * math.sin(math.pi * t)
-                return [(atk_id, "ellipse", px - 7.0, py - 7.0, 14.0, 14.0, "#FF7043", "#FFD54F", 2.0)]
+                py = src_y + (dst_y - src_y) * t - 155.0 * math.sin(math.pi * t)
+                return [(atk_id, "ellipse", px - 13.0, py - 13.0, 26.0, 26.0, "#FF7043", "#FFD54F", 3.0)]
             t = (progress - 0.78) / 0.22
-            blast_d = max(24.0, min(120.0, max(48.0, aoe_norm * lane_w * 2.0)) * (0.4 + 0.6 * t))
-            return [(atk_id, "ellipse", dst_x - blast_d * 0.5, dst_y - blast_d * 0.35, blast_d, max(16.0, blast_d * 0.55), "#E53935", "#FFD54F", 2.0)]
+            blast_d = max(56.0, min(170.0, max(84.0, aoe_norm * lane_w * 2.6)) * (0.45 + 0.65 * t))
+            return [(atk_id, "ellipse", dst_x - blast_d * 0.5, dst_y - blast_d * 0.35, blast_d, max(36.0, blast_d * 0.55), "#E53935", "#FFD54F", 3.5)]
 
         if atk_type == "turret_canon":
             if progress >= 0.85:
-                return [(atk_id, "ellipse", dst_x - 13.0, dst_y - 13.0, 26.0, 26.0, "#FF9800", "#FFF3E0", 2.0)]
+                return [(atk_id, "ellipse", dst_x - 26.0, dst_y - 26.0, 52.0, 52.0, "#FF9800", "#FFF3E0", 3.5)]
             t = progress / 0.85
             px = src_x + (dst_x - src_x) * t
-            py = src_y + (dst_y - src_y) * t - 26.0 * math.sin(math.pi * t)
-            return [(atk_id, "ellipse", px - 6.0, py - 6.0, 12.0, 12.0, "#37474F", "#CFD8DC", 2.0)]
+            py = src_y + (dst_y - src_y) * t - 42.0 * math.sin(math.pi * t)
+            return [(atk_id, "ellipse", px - 11.0, py - 11.0, 22.0, 22.0, "#37474F", "#CFD8DC", 3.0)]
 
         px = src_x + (dst_x - src_x) * progress
-        py = src_y + (dst_y - src_y) * progress - 14.0 * math.sin(math.pi * progress)
+        py = src_y + (dst_y - src_y) * progress - 24.0 * math.sin(math.pi * progress)
         if style in ("fireball", "dragon_fire"):
             if progress >= 0.85:
-                return [(atk_id, "ellipse", dst_x - 14.0, dst_y - 14.0, 28.0, 28.0, "#FF7043", "#FFD54F", 2.0)]
-            return [(atk_id, "ellipse", px - 6.0, py - 6.0, 12.0, 12.0, "#FF8F00", "#FFF176", 2.0)]
+                return [(atk_id, "ellipse", dst_x - 27.0, dst_y - 27.0, 54.0, 54.0, "#FF7043", "#FFD54F", 3.5)]
+            return [(atk_id, "ellipse", px - 12.0, py - 12.0, 24.0, 24.0, "#FF8F00", "#FFF176", 3.0)]
         if style == "arcane":
             if progress >= 0.85:
-                return [(atk_id, "ellipse", dst_x - 15.0, dst_y - 15.0, 30.0, 30.0, "#AB47BC", "#80DEEA", 2.0)]
-            return [(atk_id, "ellipse", px - 6.0, py - 6.0, 12.0, 12.0, "#CE93D8", "#80DEEA", 2.0)]
+                return [(atk_id, "ellipse", dst_x - 29.0, dst_y - 29.0, 58.0, 58.0, "#AB47BC", "#80DEEA", 3.5)]
+            return [(atk_id, "ellipse", px - 12.0, py - 12.0, 24.0, 24.0, "#CE93D8", "#80DEEA", 3.0)]
 
-        return [(atk_id, "rectangle", px - 7.0, py - 2.0, 14.0, 4.0, "#FFD54F", "#FFF8E1", 1.0)]
+        return [(atk_id, "rectangle", px - 14.0, py - 3.5, 28.0, 7.0, "#FFD54F", "#FFF8E1", 2.0)]
 
     def _ensure_decor_shape(
         self,
@@ -1227,10 +1314,10 @@ class CentralDisplay(metaclass=Singleton):
 
             wb_w = float(self._wb_width)
             wb_h = float(self._wb_height)
-            lane_left = wb_w * 0.13
-            lane_right = wb_w * 0.87
+            lane_left = wb_w * 0.16
+            lane_right = wb_w * 0.84
             lane_w = max(100.0, lane_right - lane_left)
-            lane_y = wb_h * 0.68
+            lane_y = wb_h * 0.72
 
             default_hp = int(self._ages_by_level.get(1, {}).get("hdv_max_hp", 1000))
             bases = self._world_state.get("bases", {})
@@ -1281,12 +1368,12 @@ class CentralDisplay(metaclass=Singleton):
             )
 
             # 2. Châteaux multi-formes, badges d'Âge & Barres de PV nettes
-            base_w = max(56.0, wb_w * 0.068)
-            base_h = max(84.0, wb_h * 0.19)
+            base_w = max(72.0, wb_w * 0.075)
+            base_h = max(110.0, wb_h * 0.22)
             tower_w = round(base_w * 0.34, 1)
             tower_h = round(base_h * 1.12, 1)
-            bar_w = max(140.0, wb_w * 0.17)
-            bar_h = 16.0
+            bar_w = max(165.0, wb_w * 0.18)
+            bar_h = 20.0
 
             p1_age = int(p1.get("age", 1))
             p2_age = int(p2.get("age", 1))
@@ -1296,10 +1383,11 @@ class CentralDisplay(metaclass=Singleton):
             p2_fill = str(p2_age_cfg.get("theme_color", "#8D6E63"))
 
             base_specs = [
-                ("p1", "P1", "BASE_P1", "HP_BG_P1", "HP_FILL_P1", "HP_TXT_P1", 1, p1, p1_age_cfg, p1_fill, "#42A5F5", wb_w * 0.03),
-                ("p2", "P2", "BASE_P2", "HP_BG_P2", "HP_FILL_P2", "HP_TXT_P2", 2, p2, p2_age_cfg, p2_fill, "#EF5350", wb_w - wb_w * 0.03 - base_w),
+                ("p1", "P1", "BASE_P1", "HP_BG_P1", "HP_FILL_P1", "HP_TXT_P1", 1, p1, p1_age_cfg, p1_fill, "#42A5F5", wb_w * 0.055),
+                ("p2", "P2", "BASE_P2", "HP_BG_P2", "HP_FILL_P2", "HP_TXT_P2", 2, p2, p2_age_cfg, p2_fill, "#EF5350", wb_w - wb_w * 0.055 - base_w),
             ]
             active_turrets: dict[str, tuple[str, float, float]] = {}
+            active_farms: dict[str, tuple[str, int, int, int]] = {}
 
             for pkey, p_tag, base_tok, hp_bg_tok, hp_fill_tok, hp_txt_tok, pid, bdata, age_cfg, bfill, bstroke, bx in base_specs:
                 by = lane_y - base_h
@@ -1347,11 +1435,11 @@ class CentralDisplay(metaclass=Singleton):
                     1.5,
                 )
 
-                # Donjon central (BASE_P1 / BASE_P2 : sprite 2.5D addImage au ratio exact ou repli géométrique)
+                # Donjon central (BASE_P1 / BASE_P2 : sprite 2.5D addImage agrandi au ratio exact ou repli géométrique)
                 hdv_sprite = f"hdv_age_{max(1, min(4, age_lvl))}_p{pid}"
-                hdv_img_w, hdv_img_h = self._sprite_aspect_size(hdv_sprite, round(base_h * 1.28, 1))
+                hdv_img_w, hdv_img_h = self._sprite_aspect_size(hdv_sprite, round(base_h * 1.48, 1))
                 hdv_img_x = round(bx + base_w * 0.5 - hdv_img_w * 0.5, 1)
-                hdv_img_y = round(lane_y + 4.0 - hdv_img_h, 1)
+                hdv_img_y = round(lane_y + 6.0 - hdv_img_h, 1)
                 if base_tok not in self._static_ids and base_tok not in self._pending_static:
                     self._pending_static.add(base_tok)
                     if not self._add_image(
@@ -1470,12 +1558,27 @@ class CentralDisplay(metaclass=Singleton):
                 for s_idx, t_id in enumerate(slot_list):
                     if t_id:
                         t_key = f"{pkey}:{s_idx}"
-                        tx = round(bx + 4.0 + s_idx * 24.0, 1)
-                        ty = round(tower_y - 24.0, 1)
+                        tx = round(bx - 12.0 + s_idx * 44.0, 1)
+                        ty = round(hdv_img_y + 14.0, 1)
                         active_turrets[t_key] = (str(t_id), tx, ty)
 
-                bar_x = max(12.0, bx - 6.0) if pid == 1 else max(12.0, wb_w - wb_w * 0.03 - bar_w + 6.0)
-                bar_y = tower_y - 54.0
+                # Collecte des bâtiments de ressources actifs pour ce joueur
+                raw_blds = bdata.get("buildings", {})
+                if isinstance(raw_blds, dict):
+                    ordered_ids = [b for b in self._farm_order if int(raw_blds.get(b, 0) or 0) > 0]
+                    for extra_b in sorted(raw_blds.keys()):
+                        if extra_b not in ordered_ids and int(raw_blds.get(extra_b, 0) or 0) > 0:
+                            ordered_ids.append(str(extra_b))
+                    for slot_i, b_id in enumerate(ordered_ids[:6]):
+                        active_farms[f"{pkey}:{b_id}"] = (
+                            str(b_id),
+                            pid,
+                            int(raw_blds[b_id]),
+                            slot_i,
+                        )
+
+                bar_x = max(12.0, bx - 14.0) if pid == 1 else max(12.0, wb_w - wb_w * 0.055 - bar_w + 14.0)
+                bar_y = max(36.0, round(hdv_img_y - 34.0, 1))
                 if hp_bg_tok not in self._static_ids and hp_bg_tok not in self._pending_static:
                     self._pending_static.add(hp_bg_tok)
                     self._add_shape(
@@ -1537,14 +1640,14 @@ class CentralDisplay(metaclass=Singleton):
                         self._rpc_updates_sent += 1
                         ops_this_tick += 1
 
-                hp_label = f"J{pid} HDV: {hp_val}/{max_hp} (Âge {age_lvl} — {age_name})"
+                hp_label = f"J{pid}  {hp_val}/{max_hp}"
                 if hp_txt_tok not in self._static_ids and hp_txt_tok not in self._pending_static:
                     self._pending_static.add(hp_txt_tok)
                     self._add_text(
                         hp_txt_tok,
                         hp_label,
                         bar_x,
-                        bar_y - 24.0,
+                        bar_y - 26.0,
                         bstroke,
                         {"text": hp_label},
                     )
@@ -1580,9 +1683,10 @@ class CentralDisplay(metaclass=Singleton):
                 t_stroke = "#42A5F5" if t_key.startswith("p1:") else "#EF5350"
                 t_pid = 1 if t_key.startswith("p1:") else 2
                 t_sprite = f"turret_{t_id}_p{t_pid}"
-                t_img_w, t_img_h = self._sprite_aspect_size(t_sprite, 38.0)
-                t_img_x = round(tx + 10.0 - t_img_w * 0.5, 1)
-                t_img_y = round(ty + 10.0 - t_img_h * 0.5 - 4.0, 1)
+                t_target_h = round(max(56.0, wb_h * 0.105), 1)
+                t_img_w, t_img_h = self._sprite_aspect_size(t_sprite, t_target_h)
+                t_img_x = round(tx + 24.0 - t_img_w * 0.5, 1)
+                t_img_y = round(ty + 20.0 - t_img_h * 0.5, 1)
                 tok = f"TURRET:{t_key}"
                 if t_key not in self._turret_ids and t_key not in self._pending_turrets:
                     self._pending_turrets.add(t_key)
@@ -1647,6 +1751,69 @@ class CentralDisplay(metaclass=Singleton):
                         )
                         prev["fill"] = t_fill
                         prev["id"] = t_id
+                        self._rpc_updates_sent += 1
+                        ops_this_tick += 1
+
+            # 2b-bis. Bâtiments de ressources visibles sur le Whiteboard (sans texte superflu)
+            for f_key in list(self._farm_ids.keys()):
+                if f_key not in active_farms:
+                    eid = self._farm_ids.pop(f_key)
+                    self._last_rendered.pop(f"FARM:{f_key}", None)
+                    igs.service_call("Whiteboard", "remove", (eid,), None)
+                    self._rpc_updates_sent += 1
+                    ops_this_tick += 1
+
+            for f_key in list(self._pending_farms):
+                if f_key not in active_farms:
+                    self._orphaned_farm_keys.add(f_key)
+
+            farm_target_h = round(max(50.0, min(72.0, wb_h * 0.11)), 1)
+            for f_key, (b_id, f_pid, _f_lvl, slot_i) in active_farms.items():
+                f_sprite = f"farm_{b_id}_p{f_pid}"
+                f_img_w, f_img_h = self._sprite_aspect_size(f_sprite, farm_target_h)
+                col = slot_i % 3
+                row = slot_i // 3
+                step_x = max(54.0, wb_w * 0.048)
+                if f_pid == 1:
+                    fx = round(10.0 + col * step_x, 1)
+                else:
+                    fx = round(wb_w - 10.0 - col * step_x - f_img_w, 1)
+                fy = round(lane_y + 18.0 + row * (farm_target_h * 0.92), 1)
+                fy = min(fy, round(wb_h - f_img_h - 4.0, 1))
+                tok = f"FARM:{f_key}"
+                f_fill = FARM_FALLBACK_COLORS.get(b_id, "#FFB300")
+                f_stroke = "#42A5F5" if f_pid == 1 else "#EF5350"
+                if f_key not in self._farm_ids and f_key not in self._pending_farms:
+                    self._pending_farms.add(f_key)
+                    if not self._add_image(
+                        tok,
+                        f_sprite,
+                        fx,
+                        fy,
+                        f_img_w,
+                        f_img_h,
+                        {"x": fx, "y": fy, "id": b_id, "is_image": True},
+                    ):
+                        self._add_shape(
+                            tok,
+                            "rectangle",
+                            fx,
+                            fy,
+                            36.0,
+                            32.0,
+                            f_fill,
+                            f_stroke,
+                            2.0,
+                            {"x": fx, "y": fy, "id": b_id, "is_image": False},
+                        )
+                    ops_this_tick += 1
+                elif f_key in self._farm_ids:
+                    eid = self._farm_ids[f_key]
+                    prev = self._last_rendered.setdefault(tok, {})
+                    if abs(fx - float(prev.get("x", -9999.0))) >= 1.0 or abs(fy - float(prev.get("y", -9999.0))) >= 1.0:
+                        igs.service_call("Whiteboard", "moveTo", (eid, float(fx), float(fy)), None)
+                        prev["x"] = fx
+                        prev["y"] = fy
                         self._rpc_updates_sent += 1
                         ops_this_tick += 1
 
@@ -1741,8 +1908,8 @@ class CentralDisplay(metaclass=Singleton):
                 self._add_text(
                     "BANNER",
                     banner_txt,
-                    wb_w * 0.35,
-                    wb_h * 0.05,
+                    wb_w * 0.46,
+                    wb_h * 0.04,
                     banner_col,
                     {"text": banner_txt, "color": banner_col},
                 )
@@ -1775,7 +1942,7 @@ class CentralDisplay(metaclass=Singleton):
                     atk_prog = max(0.0, min(1.0, float(atk.get("progress", 0.0))))
                     dir_sign = 1.0 if int(atk.get("owner", 1)) == 1 else -1.0
                     melee_lunge_by_uid[str(atk["source_uid"])] = round(
-                        dir_sign * math.sin(atk_prog * math.pi) * 7.0, 1
+                        dir_sign * math.sin(atk_prog * math.pi) * 12.0, 1
                     )
                 for a_key, a_shape, ax, ay, aw, ah, a_fill, a_stroke, a_sw in self._compute_attack_visuals(
                     atk, lane_left, lane_w, lane_y, active_turrets
@@ -1822,7 +1989,7 @@ class CentralDisplay(metaclass=Singleton):
                 is_air = bool(unit.get("is_air", cfg.get("is_air", False)))
 
                 shape_type, unit_w, unit_h, stroke_w, air_off = UNIT_VISUAL_SPECS.get(
-                    u_type, ("rectangle", 24.0, 28.0, 3.0, 68.0 if is_air else 0.0)
+                    u_type, ("rectangle", 38.0, 46.0, 3.5, 108.0 if is_air else 0.0)
                 )
                 vertical_offset = air_off if is_air else 4.0
                 lunge_dx = melee_lunge_by_uid.get(uid, 0.0)
@@ -1837,10 +2004,11 @@ class CentralDisplay(metaclass=Singleton):
                 )
                 token = f"UNIT:{uid}"
                 unit_sprite = f"unit_{u_type}_p{owner}"
-                img_w, img_h = self._sprite_aspect_size(unit_sprite, round(unit_h + 16.0, 1))
+                target_sprite_h = UNIT_SPRITE_HEIGHTS.get(u_type, round(unit_h * 1.65, 1))
+                img_w, img_h = self._sprite_aspect_size(unit_sprite, target_sprite_h)
                 center_x = lane_left + x_norm * lane_w + lunge_dx
                 img_x = round(center_x - img_w * 0.5, 1)
-                img_y = round(lane_y - vertical_offset + 4.0 - img_h, 1)
+                img_y = round(lane_y - vertical_offset + 6.0 - img_h, 1)
 
                 if uid not in self._unit_ids and uid not in self._pending_units:
                     self._pending_units.add(uid)
@@ -1913,10 +2081,11 @@ class CentralDisplay(metaclass=Singleton):
                 u_hp = max(0, int(unit.get("hp", 1)))
                 u_max_hp = max(1, int(unit.get("max_hp", 1)))
                 u_ratio = max(0.0, min(1.0, u_hp / u_max_hp))
-                hp_w = round(max(2.0, unit_w * u_ratio), 1)
+                hp_bar_max = max(34.0, round(img_w * 0.65, 1)) if self._use_sprites else unit_w
+                hp_w = round(max(2.0, hp_bar_max * u_ratio), 1)
                 hp_col = self._hp_bar_color(u_ratio)
-                hp_x = ux
-                hp_y = round(uy - 8.0, 1)
+                hp_x = round(center_x - hp_bar_max * 0.5, 1) if self._use_sprites else ux
+                hp_y = round((img_y if self._use_sprites else uy) - 9.0, 1)
                 hp_tok = f"UNIT_HP:{uid}"
 
                 if uid not in self._unit_hp_ids and uid not in self._pending_unit_hp:
@@ -1927,7 +2096,7 @@ class CentralDisplay(metaclass=Singleton):
                         hp_x,
                         hp_y,
                         hp_w,
-                        5.0,
+                        6.0,
                         hp_col,
                         "#0F1520",
                         1.0,
