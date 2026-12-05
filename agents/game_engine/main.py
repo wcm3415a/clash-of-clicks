@@ -1,0 +1,298 @@
+#!/usr/bin/env -P /usr/bin:/usr/local/bin python3 -B
+# coding: utf-8
+
+#
+#  main.py
+#  GameEngine
+#  Clash of Clicks — Phase 2
+#
+
+from __future__ import annotations
+
+import getopt
+import json
+import signal
+import sys
+import time
+import traceback
+from pathlib import Path
+from typing import Any
+
+import ingescape as igs
+
+from GameEngine import GameEngine
+
+port = 5670
+agent_name = "GameEngineAgent"
+device: str | None = None
+verbose = False
+auto_map = False
+config_path: str | None = None
+is_interrupted = False
+
+short_flag = "hvip:d:n:"
+long_flag = [
+    "help",
+    "verbose",
+    "interactive_loop",
+    "port=",
+    "device=",
+    "name=",
+    "config=",
+    "auto-map",
+]
+
+ingescape_path = Path("~/Documents/Ingescape").expanduser()
+
+
+def print_usage() -> None:
+    print("Usage example: ", agent_name, " --verbose --port 5670 --device device_name")
+    print("\nthese parameters have default value (indicated here above):")
+    print("--verbose : enable verbose mode in the application (default is disabled)")
+    print("--port port_number : port used for autodiscovery between agents (default: 5670)")
+    print("--device device_name : name of the network device to be used (useful if several devices available)")
+    print("--name agent_name : published name for this agent (default: ", agent_name, ")")
+    print("--config path : path to config.json (default: config/config.json)")
+    print("--auto-map : automatically map validated_action_p1/p2 and reset_game")
+    print("--interactive_loop : enables interactive loop to pass commands in CLI (default: false)")
+
+
+def print_usage_help() -> None:
+    print("Available commands in the terminal:")
+    print("\t/state : prints current world_state JSON")
+    print("\t/reset : resets the match state")
+    print("\t/quit : quits the agent")
+    print("\t/help : displays this message")
+
+
+def return_io_value_type_as_str(value_type: int) -> str:
+    if value_type == igs.INTEGER_T:
+        return "Integer"
+    if value_type == igs.DOUBLE_T:
+        return "Double"
+    if value_type == igs.BOOL_T:
+        return "Bool"
+    if value_type == igs.STRING_T:
+        return "String"
+    if value_type == igs.IMPULSION_T:
+        return "Impulsion"
+    if value_type == igs.DATA_T:
+        return "Data"
+    return "Unknown"
+
+
+def return_event_type_as_str(event_type: int) -> str:
+    if event_type == igs.PEER_ENTERED:
+        return "PEER_ENTERED"
+    if event_type == igs.PEER_EXITED:
+        return "PEER_EXITED"
+    if event_type == igs.AGENT_ENTERED:
+        return "AGENT_ENTERED"
+    if event_type == igs.AGENT_UPDATED_DEFINITION:
+        return "AGENT_UPDATED_DEFINITION"
+    if event_type == igs.AGENT_KNOWS_US:
+        return "AGENT_KNOWS_US"
+    if event_type == igs.AGENT_EXITED:
+        return "AGENT_EXITED"
+    if event_type == igs.AGENT_UPDATED_MAPPING:
+        return "AGENT_UPDATED_MAPPING"
+    if event_type == igs.AGENT_WON_ELECTION:
+        return "AGENT_WON_ELECTION"
+    if event_type == igs.AGENT_LOST_ELECTION:
+        return "AGENT_LOST_ELECTION"
+    return "UNKNOWN"
+
+
+def signal_handler(signal_received: int, frame: Any) -> None:
+    global is_interrupted
+    del frame
+    print("\n", signal.strsignal(signal_received), sep="")
+    is_interrupted = True
+
+
+def on_agent_event_callback(
+    event: int, uuid: str, name: str, event_data: Any, my_data: Any
+) -> None:
+    del uuid, event_data
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, GameEngine)
+        if event == igs.AGENT_KNOWS_US:
+            igs.info(f"Agent connected ({name}): publishing world_state")
+            agent_object.publish_world_state()
+        elif event == igs.AGENT_EXITED:
+            igs.info(f"Agent disconnected ({name}): GameEngine simulation continues without blocking")
+    except Exception:
+        print(traceback.format_exc())
+
+
+# inputs
+def validated_action_p1_input_callback(
+    io_type: int, name: str, value_type: int, value: Any, my_data: Any
+) -> None:
+    del io_type, name, value_type
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, GameEngine)
+        agent_object.on_validated_action(1, value)
+    except Exception:
+        print(traceback.format_exc())
+
+
+def validated_action_p2_input_callback(
+    io_type: int, name: str, value_type: int, value: Any, my_data: Any
+) -> None:
+    del io_type, name, value_type
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, GameEngine)
+        agent_object.on_validated_action(2, value)
+    except Exception:
+        print(traceback.format_exc())
+
+
+def reset_game_input_callback(
+    io_type: int, name: str, value_type: int, value: Any, my_data: Any
+) -> None:
+    del io_type, name, value_type, value
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, GameEngine)
+        agent_object.on_reset_game()
+    except Exception:
+        print(traceback.format_exc())
+
+
+def timer_timeout(timer_id: int, my_data: Any) -> None:
+    del timer_id
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, GameEngine)
+        agent_object.timer_timeout()
+    except Exception:
+        print(traceback.format_exc())
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGINT, signal_handler)
+    interactive_loop = False
+
+    try:
+        opts, args = getopt.getopt(sys.argv[1:], short_flag, long_flag)
+    except getopt.GetoptError as err:
+        igs.error(str(err))
+        sys.exit(2)
+
+    for o, a in opts:
+        if o in ("-h", "--help"):
+            print_usage()
+            sys.exit(0)
+        elif o in ("-v", "--verbose"):
+            verbose = True
+        elif o in ("-i", "--interactive_loop"):
+            interactive_loop = True
+        elif o in ("-p", "--port"):
+            port = int(a)
+        elif o in ("-d", "--device"):
+            device = a
+        elif o in ("-n", "--name"):
+            agent_name = a
+        elif o == "--config":
+            config_path = a
+        elif o == "--auto-map":
+            auto_map = True
+        else:
+            assert False, "unhandled option"
+
+    igs.agent_set_name(agent_name)
+    igs.definition_set_class("GameEngine")
+    igs.log_set_console(verbose)
+    igs.log_set_file(True, None)
+    igs.log_set_stream(verbose)
+    igs.set_command_line(sys.executable + " " + " ".join(sys.argv))
+
+    igs.debug(f"Ingescape version: {igs.version()} (protocol v{igs.protocol()})")
+
+    if device is None:
+        list_devices = igs.net_devices_list()
+        list_addresses = igs.net_addresses_list()
+        if len(list_devices) == 1:
+            device = list_devices[0]
+            igs.info(
+                "using %s as default network device (this is the only one available)"
+                % str(device)
+            )
+        elif len(list_devices) == 2 and (
+            list_addresses[0] == "127.0.0.1" or list_addresses[1] == "127.0.0.1"
+        ):
+            if list_addresses[0] == "127.0.0.1":
+                device = list_devices[1]
+            else:
+                device = list_devices[0]
+            print(
+                "using %s as default network device (this is the only one available that is not the loopback)"
+                % str(device)
+            )
+        else:
+            if len(list_devices) == 0:
+                igs.error("No network device found: aborting.")
+            else:
+                igs.error(
+                    "No network device passed as command line parameter and several are available."
+                )
+                print("Please use one of these network devices:")
+                for dev in list_devices:
+                    print("\t", dev)
+                print_usage()
+            sys.exit(1)
+
+    agent = GameEngine(config_path=config_path)
+
+    igs.observe_agent_events(on_agent_event_callback, agent)
+
+    igs.input_create("validated_action_p1", igs.STRING_T, None)
+    igs.observe_input("validated_action_p1", validated_action_p1_input_callback, agent)
+    igs.input_create("validated_action_p2", igs.STRING_T, None)
+    igs.observe_input("validated_action_p2", validated_action_p2_input_callback, agent)
+    igs.input_create("reset_game", igs.IMPULSION_T, None)
+    igs.observe_input("reset_game", reset_game_input_callback, agent)
+
+    igs.output_create("world_state", igs.STRING_T, None)
+    igs.output_create("kill_reward_p1", igs.STRING_T, None)
+    igs.output_create("kill_reward_p2", igs.STRING_T, None)
+
+    if auto_map:
+        igs.mapping_add("validated_action_p1", "ClickEconomyAgent_P1", "validated_action")
+        igs.mapping_add("validated_action_p2", "ClickEconomyAgent_P2", "validated_action")
+        igs.mapping_add("validated_action_p2", "EnemyAIAgent", "validated_action")
+        igs.mapping_add("reset_game", "InputControllerAgent_P1", "reset_game")
+        igs.mapping_add("reset_game", "InputControllerAgent_P2", "reset_game")
+
+    igs.start_with_device(device, port)
+    signal.signal(signal.SIGINT, signal_handler)
+
+    agent.publish_world_state()
+    timer_id = igs.timer_start(agent.engine_tick_ms, 0, timer_timeout, agent)
+
+    try:
+        if interactive_loop:
+            print_usage_help()
+            while not is_interrupted:
+                try:
+                    command = input().strip()
+                except EOFError:
+                    break
+                if command == "/quit":
+                    break
+                elif command == "/help":
+                    print_usage_help()
+                elif command == "/state":
+                    print(json.dumps(agent.get_world_state_dict(), indent=2, ensure_ascii=False))
+                elif command == "/reset":
+                    agent.on_reset_game()
+        else:
+            while (not is_interrupted) and igs.is_started():
+                time.sleep(0.1)
+    finally:
+        igs.timer_stop(timer_id)
+        igs.stop()
