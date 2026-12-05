@@ -30,6 +30,7 @@ device: str | None = None
 verbose = False
 auto_map = False
 headless = False
+no_menu = False
 config_path: str | None = None
 is_interrupted = False
 
@@ -45,6 +46,7 @@ long_flag = [
     "config=",
     "auto-map",
     "headless",
+    "no-menu",
 ]
 
 ingescape_path = Path("~/Documents/Ingescape").expanduser()
@@ -60,8 +62,9 @@ def print_usage() -> None:
     print("--name agent_name : published name for this agent (default: ", default_name, ")")
     print("--player 1|2 : player identifier (default: 1)")
     print("--config path : path to config.json (default: config/config.json)")
-    print("--auto-map : automatically map resources_state from ClickEconomyAgent_P<player>")
+    print("--auto-map : automatically map resources_state from ClickEconomyAgent_P<player> and world_state from GameEngineAgent")
     print("--headless : run Pygame with SDL_VIDEODRIVER=dummy")
+    print("--no-menu : skip the welcome mode-selection menu on startup")
     print("--interactive_loop : enables interactive loop to pass commands in CLI (default: false)")
 
 
@@ -71,6 +74,7 @@ def print_usage_help() -> None:
     print("\t/buy <category> <item_id> : sends an action_request")
     print("\t/reset : sends a reset_game impulsion")
     print("\t/state : prints current synced resources_state JSON")
+    print("\t/world : prints current synced world_state JSON")
     print("\t/quit : quits the agent")
     print("\t/help : displays this message")
 
@@ -201,6 +205,8 @@ if __name__ == "__main__":
             auto_map = True
         elif o == "--headless":
             headless = True
+        elif o == "--no-menu":
+            no_menu = True
         else:
             assert False, "unhandled option"
 
@@ -270,10 +276,12 @@ if __name__ == "__main__":
     igs.output_create("click_farm", igs.IMPULSION_T, None)
     igs.output_create("action_request", igs.STRING_T, None)
     igs.output_create("reset_game", igs.IMPULSION_T, None)
+    igs.output_create("game_paused", igs.BOOL_T, False)
 
     if auto_map:
         source_agent = f"ClickEconomyAgent_P{player_id}"
         igs.mapping_add("resources_state", source_agent, "resources_state")
+        igs.mapping_add("world_state", "GameEngineAgent", "world_state")
 
     igs.start_with_device(device, port)
     signal.signal(signal.SIGINT, signal_handler)
@@ -299,6 +307,8 @@ if __name__ == "__main__":
                     agent.emit_reset_game()
                 elif command == "/state":
                     print(json.dumps(agent.get_resources_state(), indent=2, ensure_ascii=False))
+                elif command == "/world":
+                    print(json.dumps(agent.get_world_state(), indent=2, ensure_ascii=False))
                 elif command.startswith("/buy "):
                     parts = command.split()
                     if len(parts) >= 3:
@@ -308,7 +318,12 @@ if __name__ == "__main__":
         else:
             from ui import ClickerUI
 
-            ui = ClickerUI(agent)
+            ui = ClickerUI(
+                agent,
+                show_menu=(not headless and not no_menu),
+                port=port,
+                device=device or "en0",
+            )
             while (not is_interrupted) and igs.is_started() and ui.running:
                 ui.step()
     finally:
