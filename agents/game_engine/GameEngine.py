@@ -49,6 +49,7 @@ class TurretState:
 
 @dataclass
 class ActiveSpell:
+    uid: str
     spell_id: str
     name: str
     owner: int
@@ -57,7 +58,28 @@ class ActiveSpell:
     duration_sec: float
     remaining_sec: float
     max_targets: int
+    elapsed_sec: float = 0.0
+    target_xs: list[float] = field(default_factory=list)
+    affected_count: int = 0
     applied_instant: bool = False
+
+
+@dataclass
+class ActiveAttack:
+    attack_id: str
+    attack_type: str  # melee | ranged | turret_canon | turret_archer | turret_mortier | turret_enfer
+    owner: int
+    source_x: float
+    target_x: float
+    source_air: bool = False
+    target_air: bool = False
+    source_uid: str = ""
+    turret_slot: int | None = None
+    unit_type: str = ""
+    style: str = "slash"
+    aoe_radius: float = 0.0
+    elapsed_sec: float = 0.0
+    duration_sec: float = 0.35
 
 
 @dataclass
@@ -120,6 +142,12 @@ class GameEngine(metaclass=Singleton):
         self._spells_cfg: dict[str, dict[str, Any]] = {
             str(item["id"]): item for item in self._config.get("spells", [])
         }
+        self._buildings_cfg: dict[str, dict[str, Any]] = {
+            str(item["id"]): item for item in self._config.get("farm_buildings", [])
+        }
+        self._click_upgrades_cfg: dict[str, dict[str, Any]] = {
+            str(item["id"]): item for item in self._config.get("click_upgrades", [])
+        }
 
         self._world_state_o: str = ""
         self._kill_reward_p1_o: str = ""
@@ -155,7 +183,10 @@ class GameEngine(metaclass=Singleton):
         }
         self._units: list[UnitState] = []
         self._active_spells: list[ActiveSpell] = []
+        self._active_attacks: list[ActiveAttack] = []
         self._unit_seq: int = 0
+        self._spell_seq: int = 0
+        self._attack_seq: int = 0
         self._elapsed_sec: float = 0.0
         self._match_status: str = "waiting"
         self._pending_events: list[dict[str, Any]] = []
@@ -245,13 +276,43 @@ class GameEngine(metaclass=Singleton):
 
         spells_list = [
             {
+                "uid": s.uid,
                 "id": s.spell_id,
                 "name": s.name,
                 "owner": s.owner,
                 "effect_type": s.effect_type,
+                "elapsed_sec": round(s.elapsed_sec, 3),
+                "duration_sec": round(s.duration_sec, 3),
                 "remaining_sec": round(max(0.0, s.remaining_sec), 2),
+                "progress": round(
+                    max(0.0, min(1.0, s.elapsed_sec / max(1e-6, s.duration_sec))), 3
+                ),
+                "target_xs": list(s.target_xs),
             }
             for s in self._active_spells
+        ]
+
+        attacks_list = [
+            {
+                "id": a.attack_id,
+                "type": a.attack_type,
+                "owner": a.owner,
+                "source_x": round(max(0.0, min(1.0, a.source_x)), 4),
+                "target_x": round(max(0.0, min(1.0, a.target_x)), 4),
+                "source_air": a.source_air,
+                "target_air": a.target_air,
+                "source_uid": a.source_uid,
+                "turret_slot": a.turret_slot,
+                "unit_type": a.unit_type,
+                "style": a.style,
+                "aoe_radius": round(max(0.0, a.aoe_radius), 4),
+                "elapsed_sec": round(a.elapsed_sec, 3),
+                "duration_sec": round(a.duration_sec, 3),
+                "progress": round(
+                    max(0.0, min(1.0, a.elapsed_sec / max(1e-6, a.duration_sec))), 3
+                ),
+            }
+            for a in self._active_attacks
         ]
 
         return {
@@ -264,6 +325,7 @@ class GameEngine(metaclass=Singleton):
             },
             "units": units_list,
             "active_spells": spells_list,
+            "attacks": attacks_list,
             "match_stats": {
                 "elapsed_sec": int(self._elapsed_sec),
                 "p1": {
@@ -363,6 +425,14 @@ class GameEngine(metaclass=Singleton):
                 except (TypeError, ValueError):
                     pass
 
+            category = str(data.get("category", ""))
+            item_id = str(data.get("item_id", ""))
+
+            if category in ("building", "click_upgrade"):
+                return self._handle_upgrade_notification(
+                    expected_player, category, item_id, data.get("level")
+                )
+
             if self._match_status == "waiting":
                 self._match_status = "running"
                 self._pending_events.append(
@@ -372,9 +442,6 @@ class GameEngine(metaclass=Singleton):
                         "label": "Le combat commence !",
                     }
                 )
-
-            category = str(data.get("category", ""))
-            item_id = str(data.get("item_id", ""))
 
             if category == "troop":
                 return self._spawn_unit(expected_player, item_id)
@@ -453,7 +520,32 @@ class GameEngine(metaclass=Singleton):
             {
                 "type": "age_up",
                 "player": player_id,
-                "label": f"J{player_id} passe à l'Âge {new_level} ({age_cfg['name']}) !",
+                "label": f"[J{player_id}] passe à l'Âge {new_level} : {age_cfg['name']} !",
+            }
+        )
+        self.publish_world_state()
+        return True
+
+    def _handle_upgrade_notification(
+        self, player_id: int, category: str, item_id: str, level: Any
+    ) -> bool:
+        if category == "building":
+            cfg = self._buildings_cfg.get(item_id)
+        else:
+            cfg = self._click_upgrades_cfg.get(item_id)
+        if cfg is None:
+            return False
+        name = str(cfg.get("name", item_id))
+        try:
+            lvl_num = int(level) if level is not None else None
+        except (TypeError, ValueError):
+            lvl_num = None
+        lvl_str = f" (niv. {lvl_num})" if lvl_num and lvl_num > 0 else ""
+        self._pending_events.append(
+            {
+                "type": "upgrade",
+                "player": player_id,
+                "label": f"[J{player_id}] a amélioré : {name}{lvl_str}",
             }
         )
         self.publish_world_state()
@@ -476,7 +568,7 @@ class GameEngine(metaclass=Singleton):
                 {
                     "type": "turret",
                     "player": player_id,
-                    "label": f"J{player_id} revend {sold.name} (slot {idx + 1}).",
+                    "label": f"[J{player_id}] a revendu : {sold.name} (slot {idx + 1})",
                 }
             )
             self.publish_world_state()
@@ -508,7 +600,7 @@ class GameEngine(metaclass=Singleton):
             {
                 "type": "turret",
                 "player": player_id,
-                "label": f"J{player_id} construit {cfg['name']} (slot {idx + 1}) !",
+                "label": f"[J{player_id}] a construit : {cfg['name']} (slot {idx + 1})",
             }
         )
         self.publish_world_state()
@@ -519,23 +611,46 @@ class GameEngine(metaclass=Singleton):
         if cfg is None:
             return False
         duration = max(0.2, float(cfg.get("duration_sec", 1.0)))
+        effect_type = str(cfg.get("effect_type", "lane_damage"))
+        self._spell_seq += 1
+        enemy_owner = 2 if player_id == 1 else 1
+        if effect_type == "ally_heal":
+            allies = [u for u in self._units if u.owner == player_id and u.hp > 0.0]
+            init_xs = [
+                round(a.x / self._lane_length, 4) for a in allies[: int(cfg.get("max_targets", 99))]
+            ] or ([0.08] if player_id == 1 else [0.92])
+        elif effect_type == "strongest_enemies_damage":
+            enemies = [u for u in self._units if u.owner == enemy_owner and u.hp > 0.0]
+            enemies.sort(key=lambda e: e.hp, reverse=True)
+            init_xs = [
+                round(e.x / self._lane_length, 4) for e in enemies[: int(cfg.get("max_targets", 3))]
+            ] or ([1.0] if player_id == 1 else [0.0])
+        else:
+            enemies = [u for u in self._units if u.owner == enemy_owner and u.hp > 0.0]
+            init_xs = [
+                round(e.x / self._lane_length, 4) for e in enemies[: int(cfg.get("max_targets", 99))]
+            ] or ([0.25, 0.45, 0.65, 0.85] if player_id == 1 else [0.75, 0.55, 0.35, 0.15])
+
         self._active_spells.append(
             ActiveSpell(
+                uid=f"sp-{self._spell_seq}",
                 spell_id=item_id,
                 name=str(cfg.get("name", item_id)),
                 owner=player_id,
-                effect_type=str(cfg.get("effect_type", "lane_damage")),
+                effect_type=effect_type,
                 total_value=float(cfg.get("value", 0.0)),
                 duration_sec=duration,
                 remaining_sec=duration,
                 max_targets=int(cfg.get("max_targets", 99)),
+                elapsed_sec=0.0,
+                target_xs=init_xs,
             )
         )
         self._pending_events.append(
             {
                 "type": "spell",
                 "player": player_id,
-                "label": f"J{player_id} lance {cfg['name']} !",
+                "label": f"[J{player_id}] lance : {cfg['name']} !",
             }
         )
         self.publish_world_state()
@@ -607,9 +722,43 @@ class GameEngine(metaclass=Singleton):
         ]
         return max(ahead) if ahead else None
 
+    def _record_attack(self, attack: ActiveAttack, replace_same_id: bool = False) -> None:
+        if replace_same_id:
+            self._active_attacks = [
+                a for a in self._active_attacks if a.attack_id != attack.attack_id
+            ]
+        self._active_attacks.append(attack)
+        if len(self._active_attacks) > 40:
+            self._active_attacks = self._active_attacks[-40:]
+
+    @staticmethod
+    def _unit_attack_style(unit: UnitState) -> tuple[str, str, float]:
+        is_ranged = unit.range >= 100.0
+        attack_type = "ranged" if is_ranged else "melee"
+        duration = 0.38 if is_ranged else 0.28
+        if unit.unit_type == "archer":
+            style = "arrow"
+        elif unit.unit_type == "sorcier":
+            style = "fireball"
+        elif unit.unit_type == "archimage":
+            style = "arcane"
+        elif unit.unit_type == "dragon":
+            style = "dragon_fire"
+        elif unit.aoe_radius > 0.0:
+            style = "aoe_cleave"
+        else:
+            style = "slash"
+        return attack_type, style, duration
+
     def _resolve_turrets(
         self, dt_sec: float, unit_damage: dict[str, float]
     ) -> None:
+        turret_visuals = {
+            "tour_archers": ("turret_archer", "arrow", 0.30),
+            "canon": ("turret_canon", "cannonball", 0.42),
+            "mortier": ("turret_mortier", "mortar_shell", 0.72),
+            "tour_enfer": ("turret_enfer", "inferno_beam", 0.50),
+        }
         for pid in (1, 2):
             base = self._bases[pid]
             base_x = 0.0 if pid == 1 else self._lane_length
@@ -631,6 +780,11 @@ class GameEngine(metaclass=Singleton):
                 if not eligible:
                     turret.current_target_uid = None
                     turret.consecutive_hits = 0
+                    if turret.turret_id == "tour_enfer":
+                        beam_id = f"atk-enfer-p{pid}-s{turret.slot}"
+                        self._active_attacks = [
+                            a for a in self._active_attacks if a.attack_id != beam_id
+                        ]
                     continue
 
                 target: UnitState | None = None
@@ -670,16 +824,50 @@ class GameEngine(metaclass=Singleton):
                 else:
                     unit_damage[target.uid] = unit_damage.get(target.uid, 0.0) + dmg
 
+                atk_type, atk_style, atk_dur = turret_visuals.get(
+                    turret.turret_id, ("turret_canon", "cannonball", 0.42)
+                )
+                if turret.turret_id == "tour_enfer":
+                    atk_id = f"atk-enfer-p{pid}-s{turret.slot}"
+                    replace = True
+                else:
+                    self._attack_seq += 1
+                    atk_id = f"atk-{self._attack_seq}"
+                    replace = False
+                self._record_attack(
+                    ActiveAttack(
+                        attack_id=atk_id,
+                        attack_type=atk_type,
+                        owner=pid,
+                        source_x=0.0 if pid == 1 else 1.0,
+                        target_x=target.x / self._lane_length,
+                        source_air=False,
+                        target_air=target.is_air,
+                        source_uid="",
+                        turret_slot=turret.slot,
+                        unit_type=turret.turret_id,
+                        style=atk_style,
+                        aoe_radius=turret.aoe_radius / self._lane_length,
+                        elapsed_sec=0.0,
+                        duration_sec=atk_dur,
+                    ),
+                    replace_same_id=replace,
+                )
+
     def _resolve_active_spells(
         self,
         dt_sec: float,
         unit_damage: dict[str, float],
         unit_heal: dict[str, float],
+        base_damage: dict[int, float],
+        base_heal: dict[int, float],
     ) -> None:
         still_active: list[ActiveSpell] = []
         for spell in self._active_spells:
             step_dt = min(dt_sec, max(0.0, spell.remaining_sec))
             enemy_owner = 2 if spell.owner == 1 else 1
+            enemy_base_x = 1.0 if spell.owner == 1 else 0.0
+            own_base_x = 0.0 if spell.owner == 1 else 1.0
 
             if spell.effect_type == "strongest_enemies_damage":
                 if not spell.applied_instant:
@@ -690,25 +878,61 @@ class GameEngine(metaclass=Singleton):
                         if e.owner == enemy_owner and e.hp > 0.0
                     ]
                     enemies.sort(key=lambda e: e.hp, reverse=True)
-                    for target in enemies[: spell.max_targets]:
-                        unit_damage[target.uid] = (
-                            unit_damage.get(target.uid, 0.0) + spell.total_value
-                        )
+                    targeted = enemies[: spell.max_targets]
+                    if targeted:
+                        spell.target_xs = [
+                            round(t.x / self._lane_length, 4) for t in targeted
+                        ]
+                        spell.affected_count += len(targeted)
+                        for target in targeted:
+                            unit_damage[target.uid] = (
+                                unit_damage.get(target.uid, 0.0) + spell.total_value
+                            )
+                    else:
+                        spell.target_xs = [enemy_base_x]
+                        base_damage[enemy_owner] += spell.total_value * 0.25
+                        spell.affected_count += 1
             elif spell.effect_type == "lane_damage" and step_dt > 0.0:
-                tick_dmg = spell.total_value * (step_dt / max(0.1, spell.duration_sec))
+                ratio = step_dt / max(0.1, spell.duration_sec)
+                tick_dmg = spell.total_value * ratio
                 enemies = [
                     e for e in self._units if e.owner == enemy_owner and e.hp > 0.0
                 ]
-                for target in enemies[: spell.max_targets]:
-                    unit_damage[target.uid] = unit_damage.get(target.uid, 0.0) + tick_dmg
+                targeted = enemies[: spell.max_targets]
+                if targeted:
+                    spell.target_xs = [
+                        round(t.x / self._lane_length, 4) for t in targeted
+                    ]
+                    spell.affected_count += len(targeted)
+                    for target in targeted:
+                        unit_damage[target.uid] = unit_damage.get(target.uid, 0.0) + tick_dmg
+                else:
+                    spell.target_xs = (
+                        [0.25, 0.45, 0.65, 0.85]
+                        if spell.owner == 1
+                        else [0.75, 0.55, 0.35, 0.15]
+                    )
+                if spell.spell_id == "pluie_meteores" or not targeted:
+                    base_damage[enemy_owner] += tick_dmg * 0.20
             elif spell.effect_type == "ally_heal" and step_dt > 0.0:
-                tick_heal = spell.total_value * (step_dt / max(0.1, spell.duration_sec))
+                ratio = step_dt / max(0.1, spell.duration_sec)
+                tick_heal = spell.total_value * ratio
                 allies = [
                     a for a in self._units if a.owner == spell.owner and a.hp > 0.0
                 ]
-                for ally in allies[: spell.max_targets]:
-                    unit_heal[ally.uid] = unit_heal.get(ally.uid, 0.0) + tick_heal
+                targeted = allies[: spell.max_targets]
+                if targeted:
+                    spell.target_xs = [
+                        round(a.x / self._lane_length, 4) for a in targeted
+                    ]
+                    spell.affected_count += len(targeted)
+                    for ally in targeted:
+                        unit_heal[ally.uid] = unit_heal.get(ally.uid, 0.0) + tick_heal
+                else:
+                    spell.target_xs = [0.08 if spell.owner == 1 else 0.92]
+                base_heal[spell.owner] += tick_heal * 0.25
 
+            spell.elapsed_sec = min(spell.duration_sec, spell.elapsed_sec + dt_sec)
             spell.remaining_sec -= dt_sec
             if spell.remaining_sec > 1e-6:
                 still_active.append(spell)
@@ -723,6 +947,13 @@ class GameEngine(metaclass=Singleton):
             self._elapsed_sec += dt_sec
             p1_hp_before = self._bases[1].hp
             p2_hp_before = self._bases[2].hp
+
+            kept_attacks: list[ActiveAttack] = []
+            for atk in self._active_attacks:
+                atk.elapsed_sec += dt_sec
+                if atk.elapsed_sec < atk.duration_sec - 1e-6:
+                    kept_attacks.append(atk)
+            self._active_attacks = kept_attacks
 
             for unit in self._units:
                 unit.attack_cooldown = max(0.0, unit.attack_cooldown - dt_sec)
@@ -753,6 +984,7 @@ class GameEngine(metaclass=Singleton):
             unit_damage: dict[str, float] = {}
             unit_heal: dict[str, float] = {}
             base_damage: dict[int, float] = {1: 0.0, 2: 0.0}
+            base_heal: dict[int, float] = {1: 0.0, 2: 0.0}
 
             for unit in self._units:
                 if unit.state != "attacking" or unit.attack_cooldown > 0.0:
@@ -783,6 +1015,26 @@ class GameEngine(metaclass=Singleton):
                         unit_damage[target_unit.uid] = (
                             unit_damage.get(target_unit.uid, 0.0) + unit.damage
                         )
+                    atk_type, atk_style, atk_dur = self._unit_attack_style(unit)
+                    self._attack_seq += 1
+                    self._record_attack(
+                        ActiveAttack(
+                            attack_id=f"atk-{self._attack_seq}",
+                            attack_type=atk_type,
+                            owner=unit.owner,
+                            source_x=unit.x / self._lane_length,
+                            target_x=target_unit.x / self._lane_length,
+                            source_air=unit.is_air,
+                            target_air=target_unit.is_air,
+                            source_uid=unit.uid,
+                            turret_slot=None,
+                            unit_type=unit.unit_type,
+                            style=atk_style,
+                            aoe_radius=unit.aoe_radius / self._lane_length,
+                            elapsed_sec=0.0,
+                            duration_sec=atk_dur,
+                        )
+                    )
                 elif target_kind == "base":
                     base_damage[enemy_owner] += unit.damage
                     if unit.aoe_radius > 0.0:
@@ -797,16 +1049,41 @@ class GameEngine(metaclass=Singleton):
                                 unit_damage[cand.uid] = (
                                     unit_damage.get(cand.uid, 0.0) + unit.damage
                                 )
+                    atk_type, atk_style, atk_dur = self._unit_attack_style(unit)
+                    self._attack_seq += 1
+                    self._record_attack(
+                        ActiveAttack(
+                            attack_id=f"atk-{self._attack_seq}",
+                            attack_type=atk_type,
+                            owner=unit.owner,
+                            source_x=unit.x / self._lane_length,
+                            target_x=1.0 if unit.owner == 1 else 0.0,
+                            source_air=unit.is_air,
+                            target_air=False,
+                            source_uid=unit.uid,
+                            turret_slot=None,
+                            unit_type=unit.unit_type,
+                            style=atk_style,
+                            aoe_radius=unit.aoe_radius / self._lane_length,
+                            elapsed_sec=0.0,
+                            duration_sec=atk_dur,
+                        )
+                    )
 
             self._resolve_turrets(dt_sec, unit_damage)
-            self._resolve_active_spells(dt_sec, unit_damage, unit_heal)
+            self._resolve_active_spells(
+                dt_sec, unit_damage, unit_heal, base_damage, base_heal
+            )
 
             for unit in self._units:
                 net = unit_heal.get(unit.uid, 0.0) - unit_damage.get(unit.uid, 0.0)
                 unit.hp = min(unit.max_hp, unit.hp + net)
 
-            self._bases[1].hp = max(0.0, self._bases[1].hp - base_damage[1])
-            self._bases[2].hp = max(0.0, self._bases[2].hp - base_damage[2])
+            for pid in (1, 2):
+                self._bases[pid].hp = min(
+                    self._bases[pid].max_hp,
+                    max(0.0, self._bases[pid].hp + base_heal[pid] - base_damage[pid]),
+                )
 
             # 3. Traitement des morts et primes kill_reward
             survivors: list[UnitState] = []

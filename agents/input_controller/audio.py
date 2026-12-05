@@ -27,6 +27,7 @@ SFX_NAMES = (
     "victory",
     "defeat",
     "spell",
+    "attack",
 )
 
 
@@ -256,6 +257,18 @@ def generate_sfx_wav(sfx_name: str, sample_rate: int = 22050) -> bytes:
         ]
         return _encode_wav(buf, sample_rate, 0.82)
 
+    if sfx_name == "attack":
+        n = int(0.11 * sample_rate)
+        buf = [0.0] * n
+        rng_state = 135791
+        for i in range(n):
+            t = i * inv_sr
+            rng_state = (1103515245 * rng_state + 12345) & 0x7FFFFFFF
+            noise = (rng_state / 0x3FFFFFFF) - 1.0
+            clash = math.sin(_TWO_PI * (360.0 + 280.0 * math.exp(-32.0 * t)) * t)
+            buf[i] = (0.62 * clash + 0.38 * noise) * math.exp(-26.0 * t)
+        return _encode_wav(buf, sample_rate, 0.78)
+
     if sfx_name == "age_up":
         notes = [(0.0, 0.14, 523.25), (0.11, 0.14, 659.25), (0.22, 0.24, 783.99)]
         n = int(0.46 * sample_rate)
@@ -396,6 +409,8 @@ class EpicMusicPlayer:
         self._enabled = bool(enabled)
         self._volume = max(0.0, min(1.0, float(volume)))
         self._sfx_volume = max(0.0, min(1.0, float(sfx_volume)))
+        self._music_enabled = True
+        self._sfx_enabled = True
         self._muted = False
         self._available = False
         self._sound: Any = None
@@ -413,6 +428,26 @@ class EpicMusicPlayer:
             return self._muted
 
     @property
+    def music_enabled(self) -> bool:
+        with self._lock:
+            return self._music_enabled
+
+    @property
+    def sfx_enabled(self) -> bool:
+        with self._lock:
+            return self._sfx_enabled
+
+    @property
+    def music_volume(self) -> float:
+        with self._lock:
+            return self._volume
+
+    @property
+    def sfx_volume(self) -> float:
+        with self._lock:
+            return self._sfx_volume
+
+    @property
     def available(self) -> bool:
         with self._lock:
             return self._available
@@ -421,6 +456,25 @@ class EpicMusicPlayer:
     def sfx_history(self) -> list[str]:
         with self._lock:
             return list(self._sfx_history)
+
+    def _apply_volumes_locked(self) -> None:
+        vol = 0.0 if (self._muted or not self._music_enabled) else self._volume
+        sfx_vol = 0.0 if (self._muted or not self._sfx_enabled) else self._sfx_volume
+        if self._sound is not None:
+            try:
+                self._sound.set_volume(vol)
+            except pygame.error:
+                pass
+        if self._channel is not None:
+            try:
+                self._channel.set_volume(vol)
+            except pygame.error:
+                pass
+        for snd in self._sfx_sounds.values():
+            try:
+                snd.set_volume(sfx_vol)
+            except pygame.error:
+                pass
 
     def start(self) -> None:
         with self._lock:
@@ -450,14 +504,9 @@ class EpicMusicPlayer:
                 self._sound = sound
                 self._sfx_sounds = sfx_loaded
                 self._available = True
-                vol = 0.0 if self._muted else self._volume
-                sfx_vol = 0.0 if self._muted else self._sfx_volume
-                sound.set_volume(vol)
-                for snd in self._sfx_sounds.values():
-                    snd.set_volume(sfx_vol)
+                self._apply_volumes_locked()
                 self._channel = sound.play(loops=-1)
-                if self._channel is not None:
-                    self._channel.set_volume(vol)
+                self._apply_volumes_locked()
         except (pygame.error, OSError, RuntimeError):
             with self._lock:
                 self._available = False
@@ -467,7 +516,7 @@ class EpicMusicPlayer:
             return False
         now = time.monotonic()
         with self._lock:
-            if self._muted:
+            if self._muted or not self._sfx_enabled or self._sfx_volume <= 0.0:
                 return False
             last_t = self._last_sfx_time.get(name, -999.0)
             if now - last_t < cooldown_sec:
@@ -475,34 +524,55 @@ class EpicMusicPlayer:
             self._last_sfx_time[name] = now
             self._sfx_history.append(name)
             snd = self._sfx_sounds.get(name)
+            eff_sfx_vol = self._sfx_volume
         if snd is not None:
             try:
-                snd.set_volume(self._sfx_volume)
+                snd.set_volume(eff_sfx_vol)
                 snd.play()
             except pygame.error:
                 pass
         return True
 
+    def set_music_enabled(self, enabled: bool) -> bool:
+        with self._lock:
+            self._music_enabled = bool(enabled)
+            self._apply_volumes_locked()
+            return self._music_enabled
+
+    def toggle_music(self) -> bool:
+        with self._lock:
+            self._music_enabled = not self._music_enabled
+            self._apply_volumes_locked()
+            return self._music_enabled
+
+    def set_sfx_enabled(self, enabled: bool) -> bool:
+        with self._lock:
+            self._sfx_enabled = bool(enabled)
+            self._apply_volumes_locked()
+            return self._sfx_enabled
+
+    def toggle_sfx(self) -> bool:
+        with self._lock:
+            self._sfx_enabled = not self._sfx_enabled
+            self._apply_volumes_locked()
+            return self._sfx_enabled
+
+    def set_music_volume(self, volume: float) -> float:
+        with self._lock:
+            self._volume = max(0.0, min(1.0, float(volume)))
+            self._apply_volumes_locked()
+            return self._volume
+
+    def set_sfx_volume(self, volume: float) -> float:
+        with self._lock:
+            self._sfx_volume = max(0.0, min(1.0, float(volume)))
+            self._apply_volumes_locked()
+            return self._sfx_volume
+
     def set_muted(self, muted: bool) -> None:
         with self._lock:
             self._muted = bool(muted)
-            vol = 0.0 if self._muted else self._volume
-            sfx_vol = 0.0 if self._muted else self._sfx_volume
-            if self._sound is not None:
-                try:
-                    self._sound.set_volume(vol)
-                except pygame.error:
-                    pass
-            if self._channel is not None:
-                try:
-                    self._channel.set_volume(vol)
-                except pygame.error:
-                    pass
-            for snd in self._sfx_sounds.values():
-                try:
-                    snd.set_volume(sfx_vol)
-                except pygame.error:
-                    pass
+            self._apply_volumes_locked()
 
     def toggle_mute(self) -> bool:
         with self._lock:

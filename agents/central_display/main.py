@@ -193,6 +193,18 @@ def ui_error_input_callback(
         print(traceback.format_exc())
 
 
+def player_chat_input_callback(
+    io_type: int, name: str, value_type: int, value: Any, my_data: Any
+) -> None:
+    del io_type, name, value_type
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, CentralDisplay)
+        agent_object.on_player_chat(value)
+    except Exception:
+        print(traceback.format_exc())
+
+
 # services
 def element_created_callback(
     sender_agent_name: str,
@@ -347,6 +359,8 @@ if __name__ == "__main__":
     igs.observe_input("lastAction", last_action_input_callback, agent)
     igs.input_create("ui_error", igs.STRING_T, None)
     igs.observe_input("ui_error", ui_error_input_callback, agent)
+    igs.input_create("player_chat", igs.STRING_T, None)
+    igs.observe_input("player_chat", player_chat_input_callback, agent)
 
     igs.output_create("title", igs.STRING_T, None)
     igs.output_create("backgroundColor", igs.STRING_T, None)
@@ -374,6 +388,8 @@ if __name__ == "__main__":
         igs.mapping_add("whiteboardHeight", "Whiteboard", "whiteboardHeight")
         igs.mapping_add("lastAction", "Whiteboard", "lastAction")
         igs.mapping_add("ui_error", "Whiteboard", "ui_error")
+        igs.mapping_add("player_chat", "InputControllerAgent_P1", "player_chat")
+        igs.mapping_add("player_chat", "InputControllerAgent_P2", "player_chat")
 
     igs.start_with_device(device, port)
     signal.signal(signal.SIGINT, signal_handler)

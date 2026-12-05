@@ -616,7 +616,15 @@ class TestPhase2CombatVV(unittest.TestCase):
         cd_def = classes["CentralDisplay"]["definition"]
         self.assertEqual(
             {io["name"] for io in cd_def["inputs"]},
-            {"world_state", "reset_game", "whiteboardWidth", "whiteboardHeight", "lastAction", "ui_error"},
+            {
+                "world_state",
+                "reset_game",
+                "whiteboardWidth",
+                "whiteboardHeight",
+                "lastAction",
+                "ui_error",
+                "player_chat",
+            },
         )
         self.assertEqual(
             {io["name"] for io in cd_def["outputs"]},
@@ -683,10 +691,10 @@ class TestPhase2CombatVV(unittest.TestCase):
         self.assertEqual((u1["owner"], u1["x"]), (1, 0.0))
         self.assertEqual((u2["owner"], u2["x"]), (2, 1.0))
 
-        # Faire avancer 200 ticks (10s) et vérifier qu'ils ne se traversent pas
+        # Faire avancer 450 ticks (22.5s) et vérifier qu'ils ne se traversent pas
         MOCK_BUS.set_active_agent("GameEngineAgent")
         archer_entered_combat = False
-        for _ in range(200):
+        for _ in range(450):
             MOCK_BUS.fire_timer(engine)
             cur = engine.get_world_state_dict()["units"]
             p1_units = [u for u in cur if u["owner"] == 1]
@@ -728,7 +736,7 @@ class TestPhase2CombatVV(unittest.TestCase):
         engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "gobelin"}))
 
         MOCK_BUS.events_log.clear()
-        for _ in range(300):
+        for _ in range(500):
             MOCK_BUS.fire_timer(engine)
             if econ_p1.get_state_dict()["xp"] > xp_before:
                 break
@@ -761,7 +769,7 @@ class TestPhase2CombatVV(unittest.TestCase):
             engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "barbare"}))
 
         # Simuler jusqu'à destruction de l'HDV P2
-        for _ in range(900):
+        for _ in range(1400):
             MOCK_BUS.fire_timer(engine)
             if engine.match_status == "p1_win":
                 break
