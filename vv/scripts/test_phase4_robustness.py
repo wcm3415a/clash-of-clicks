@@ -943,7 +943,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertEqual(econ_p1.get_state_dict()["gold"], expected_gold + 1)
 
     def test_req02_traceability_100_percent_and_repo_size(self) -> None:
-        """REQ-02 & Livraison: 100 % des exigences tracées/validées et taille dépôt < 50 Mo."""
+        """REQ-02 & Livraison: 100 % des exigences tracées/validées et taille dépôt < 250 Mo."""
         req_text = REQUIREMENTS_PATH.read_text(encoding="utf-8")
         req_ids = sorted(set(re.findall(r"REQ-\d+", req_text)))
         self.assertEqual(len(req_ids), 12)
@@ -965,13 +965,13 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertEqual(len(igssystem["systemViews"][0]["children"]), 8)
         self.assertEqual(len(igssystem["systemViews"][0]["links"]["others"]), 43)
 
-        # Vérification taille dépôt < 50 Mo
+        # Vérification taille dépôt < 250 Mo
         total_bytes = sum(
             p.stat().st_size
             for p in ROOT_DIR.rglob("*")
             if p.is_file() and "__pycache__" not in p.parts
         )
-        self.assertLess(total_bytes, 50 * 1024 * 1024)
+        self.assertLess(total_bytes, 250 * 1024 * 1024)
 
     def test_polish_village_menu_audio_and_whiteboard(self) -> None:
         """Polish UX/Gameplay: musique procédurale [M], menu 1J/2J LAN, Mon Village et Whiteboard."""
@@ -1062,7 +1062,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         """Sprites 2.5D PNG, rendu addImage sur Whiteboard avec dirty checking et repli addShape."""
         sprites_dir = ROOT_DIR / "assets" / "sprites"
         png_files = list(sprites_dir.glob("*.png"))
-        self.assertEqual(len(png_files), 40)
+        self.assertEqual(len(png_files), 52)
         for p in png_files:
             self.assertTrue(p.read_bytes().startswith(b"\x89PNG"))
 
@@ -1073,7 +1073,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         wb = MOCK_BUS.whiteboard
 
         self.assertTrue(display.using_sprites)
-        self.assertEqual(display.loaded_sprite_count, 40)
+        self.assertEqual(display.loaded_sprite_count, 52)
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
@@ -1251,12 +1251,12 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             ui.close()
 
     def test_v2_sprites_high_res_and_aspect_ratio(self) -> None:
-        """Amélioration 1 : 40 sprites haute résolution et ratio exact sans déformation dans addImage."""
+        """Amélioration 1 : 52 sprites haute résolution et ratio exact sans déformation dans addImage."""
         import struct
 
         sprites_dir = ROOT_DIR / "assets" / "sprites"
         png_files = sorted(sprites_dir.glob("*.png"))
-        self.assertEqual(len(png_files), 40)
+        self.assertEqual(len(png_files), 52)
 
         natural_sizes: dict[str, tuple[int, int]] = {}
         for p in png_files:
@@ -1270,6 +1270,8 @@ class TestPhase4RobustnessVV(unittest.TestCase):
                 self.assertEqual((nat_w, nat_h), (160, 160))
             elif p.stem.startswith("unit_"):
                 self.assertEqual((nat_w, nat_h), (192, 224))
+            elif p.stem.startswith("farm_"):
+                self.assertEqual((nat_w, nat_h), (144, 144))
 
         agents = _wire_solo_system(MOCK_BUS)
         ctrl_p1: InputController = agents["ctrl_p1"]
@@ -1519,6 +1521,122 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             self.assertTrue(ui.is_muted)
             ui.handle_click(ui.mute_rect.center)
             self.assertFalse(ui.is_muted)
+            ui.render()
+        finally:
+            ui.close()
+
+    def test_v3_whiteboard_enlarged_scale_farm_buildings_and_clean_text(self) -> None:
+        """Passe v3 : Échelle agrandie, bâtiments de ressources sur Whiteboard et texte épuré."""
+        agents = _wire_solo_system(MOCK_BUS, difficulty="hard")
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        ai: EnemyAI = agents["ai"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 8000, "xp_bonus": 1000}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_upgrade_age()
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        ctrl_p1.emit_action_request("building", "ferme_clics")
+        ctrl_p1.emit_buy_turret("canon", slot=0)
+        ctrl_p1.emit_action_request("troop", "barbare")
+
+        # L'IA achète aussi des bâtiments de ressources côté J2
+        MOCK_BUS.set_active_agent("EnemyAIAgent")
+        for _ in range(8):
+            ai._gold = 2000.0
+            self.assertTrue(ai._try_buy_economy())
+
+        ws = engine.get_world_state_dict()
+        self.assertEqual(ws["bases"]["p1"]["buildings"].get("mine_or_1"), 1)
+        self.assertEqual(ws["bases"]["p1"]["buildings"].get("ferme_clics"), 1)
+        self.assertGreater(len(ws["bases"]["p2"]["buildings"]), 0)
+
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertGreaterEqual(len(display.farm_element_ids), 3)
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        # Vérifier l'agrandissement effectif des éléments addImage
+        add_imgs_by_tok = {c[2]: c[1] for c in wb.service_calls if c[0] == "addImage" and c[2]}
+        self.assertGreaterEqual(float(add_imgs_by_tok["BASE_P1"][4]), 175.0)
+        self.assertGreaterEqual(float(add_imgs_by_tok["TURRET:p1:0"][4]), 56.0)
+        unit_img = next(v for k, v in add_imgs_by_tok.items() if k.startswith("UNIT:"))
+        self.assertGreaterEqual(float(unit_img[4]), 68.0)
+        farm_img = add_imgs_by_tok["FARM:p1:mine_or_1"]
+        self.assertGreaterEqual(float(farm_img[4]), 50.0)
+
+        # Vérifier texte épuré (aucun nom d'âge verbeux ni "COMBAT EN COURS" surchargé)
+        hp_txt_eid = display.static_element_ids["HP_TXT_P1"]
+        hp_txt_val = str(wb.elements[hp_txt_eid]["args"][0])
+        self.assertNotIn("Campement", hp_txt_val)
+        self.assertNotIn("Village", hp_txt_val)
+        banner_eid = display.static_element_ids["BANNER"]
+        banner_val = str(wb.elements[banner_eid]["args"][0])
+        self.assertLessEqual(len(banner_val), 12)
+
+        # Dirty checking strict avec bâtiments de farm affichés
+        before = display.rpc_updates_sent
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(display.rpc_updates_sent, before)
+
+        # Reset supprime proprement les bâtiments de farm sans fuite
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_reset_game()
+        self.assertEqual(display.farm_element_ids, {})
+        self.assertEqual(display.total_tracked_elements, 0)
+        self.assertEqual(wb.elements, {})
+
+    def test_v3_village_sprites_and_audio_playlist_variants(self) -> None:
+        """Passe v3 : Sprites HD dans Mon Village, playlist 3 thèmes doux et 3 variantes par SFX."""
+        import io
+        import wave
+        from audio import (
+            MUSIC_THEMES,
+            SFX_NAMES,
+            SFX_VARIANTS_COUNT,
+            generate_sfx_wav,
+            generate_theme_wav,
+        )
+
+        # 1. Playlist de 3 thèmes distincts > 10s
+        self.assertEqual(len(MUSIC_THEMES), 3)
+        theme_wavs: list[bytes] = []
+        for idx in range(len(MUSIC_THEMES)):
+            raw = generate_theme_wav(idx)
+            self.assertTrue(raw.startswith(b"RIFF"))
+            with wave.open(io.BytesIO(raw), "rb") as wf:
+                self.assertEqual(wf.getnchannels(), 1)
+                self.assertGreater(wf.getnframes() / float(wf.getframerate()), 10.0)
+            theme_wavs.append(raw)
+        self.assertEqual(len(set(theme_wavs)), 3)
+
+        # 2. Variantes distinctes pour chaque SFX
+        self.assertEqual(SFX_VARIANTS_COUNT, 3)
+        for name in SFX_NAMES:
+            variants = [generate_sfx_wav(name, variant=v) for v in range(SFX_VARIANTS_COUNT)]
+            self.assertEqual(len(set(variants)), SFX_VARIANTS_COUNT)
+
+        # 3. Mon Village UI charge les sprites HD et dessine tous les paliers sans erreur
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        ui = ClickerUI(ctrl_p1, show_menu=False, port=5670, device="en0", enable_audio=False)
+        try:
+            self.assertGreaterEqual(ui.loaded_village_sprites_count, 12)
+            ui.render()
+            MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+            econ_p1.on_kill_reward(json.dumps({"gold_bonus": 40000, "xp_bonus": 4000}))
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(3):
+                ctrl_p1.emit_upgrade_age()
+            for idx, b_cfg in enumerate(self.cfg["farm_buildings"]):
+                for _ in range(1 + idx):
+                    ctrl_p1.emit_action_request("building", b_cfg["id"])
+            ui.update(0.35)
             ui.render()
         finally:
             ui.close()

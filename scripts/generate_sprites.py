@@ -44,7 +44,12 @@ TARGET_SIZES: dict[str, tuple[int, int]] = {
     "hdv": (256, 304),
     "turret": (160, 160),
     "unit": (192, 224),
+    "farm": (144, 144),
 }
+
+TEAM_BLUE = (34, 102, 232, 255)
+TEAM_BLUE_LIGHT = (74, 134, 248, 255)
+TEAM_BLUE_DARK = (22, 62, 162, 255)
 
 
 # ---------------------------------------------------------------------------
@@ -479,137 +484,670 @@ def _proc_turret(turret_id: str, player_id: int) -> Image.Image:
     return _finalize_proc(img, w, h, flip_x=(player_id == 2))
 
 
+def _apply_cel_outline(
+    img: Image.Image,
+    thickness: int = 5,
+    outline_col: tuple[int, int, int, int] = (18, 20, 30, 255),
+) -> Image.Image:
+    """Ajoute un contour cel-shaded net et homogène autour de la silhouette solide (sans cerner les halos doux)."""
+    arr = np.array(img.convert("RGBA"), dtype=np.uint8)
+    alpha = arr[:, :, 3] > 140
+    dil = alpha.copy()
+    for _ in range(max(1, thickness)):
+        nxt = dil.copy()
+        nxt[1:, :] |= dil[:-1, :]
+        nxt[:-1, :] |= dil[1:, :]
+        nxt[:, 1:] |= dil[:, :-1]
+        nxt[:, :-1] |= dil[:, 1:]
+        nxt[1:, 1:] |= dil[:-1, :-1]
+        nxt[:-1, :-1] |= dil[1:, 1:]
+        nxt[1:, :-1] |= dil[:-1, 1:]
+        nxt[:-1, 1:] |= dil[1:, :-1]
+        dil = nxt
+    ring = dil & (~alpha)
+    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    out_arr = np.array(out, dtype=np.uint8)
+    out_arr[ring] = outline_col
+    outline_layer = Image.fromarray(out_arr, mode="RGBA")
+    outline_layer.alpha_composite(img)
+    return outline_layer
+
+
+def _apply_directional_shading(img: Image.Image, strength: float = 0.22) -> Image.Image:
+    """Ajoute un modelé pictural 2.5D (lumière chaude haut-gauche, ombre bas-droite)."""
+    arr = np.array(img.convert("RGBA"), dtype=np.float32)
+    h, w, _ = arr.shape
+    ys = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+    xs = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    light = 1.0 - strength * (0.62 * xs + 0.78 * ys)
+    # Légère lueur de bord supérieur
+    alpha = arr[:, :, 3]
+    opaque = alpha > 16
+    for ch_i, tint in enumerate((1.03, 1.01, 0.97)):
+        arr[:, :, ch_i] = np.where(opaque, np.clip(arr[:, :, ch_i] * light * tint, 0.0, 255.0), arr[:, :, ch_i])
+    return Image.fromarray(arr.astype(np.uint8), mode="RGBA")
+
+
+def _draw_shaded_ellipse(
+    draw: ImageDraw.ImageDraw,
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    fill: tuple[int, int, int, int],
+    outline: tuple[int, int, int, int] = DARK_OUTLINE,
+    width: int = 3,
+    spec: bool = True,
+) -> None:
+    box = [cx - rx, cy - ry, cx + rx, cy + ry]
+    draw.ellipse(box, fill=fill)
+    # Ombre inférieure droite en croissant
+    draw.arc([cx - rx + 2, cy - ry + 2, cx + rx - 2, cy + ry - 2], 12, 130, fill=_shade(fill, 0.68), width=max(3, int(min(rx, ry) * 0.28)))
+    # Volume haut-gauche
+    if rx >= 8 and ry >= 8:
+        draw.ellipse(
+            [cx - rx * 0.72, cy - ry * 0.72, cx + rx * 0.38, cy + ry * 0.35],
+            fill=_shade(fill, 1.13),
+        )
+    if spec and rx >= 10 and ry >= 10:
+        draw.ellipse(
+            [cx - rx * 0.52, cy - ry * 0.56, cx - rx * 0.08, cy - ry * 0.16],
+            fill=_shade(fill, 1.28),
+        )
+    if width > 0 and outline[3] > 0:
+        draw.ellipse(box, outline=outline, width=width)
+
+
+def _draw_shaded_limb(
+    draw: ImageDraw.ImageDraw,
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    thickness: float,
+    fill: tuple[int, int, int, int],
+    outline: tuple[int, int, int, int] = DARK_OUTLINE,
+    width: int = 3,
+) -> None:
+    r = thickness * 0.5
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    length = max(1e-4, float(np.hypot(dx, dy)))
+    nx, ny = -dy / length, dx / length
+    # Contour extérieur
+    if width > 0 and outline[3] > 0:
+        ro = r + width
+        poly_o = [
+            (p0[0] + nx * ro, p0[1] + ny * ro),
+            (p1[0] + nx * ro, p1[1] + ny * ro),
+            (p1[0] - nx * ro, p1[1] - ny * ro),
+            (p0[0] - nx * ro, p0[1] - ny * ro),
+        ]
+        draw.ellipse([p0[0] - ro, p0[1] - ro, p0[0] + ro, p0[1] + ro], fill=outline)
+        draw.ellipse([p1[0] - ro, p1[1] - ro, p1[0] + ro, p1[1] + ro], fill=outline)
+        draw.polygon(poly_o, fill=outline)
+    # Corps principal
+    poly = [
+        (p0[0] + nx * r, p0[1] + ny * r),
+        (p1[0] + nx * r, p1[1] + ny * r),
+        (p1[0] - nx * r, p1[1] - ny * r),
+        (p0[0] - nx * r, p0[1] - ny * r),
+    ]
+    draw.ellipse([p0[0] - r, p0[1] - r, p0[0] + r, p0[1] + r], fill=fill)
+    draw.ellipse([p1[0] - r, p1[1] - r, p1[0] + r, p1[1] + r], fill=fill)
+    draw.polygon(poly, fill=fill)
+    # Reflet côté lumière
+    rl = r * 0.45
+    off = r * 0.25
+    poly_h = [
+        (p0[0] + nx * (off + rl), p0[1] + ny * (off + rl)),
+        (p1[0] + nx * (off + rl), p1[1] + ny * (off + rl)),
+        (p1[0] + nx * (off - rl), p1[1] + ny * (off - rl)),
+        (p0[0] + nx * (off - rl), p0[1] + ny * (off - rl)),
+    ]
+    draw.polygon(poly_h, fill=_shade(fill, 1.16))
+
+
+def _draw_shaded_round_rect(
+    draw: ImageDraw.ImageDraw,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    fill: tuple[int, int, int, int],
+    radius: float = 12.0,
+    outline: tuple[int, int, int, int] = DARK_OUTLINE,
+    width: int = 3,
+) -> None:
+    rad = min(radius, w * 0.45, h * 0.45)
+    draw.rounded_rectangle([x, y, x + w, y + h], radius=rad, fill=fill)
+    draw.rounded_rectangle([x + 3, y + 3, x + w * 0.58, y + h * 0.48], radius=max(2.0, rad * 0.55), fill=_shade(fill, 1.16))
+    draw.rounded_rectangle([x + w * 0.25, y + h * 0.70, x + w - 3, y + h - 3], radius=max(2.0, rad * 0.45), fill=_shade(fill, 0.78))
+    if width > 0 and outline[3] > 0:
+        draw.rounded_rectangle([x, y, x + w, y + h], radius=rad, outline=outline, width=width)
+
+
+def _draw_belt_and_buckle(
+    draw: ImageDraw.ImageDraw,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    belt_col: tuple[int, int, int, int] = TEAM_BLUE,
+    buckle_x_frac: float = 0.62,
+) -> None:
+    _draw_shaded_round_rect(draw, x, y, w, h, belt_col, radius=h * 0.38, width=3)
+    bx = x + w * buckle_x_frac - h * 0.62
+    by = y - 3
+    bw = h * 1.24
+    bh = h + 6
+    _draw_shaded_round_rect(draw, bx, by, bw, bh, GOLD, radius=5, width=3)
+    draw.rounded_rectangle([bx + 5, by + 5, bx + bw - 5, by + bh - 5], radius=2, fill=_shade(belt_col, 0.72), outline=GOLD_DARK, width=2)
+
+
+def _draw_cartoon_eye(
+    draw: ImageDraw.ImageDraw,
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    iris_col: tuple[int, int, int, int],
+    brow_col: tuple[int, int, int, int] | None = None,
+    brow_tilt: float = -3.0,
+) -> None:
+    draw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=(248, 250, 252, 255), outline=DARK_OUTLINE, width=2)
+    ir = min(rx, ry) * 0.72
+    draw.ellipse([cx - ir + 1, cy - ir, cx + ir + 1, cy + ir], fill=iris_col)
+    pr = ir * 0.52
+    draw.ellipse([cx - pr + 1, cy - pr, cx + pr + 1, cy + pr], fill=(16, 18, 24, 255))
+    sr = max(1.8, ir * 0.28)
+    draw.ellipse([cx - ir * 0.35, cy - ir * 0.45, cx - ir * 0.35 + sr * 2, cy - ir * 0.45 + sr * 2], fill=(255, 255, 255, 255))
+    if brow_col is not None:
+        draw.line(
+            [(cx - rx - 3, cy - ry - 3 + brow_tilt), (cx + rx + 3, cy - ry - 3 - brow_tilt)],
+            fill=brow_col,
+            width=max(4, int(ry * 0.65)),
+        )
+
+
+def _draw_boots(
+    draw: ImageDraw.ImageDraw,
+    feet: list[tuple[float, float]],
+    boot_col: tuple[int, int, int, int] = WOOD_DARK,
+    cuff_col: tuple[int, int, int, int] = WOOD_MID,
+    scale_x: float = 1.0,
+) -> None:
+    for fx, fy in feet:
+        bw, bh = 54 * scale_x, 30
+        _draw_shaded_round_rect(draw, fx - bw * 0.35, fy - bh * 0.45, bw, bh, boot_col, radius=12, width=3)
+        _draw_shaded_round_rect(draw, fx - bw * 0.38, fy - bh * 0.75, bw * 0.78, 16, cuff_col, radius=6, width=3)
+        draw.line([(fx - bw * 0.32, fy + bh * 0.48), (fx + bw * 0.60, fy + bh * 0.48)], fill=(38, 24, 16, 255), width=4)
+
+
+def _paint_gobelin(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    skin = (118, 206, 86, 255)
+    skin_dark = (74, 152, 54, 255)
+    leather = (132, 76, 42, 255)
+    # Jambe arrière & avant
+    _draw_shaded_limb(d, (218, 366), (192, 434), 26, skin_dark)
+    _draw_shaded_limb(d, (268, 366), (298, 434), 28, skin)
+    _draw_boots(d, [(188, 444), (298, 444)], scale_x=0.92)
+    # Gros sac d'or sur le dos (arrière-plan)
+    _draw_shaded_ellipse(d, 168, 286, 62, 68, (186, 134, 62, 255), width=3)
+    for cx, cy in [(144, 232), (166, 222), (186, 232), (156, 246), (176, 246)]:
+        _draw_shaded_ellipse(d, cx, cy, 13, 10, GOLD, outline=GOLD_DARK, width=2)
+    _draw_shaded_round_rect(d, 154, 246, 36, 12, WOOD_DARK, radius=5, width=2)
+    # Torse & gilet cuir avec laçage
+    _draw_shaded_ellipse(d, 246, 304, 54, 64, leather, width=3)
+    d.polygon([(256, 260), (274, 260), (268, 324), (256, 324)], fill=skin)
+    for ly in (274, 290, 306):
+        d.line([(252, ly), (274, ly + 4)], fill=GOLD_DARK, width=3)
+    _draw_belt_and_buckle(d, 198, 336, 98, 18, TEAM_BLUE, 0.68)
+    # Bras tenant la dague en avant + bras tenant le sac
+    _draw_shaded_limb(d, (212, 272), (168, 294), 22, skin)
+    _draw_shaded_ellipse(d, 164, 296, 14, 13, skin)
+    _draw_shaded_limb(d, (282, 274), (344, 308), 23, skin)
+    # Dague courbe brillante
+    d.polygon([(352, 296), (434, 244), (416, 286), (362, 314)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=3)
+    d.line([(360, 298), (422, 256)], fill=(245, 250, 255, 255), width=3)
+    _draw_shaded_round_rect(d, 338, 288, 14, 34, GOLD, radius=4, width=3)
+    _draw_shaded_ellipse(d, 348, 308, 15, 13, skin)
+    # Grandes oreilles pointues nervurées
+    d.polygon([(206, 184), (112, 148), (194, 214)], fill=skin, outline=DARK_OUTLINE, width=3)
+    d.polygon([(196, 190), (138, 166), (190, 206)], fill=(90, 166, 66, 255))
+    d.polygon([(296, 182), (378, 146), (306, 212)], fill=skin, outline=DARK_OUTLINE, width=3)
+    d.polygon([(304, 188), (354, 166), (308, 204)], fill=(90, 166, 66, 255))
+    # Tête + nez crochu + sourire malicieux
+    _draw_shaded_ellipse(d, 254, 194, 58, 54, skin, width=3)
+    d.polygon([(266, 196), (318, 204), (274, 220)], fill=_shade(skin, 0.94), outline=DARK_OUTLINE, width=3)
+    d.arc([232, 212, 298, 240], 10, 165, fill=DARK_OUTLINE, width=4)
+    d.polygon([(248, 224), (254, 236), (260, 224)], fill=(250, 248, 236, 255))
+    d.polygon([(276, 224), (282, 236), (288, 224)], fill=(250, 248, 236, 255))
+    # Bandana bleu royal avec pans flottants
+    d.polygon([(206, 160), (154, 128), (176, 152)], fill=TEAM_BLUE_DARK, outline=DARK_OUTLINE, width=3)
+    d.polygon([(202, 164), (144, 158), (186, 178)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_ellipse(d, 252, 152, 56, 24, TEAM_BLUE, width=3)
+    # Grands yeux jaunes expressifs
+    _draw_cartoon_eye(d, 244, 184, 12, 13, (250, 196, 28, 255), skin_dark, brow_tilt=-4.0)
+    _draw_cartoon_eye(d, 284, 182, 11, 12, (250, 196, 28, 255), skin_dark, brow_tilt=3.0)
+
+
+def _paint_geant(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    skin = (236, 184, 142, 255)
+    tunic = (158, 86, 46, 255)
+    beard = (212, 102, 34, 255)
+    # Jambes massives
+    _draw_shaded_limb(d, (214, 348), (192, 434), 48, (96, 58, 34, 255))
+    _draw_shaded_limb(d, (292, 348), (314, 434), 48, (112, 68, 40, 255))
+    _draw_boots(d, [(188, 444), (314, 444)], scale_x=1.22)
+    # Bras arrière
+    _draw_shaded_limb(d, (336, 220), (386, 304), 44, skin)
+    _draw_shaded_round_rect(d, 354, 276, 40, 24, WOOD_MID, radius=6, width=3)
+    _draw_shaded_ellipse(d, 392, 326, 26, 25, skin, width=3)
+    # Torse colossal + écharpe équipe bleu royal
+    _draw_shaded_ellipse(d, 252, 268, 98, 102, tunic, width=3)
+    d.polygon([(176, 194), (218, 184), (324, 322), (288, 340)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_ellipse(d, 182, 206, 34, 22, TEAM_BLUE_LIGHT, width=3)
+    _draw_shaded_ellipse(d, 322, 206, 34, 22, TEAM_BLUE, width=3)
+    _draw_belt_and_buckle(d, 162, 324, 180, 26, WOOD_DARK, 0.56)
+    # Grosse tête + nez rougeaud + barbe touffue sculptée
+    _draw_shaded_ellipse(d, 256, 134, 52, 52, skin, width=3)
+    _draw_shaded_ellipse(d, 272, 144, 13, 10, (226, 136, 112, 255), width=2)
+    _draw_cartoon_eye(d, 244, 124, 9, 9, (64, 128, 188, 255), _shade(beard, 0.85), brow_tilt=-3.5)
+    _draw_cartoon_eye(d, 282, 124, 9, 9, (64, 128, 188, 255), _shade(beard, 0.85), brow_tilt=3.5)
+    # Barbe sculptée en mèches
+    d.polygon([(204, 146), (216, 232), (256, 268), (298, 232), (308, 146), (278, 158), (256, 154), (234, 158)], fill=beard, outline=DARK_OUTLINE, width=3)
+    d.polygon([(234, 180), (256, 248), (278, 180)], fill=_shade(beard, 1.15))
+    d.arc([240, 156, 282, 176], 15, 165, fill=(248, 244, 236, 255), width=4)
+    # Bras avant + énorme poing serré
+    _draw_shaded_limb(d, (172, 220), (144, 314), 46, skin)
+    _draw_shaded_round_rect(d, 128, 282, 42, 24, WOOD_LIGHT, radius=6, width=3)
+    _draw_shaded_ellipse(d, 142, 336, 29, 27, skin, width=3)
+
+
+def _paint_chevalier(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    # Cape bleu royal derrière
+    d.polygon([(216, 206), (124, 374), (242, 386), (264, 224)], fill=TEAM_BLUE_DARK, outline=DARK_OUTLINE, width=3)
+    # Jambes blindées
+    _draw_shaded_limb(d, (226, 344), (206, 434), 32, IRON_DARK)
+    _draw_shaded_limb(d, (278, 344), (300, 434), 32, IRON_MID)
+    _draw_boots(d, [(200, 444), (298, 444)], boot_col=IRON_DARK, cuff_col=IRON_MID)
+    # Épée longue en main droite vers l'avant
+    d.polygon([(344, 270), (446, 134), (456, 146), (360, 284)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=3)
+    d.line([(356, 272), (446, 142)], fill=(250, 252, 255, 255), width=3)
+    _draw_shaded_round_rect(d, 326, 260, 44, 14, GOLD, radius=5, width=3)
+    _draw_shaded_limb(d, (292, 244), (344, 282), 28, IRON_MID)
+    _draw_shaded_ellipse(d, 346, 284, 17, 16, IRON_LIGHT, width=3)
+    # Cuirasse de plaques + tabard bleu royal
+    _draw_shaded_round_rect(d, 206, 214, 96, 124, IRON_MID, radius=24, width=3)
+    d.polygon([(224, 274), (288, 274), (296, 360), (218, 360)], fill=TEAM_BLUE, outline=GOLD_DARK, width=2)
+    _draw_belt_and_buckle(d, 204, 308, 100, 20, WOOD_DARK, 0.60)
+    # Épaulières acier
+    _draw_shaded_ellipse(d, 206, 224, 28, 24, IRON_LIGHT, width=3)
+    _draw_shaded_ellipse(d, 298, 224, 28, 24, IRON_LIGHT, width=3)
+    # Heaume + plumet bleu royal + visière fente
+    d.polygon([(224, 124), (168, 92), (192, 138), (222, 146)], fill=TEAM_BLUE_LIGHT, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_ellipse(d, 252, 104, 26, 18, TEAM_BLUE, width=3)
+    _draw_shaded_round_rect(d, 206, 122, 92, 94, IRON_LIGHT, radius=34, width=3)
+    d.rounded_rectangle([244, 158, 296, 174], radius=5, fill=(20, 24, 34, 255), outline=GOLD_DARK, width=2)
+    d.line([(256, 166), (286, 166)], fill=(120, 215, 255, 255), width=3)
+    for ry in (184, 196):
+        d.line([(254, ry), (284, ry)], fill=IRON_DARK, width=3)
+    # Grand bouclier héraldique bleu & or devant le bras gauche
+    _draw_shaded_limb(d, (194, 242), (186, 300), 26, IRON_MID)
+    shield_pts = [(134, 228), (222, 228), (222, 314), (178, 364), (134, 314)]
+    d.polygon(shield_pts, fill=TEAM_BLUE, outline=GOLD, width=6)
+    d.polygon(shield_pts, outline=DARK_OUTLINE, width=3)
+    d.line([(178, 242), (178, 346)], fill=GOLD_LIGHT, width=8)
+    d.line([(146, 282), (210, 282)], fill=GOLD_LIGHT, width=8)
+
+
+def _paint_sorcier(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    # Lueur de boule de feu d'abord
+    _draw_glow(canvas, 376 / SCALE, 248 / SCALE, 54 / SCALE, (255, 118, 28, 255), alpha=185, blur_radius=12.0)
+    d = ImageDraw.Draw(canvas)
+    # Longue robe fluide bleu royal brodée d'or
+    robe_pts = [(194, 222), (294, 222), (326, 434), (166, 434)]
+    d.polygon(robe_pts, fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    d.polygon([(242, 226), (274, 226), (292, 430), (228, 430)], fill=TEAM_BLUE_LIGHT)
+    d.line([(170, 428), (322, 428)], fill=GOLD, width=7)
+    _draw_boots(d, [(204, 444), (278, 444)])
+    _draw_belt_and_buckle(d, 194, 304, 102, 20, WOOD_DARK, 0.62)
+    # Bras et manches évasées
+    _draw_shaded_limb(d, (200, 246), (176, 312), 28, TEAM_BLUE_DARK)
+    _draw_shaded_ellipse(d, 174, 318, 15, 14, SKIN_TAN)
+    _draw_shaded_limb(d, (286, 240), (350, 270), 28, TEAM_BLUE)
+    _draw_shaded_ellipse(d, 356, 272, 16, 14, SKIN_TAN)
+    # Grande capuche pointue sombre avec yeux cyan lumineux
+    d.polygon([(192, 198), (242, 74), (312, 186), (288, 228), (198, 226)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_ellipse(d, 258, 176, 44, 42, (24, 26, 38, 255), width=3)
+    d.polygon([(236, 198), (264, 240), (288, 198)], fill=(48, 38, 34, 255), outline=DARK_OUTLINE, width=2)
+    # Yeux cyan perçants (<207° -> non recolorés en P2)
+    d.ellipse([240, 164, 258, 178], fill=(42, 232, 250, 255))
+    d.ellipse([272, 164, 290, 178], fill=(42, 232, 250, 255))
+    # Boule de feu multicouche spectaculaire
+    _draw_shaded_ellipse(d, 382, 246, 38, 38, (255, 102, 24, 255), outline=(196, 48, 12, 255), width=3)
+    _draw_shaded_ellipse(d, 380, 248, 25, 25, (255, 186, 42, 255), outline=(0, 0, 0, 0), width=0)
+    d.ellipse([364, 234, 392, 262], fill=(255, 248, 186, 255))
+
+
+def _paint_valkyrie(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    skin = (244, 196, 158, 255)
+    hair = (224, 86, 32, 255)
+    fur = (146, 92, 52, 255)
+    # Chevelure rousse flottante derrière
+    d.polygon([(216, 134), (138, 246), (176, 286), (236, 206)], fill=hair, outline=DARK_OUTLINE, width=3)
+    # Jambes & bottes fourrées
+    _draw_shaded_limb(d, (218, 346), (192, 434), 26, skin)
+    _draw_shaded_limb(d, (278, 346), (308, 434), 26, skin)
+    _draw_boots(d, [(186, 444), (308, 444)], boot_col=WOOD_MID, cuff_col=(218, 206, 188, 255))
+    # Jupe bleu royal + ceinture or
+    d.polygon([(204, 304), (296, 304), (316, 368), (186, 368)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    _draw_belt_and_buckle(d, 202, 296, 96, 18, WOOD_DARK, 0.58)
+    # Grande hache double tranchant tenue dynamiquement
+    d.line([(168, 344), (366, 146)], fill=WOOD_MID, width=14)
+    d.line([(168, 344), (366, 146)], fill=DARK_OUTLINE, width=3)
+    # Fer double de hache
+    d.polygon([(316, 128), (392, 86), (424, 150), (356, 174)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=3)
+    d.polygon([(326, 182), (370, 224), (420, 174), (358, 158)], fill=IRON_MID, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_ellipse(d, 354, 158, 18, 18, GOLD, width=3)
+    # Torse cuir/fourrure + bras
+    _draw_shaded_ellipse(d, 250, 252, 48, 52, fur, width=3)
+    _draw_shaded_limb(d, (212, 228), (186, 326), 22, skin)
+    _draw_shaded_limb(d, (286, 228), (312, 214), 22, skin)
+    _draw_shaded_ellipse(d, 316, 212, 15, 14, skin)
+    # Tête + tresse + bandeau bleu royal
+    _draw_shaded_ellipse(d, 254, 148, 44, 46, skin, width=3)
+    d.polygon([(208, 134), (254, 96), (300, 134), (288, 144), (222, 144)], fill=hair, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_round_rect(d, 212, 126, 84, 15, TEAM_BLUE, radius=6, width=2)
+    _draw_cartoon_eye(d, 246, 150, 8, 9, (64, 176, 108, 255), _shade(hair, 0.8), brow_tilt=-3.0)
+    _draw_cartoon_eye(d, 280, 149, 8, 9, (64, 176, 108, 255), _shade(hair, 0.8), brow_tilt=2.5)
+    d.arc([246, 168, 282, 184], 15, 165, fill=(186, 76, 72, 255), width=3)
+
+
+def _paint_chevaucheur_cochon(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    hog_col = (144, 104, 96, 255)
+    hog_dark = (102, 70, 64, 255)
+    rider_skin = (128, 84, 58, 255)
+    # Pattes du sanglier
+    _draw_shaded_limb(d, (170, 356), (154, 434), 28, hog_dark)
+    _draw_shaded_limb(d, (318, 356), (338, 434), 28, hog_dark)
+    # Corps du sanglier en pleine charge
+    _draw_shaded_ellipse(d, 246, 336, 114, 72, hog_col, width=3)
+    d.polygon([(142, 316), (112, 294), (132, 332)], fill=hog_dark, outline=DARK_OUTLINE, width=3)
+    # Sangle & médaillon bleu royal
+    d.line([(212, 266), (212, 404)], fill=TEAM_BLUE, width=18)
+    _draw_shaded_ellipse(d, 212, 342, 20, 20, GOLD, width=3)
+    _draw_shaded_ellipse(d, 212, 342, 12, 12, TEAM_BLUE_LIGHT, width=2)
+    # Tête du sanglier + groin + défenses ivoire
+    _draw_shaded_ellipse(d, 354, 332, 54, 48, hog_col, width=3)
+    _draw_shaded_ellipse(d, 404, 344, 22, 18, (186, 128, 122, 255), width=3)
+    d.polygon([(388, 362), (438, 332), (410, 376)], fill=(250, 244, 222, 255), outline=DARK_OUTLINE, width=3)
+    _draw_cartoon_eye(d, 366, 314, 9, 9, (240, 176, 48, 255), hog_dark, brow_tilt=-3.0)
+    # Pattes avant du sanglier
+    _draw_shaded_limb(d, (198, 372), (186, 440), 26, hog_col)
+    _draw_shaded_limb(d, (338, 372), (366, 438), 26, hog_col)
+    # Cavalier : torse musclé + pagne bleu royal
+    _draw_shaded_limb(d, (214, 266), (206, 332), 26, rider_skin)
+    _draw_shaded_round_rect(d, 200, 258, 72, 32, TEAM_BLUE, radius=10, width=3)
+    _draw_shaded_ellipse(d, 246, 216, 48, 52, rider_skin, width=3)
+    # Tête du cavalier + crête mohawk + grosse barbe noire
+    _draw_shaded_ellipse(d, 250, 138, 40, 42, rider_skin, width=3)
+    d.polygon([(232, 102), (248, 56), (272, 102)], fill=(26, 28, 36, 255), outline=DARK_OUTLINE, width=3)
+    d.polygon([(216, 152), (252, 198), (288, 152), (266, 146), (236, 146)], fill=(28, 30, 38, 255), outline=DARK_OUTLINE, width=3)
+    _draw_cartoon_eye(d, 244, 130, 8, 8, (48, 34, 24, 255), (24, 24, 30, 255), brow_tilt=-3.5)
+    _draw_cartoon_eye(d, 274, 130, 8, 8, (48, 34, 24, 255), (24, 24, 30, 255), brow_tilt=3.5)
+    # Bras brandissant le marteau de guerre
+    _draw_shaded_limb(d, (282, 202), (344, 192), 26, rider_skin)
+    d.line([(332, 238), (376, 108)], fill=WOOD_MID, width=12)
+    _draw_shaded_round_rect(d, 332, 66, 86, 56, IRON_MID, radius=10, width=3)
+    d.rectangle([344, 68, 358, 120], fill=GOLD)
+    d.rectangle([392, 68, 406, 120], fill=GOLD)
+
+
+def _paint_archimage(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    robe_purple = (116, 48, 168, 255)
+    beard_silver = (238, 242, 252, 255)
+    # Lueur cristal
+    _draw_glow(canvas, 378 / SCALE, 128 / SCALE, 44 / SCALE, (42, 224, 245, 255), alpha=185, blur_radius=11.0)
+    d = ImageDraw.Draw(canvas)
+    # Bâton doré + cristal cyan facetté
+    d.line([(376, 440), (376, 142)], fill=GOLD_DARK, width=12)
+    d.line([(374, 440), (374, 142)], fill=GOLD_LIGHT, width=4)
+    d.polygon([(376, 78), (408, 128), (376, 178), (344, 128)], fill=(42, 224, 245, 255), outline=GOLD, width=4)
+    d.polygon([(376, 92), (394, 128), (376, 162)], fill=(182, 250, 255, 255))
+    # Longue robe violette & tabard royal bleu
+    d.polygon([(182, 220), (298, 220), (334, 438), (154, 438)], fill=robe_purple, outline=DARK_OUTLINE, width=3)
+    d.polygon([(216, 222), (274, 222), (290, 428), (200, 428)], fill=TEAM_BLUE, outline=GOLD, width=3)
+    _draw_boots(d, [(196, 444), (276, 444)])
+    # Épaulières + bras
+    _draw_shaded_ellipse(d, 194, 232, 30, 22, GOLD, width=3)
+    _draw_shaded_ellipse(d, 294, 232, 30, 22, GOLD, width=3)
+    _draw_shaded_limb(d, (292, 238), (366, 266), 24, robe_purple)
+    _draw_shaded_ellipse(d, 372, 268, 15, 14, SKIN_LIGHT)
+    # Tête + longue barbe blanche
+    _draw_shaded_ellipse(d, 246, 166, 42, 44, SKIN_LIGHT, width=3)
+    d.polygon([(204, 178), (218, 280), (250, 312), (282, 276), (290, 178)], fill=beard_silver, outline=DARK_OUTLINE, width=3)
+    _draw_cartoon_eye(d, 238, 158, 8, 8, (44, 212, 240, 255), beard_silver, brow_tilt=-2.5)
+    _draw_cartoon_eye(d, 272, 158, 8, 8, (44, 212, 240, 255), beard_silver, brow_tilt=2.5)
+    # Chapeau pointu d'archimage bordé d'or
+    d.ellipse([178, 128, 318, 156], fill=robe_purple, outline=GOLD, width=4)
+    d.polygon([(198, 140), (244, 52), (294, 140)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    d.line([(204, 134), (288, 134)], fill=GOLD, width=8)
+
+
+def _paint_pekka(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    armor = (68, 72, 92, 255)      # faible saturation (<0.28) pour rester acier sombre en P2
+    armor_dark = (44, 48, 64, 255)
+    magenta = (224, 72, 218, 255)
+    # Jambes blindées lourdes
+    _draw_shaded_round_rect(d, 190, 344, 52, 94, armor_dark, radius=14, width=3)
+    _draw_shaded_round_rect(d, 266, 344, 52, 94, armor_dark, radius=14, width=3)
+    _draw_boots(d, [(196, 444), (276, 444)], boot_col=armor_dark, cuff_col=IRON_MID)
+    # Grande épée tenue côté droit
+    d.polygon([(354, 296), (434, 82), (464, 96), (394, 308)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=3)
+    d.line([(368, 294), (444, 92)], fill=(255, 255, 255, 255), width=4)
+    _draw_shaded_round_rect(d, 336, 286, 66, 18, GOLD, radius=5, width=3)
+    # Cuirasse anguleuse massive + épaulières équipe bleu royal
+    _draw_shaded_round_rect(d, 174, 196, 156, 156, armor, radius=24, width=3)
+    d.polygon([(208, 224), (294, 224), (276, 322), (226, 322)], fill=TEAM_BLUE, outline=IRON_LIGHT, width=3)
+    _draw_shaded_round_rect(d, 134, 194, 58, 70, TEAM_BLUE, radius=14, width=3)
+    _draw_shaded_round_rect(d, 312, 194, 58, 70, TEAM_BLUE, radius=14, width=3)
+    _draw_shaded_limb(d, (338, 248), (370, 306), 34, armor_dark)
+    _draw_shaded_limb(d, (164, 248), (154, 316), 34, armor_dark)
+    # Heaume à grandes cornes + visière lumineuse rose
+    d.polygon([(192, 134), (154, 48), (218, 96)], fill=magenta, outline=DARK_OUTLINE, width=3)
+    d.polygon([(310, 134), (350, 48), (286, 96)], fill=magenta, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_round_rect(d, 188, 94, 128, 104, armor, radius=24, width=3)
+    _draw_glow(canvas, 256 / SCALE, 150 / SCALE, 28 / SCALE, magenta, alpha=165, blur_radius=6.0)
+    d = ImageDraw.Draw(canvas)
+    d.rounded_rectangle([216, 138, 296, 160], radius=6, fill=(24, 18, 36, 255), outline=IRON_MID, width=2)
+    d.rounded_rectangle([224, 144, 252, 154], radius=3, fill=magenta)
+    d.rounded_rectangle([262, 144, 290, 154], radius=3, fill=magenta)
+
+
+def _paint_dragon(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    scale_red = (198, 52, 46, 255)
+    wing_mem = (158, 34, 38, 255)
+    belly = (232, 176, 96, 255)
+    # Souffle enflammé vers la droite
+    _draw_glow(canvas, 412 / SCALE, 232 / SCALE, 44 / SCALE, (255, 138, 36, 255), alpha=185, blur_radius=10.0)
+    d = ImageDraw.Draw(canvas)
+    # Grande aile arrière déployée
+    d.polygon([(206, 224), (82, 94), (144, 212), (104, 244), (218, 264)], fill=wing_mem, outline=DARK_OUTLINE, width=3)
+    d.line([(82, 94), (212, 238)], fill=scale_red, width=8)
+    # Queue épineuse + crête d'équipe bleu royal
+    d.polygon([(190, 312), (82, 344), (118, 368), (216, 338)], fill=scale_red, outline=DARK_OUTLINE, width=3)
+    # Corps écailleux
+    _draw_shaded_ellipse(d, 238, 286, 92, 68, scale_red, width=3)
+    _draw_shaded_ellipse(d, 244, 314, 68, 34, belly, width=2)
+    # Plaque de poitrail équipe bleu royal
+    d.polygon([(268, 244), (316, 244), (306, 304), (258, 298)], fill=TEAM_BLUE, outline=GOLD, width=3)
+    # Grande aile avant nervurée
+    d.polygon([(216, 240), (148, 72), (242, 168), (252, 252)], fill=(224, 62, 54, 255), outline=DARK_OUTLINE, width=3)
+    for tx, ty in [(196, 206), (222, 198)]:
+        d.line([(148, 72), (tx, ty)], fill=(122, 24, 28, 255), width=4)
+    # Tête de dragon + cornes or + gueule crachant le feu
+    d.polygon([(290, 178), (258, 108), (312, 164)], fill=GOLD, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_ellipse(d, 336, 206, 56, 44, (220, 58, 50, 255), width=3)
+    d.polygon([(354, 220), (446, 188), (434, 256), (348, 236)], fill=(255, 132, 28, 255), outline=(196, 54, 14, 255), width=2)
+    d.polygon([(362, 220), (424, 204), (416, 240)], fill=(255, 232, 128, 255))
+    _draw_cartoon_eye(d, 344, 192, 10, 9, GOLD, scale_red, brow_tilt=-4.0)
+
+
+def _paint_golem(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    rock = (116, 124, 136, 255)
+    rock_dark = (76, 82, 94, 255)
+    crystal = (168, 76, 236, 255)
+    # Jambes rocheuses épaisses
+    _draw_shaded_round_rect(d, 170, 344, 68, 96, rock_dark, radius=14, width=3)
+    _draw_shaded_round_rect(d, 266, 344, 68, 96, rock_dark, radius=14, width=3)
+    # Cristaux violets sur les épaules
+    d.polygon([(148, 204), (132, 126), (186, 174)], fill=crystal, outline=DARK_OUTLINE, width=3)
+    d.polygon([(344, 204), (376, 124), (314, 174)], fill=crystal, outline=DARK_OUTLINE, width=3)
+    # Corps massif en blocs de granit
+    _draw_shaded_round_rect(d, 138, 168, 228, 192, rock, radius=28, width=3)
+    d.line([(164, 248), (222, 272), (196, 336)], fill=rock_dark, width=5)
+    d.line([(336, 224), (294, 274), (324, 340)], fill=rock_dark, width=5)
+    # Cœur runique équipe bleu royal
+    _draw_glow(canvas, 252 / SCALE, 262 / SCALE, 40 / SCALE, TEAM_BLUE_LIGHT, alpha=165, blur_radius=8.0)
+    d = ImageDraw.Draw(canvas)
+    _draw_shaded_ellipse(d, 252, 262, 28, 28, TEAM_BLUE, outline=GOLD, width=3)
+    _draw_shaded_ellipse(d, 252, 262, 14, 14, TEAM_BLUE_LIGHT, outline=(0, 0, 0, 0), width=0)
+    # Tête anguleuse encastrée + yeux brillants
+    _draw_shaded_round_rect(d, 196, 114, 112, 74, _shade(rock, 1.08), radius=16, width=3)
+    d.ellipse([224, 144, 246, 158], fill=TEAM_BLUE_LIGHT)
+    d.ellipse([264, 144, 286, 158], fill=TEAM_BLUE_LIGHT)
+    # Poings énormes latéraux
+    _draw_shaded_round_rect(d, 90, 244, 62, 112, rock_dark, radius=16, width=3)
+    _draw_shaded_round_rect(d, 354, 244, 62, 112, rock, radius=16, width=3)
+
+
+_UNIT_PAINTERS = {
+    "gobelin": _paint_gobelin,
+    "geant": _paint_geant,
+    "chevalier": _paint_chevalier,
+    "sorcier": _paint_sorcier,
+    "valkyrie": _paint_valkyrie,
+    "chevaucheur_cochon": _paint_chevaucheur_cochon,
+    "archimage": _paint_archimage,
+    "pekka": _paint_pekka,
+    "dragon": _paint_dragon,
+    "golem": _paint_golem,
+}
+
+
 def _proc_unit(unit_id: str, player_id: int) -> Image.Image:
     w, h = TARGET_SIZES["unit"]
+    painter = _UNIT_PAINTERS.get(unit_id)
+    if painter is not None:
+        # Canevas HD 512x512 dessiné en vue P1 (droite), ombré + contour cel, puis composé P1/P2
+        master = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+        painter(master)
+        master = _apply_directional_shading(master, strength=0.18)
+        master = _apply_cel_outline(master, thickness=4)
+        return _compose_final_sprite(master, w, h, player_id, is_air=(unit_id == "dragon"))
+
+    # Secours minimal si ID inconnu
     img, d = _new_canvas(96, 112)
-    shadow_y = 95 if unit_id == "dragon" else 88
-    _draw_shadow(img, (20, shadow_y, 76, shadow_y + 15), alpha=95 if unit_id == "dragon" else 125)
+    _draw_shadow(img, (20, 88, 76, 103))
     d = ImageDraw.Draw(img)
+    _draw_circle(d, 48, 56, 22, TEAM_BLUE)
+    return _compose_final_sprite(img, w, h, player_id, is_air=False)
 
-    team_col = P1_ACCENT if player_id == 1 else P2_ACCENT
-    team_dark = P1_DARK if player_id == 1 else P2_DARK
 
-    if unit_id == "gobelin":
-        _draw_capsule(d, 35, 74, 9, 16, (72, 148, 78, 255), radius=4)
-        _draw_capsule(d, 49, 74, 9, 16, (72, 148, 78, 255), radius=4)
-        _draw_capsule(d, 33, 49, 26, 28, WOOD_MID, radius=7)
-        _draw_capsule(d, 33, 64, 26, 7, team_col, radius=3)
-        _draw_circle(d, 46, 36, 13, (108, 206, 114, 255))
-        _draw_poly(d, [(18, 29), (34, 33), (32, 41)], (96, 194, 102, 255))
-        _draw_poly(d, [(72, 29), (58, 33), (60, 41)], (96, 194, 102, 255))
-        _draw_poly(d, [(34, 28), (46, 20), (58, 28), (55, 32), (37, 32)], team_col, outline=team_dark)
-        _draw_circle(d, 51, 36, 3.2, GOLD_LIGHT, highlight=False, width=1)
-        _draw_circle(d, 25, 62, 12, GOLD, outline=GOLD_DARK, width=2)
-        _draw_circle(d, 25, 51, 4.5, GOLD_LIGHT, outline=GOLD_DARK, width=1)
-        _draw_poly(d, [(60, 56), (78, 46), (66, 63)], IRON_LIGHT)
-    elif unit_id == "geant":
-        _draw_capsule(d, 24, 70, 16, 22, WOOD_DARK, radius=6)
-        _draw_capsule(d, 50, 70, 16, 22, WOOD_DARK, radius=6)
-        _draw_capsule(d, 22, 32, 46, 44, (196, 98, 56, 255), radius=10)
-        _draw_capsule(d, 19, 32, 52, 12, team_col, radius=6)
-        _draw_capsule(d, 22, 64, 46, 8, WOOD_DARK, radius=4)
-        _draw_circle(d, 46, 22, 14, SKIN_TAN)
-        _draw_poly(d, [(33, 25), (46, 45), (59, 25), (54, 22), (38, 22)], (216, 104, 42, 255))
-        _draw_circle(d, 51, 18, 2.5, DARK_OUTLINE, highlight=False, width=0)
-        _draw_circle(d, 18, 56, 9, SKIN_TAN)
-        _draw_circle(d, 74, 56, 9, SKIN_TAN)
-    elif unit_id == "chevalier":
-        _draw_capsule(d, 34, 70, 10, 22, IRON_DARK, radius=4)
-        _draw_capsule(d, 48, 70, 10, 22, IRON_DARK, radius=4)
-        _iso_box(d, 30, 38, 32, 36, 7, IRON_MID, texture="metal")
-        _draw_capsule(d, 33, 15, 26, 23, IRON_LIGHT, radius=8)
-        d.rectangle([42 * SCALE, 23 * SCALE, 58 * SCALE, 27 * SCALE], fill=DARK_OUTLINE)
-        _draw_poly(d, [(36, 16), (48, 4), (58, 10), (48, 16)], team_col, outline=team_dark)
-        _draw_poly(d, [(15, 40), (34, 40), (34, 68), (24, 77), (15, 68)], team_col, outline=GOLD, width=3)
-        _draw_line(d, (24, 44), (24, 70), GOLD_LIGHT, width=2)
-        _draw_line(d, (66, 74), (78, 14), IRON_LIGHT, width=5)
-        _draw_poly(d, [(74, 16), (80, 6), (82, 18)], GOLD)
-    elif unit_id == "sorcier":
-        _draw_poly(d, [(26, 88), (33, 42), (59, 42), (65, 88)], (34, 122, 206, 255))
-        _draw_capsule(d, 32, 62, 28, 7, GOLD_DARK, radius=3)
-        _draw_circle(d, 46, 28, 13, (26, 32, 48, 255), highlight=False)
-        _draw_poly(d, [(27, 33), (46, 8), (64, 33)], team_col, outline=team_dark)
-        _draw_circle(d, 50, 28, 2.5, (124, 232, 255, 255), highlight=False, width=0)
-        _draw_glow(img, 72, 44, 16, (255, 110, 32, 255), alpha=190, blur_radius=5.0)
-        d = ImageDraw.Draw(img)
-        _draw_circle(d, 72, 44, 10, (255, 132, 38, 255))
-        _draw_circle(d, 72, 44, 5.5, GOLD_LIGHT, highlight=False, width=0)
-    elif unit_id == "valkyrie":
-        _draw_capsule(d, 34, 70, 9, 20, WOOD_DARK, radius=4)
-        _draw_capsule(d, 49, 70, 9, 20, WOOD_DARK, radius=4)
-        _draw_capsule(d, 31, 40, 30, 34, (218, 92, 54, 255), radius=7)
-        _draw_capsule(d, 31, 58, 30, 6, team_col, radius=3)
-        _draw_circle(d, 46, 27, 12, SKIN_LIGHT)
-        _draw_poly(d, [(32, 24), (46, 11), (60, 24)], (218, 72, 34, 255))
-        _draw_poly(d, [(30, 24), (24, 48), (34, 48)], (218, 72, 34, 255))
-        _draw_line(d, (62, 74), (72, 20), WOOD_MID, width=4)
-        _draw_poly(d, [(58, 22), (84, 14), (86, 36), (60, 30)], IRON_LIGHT, width=2)
-    elif unit_id == "chevaucheur_cochon":
-        _draw_capsule(d, 20, 50, 48, 28, (148, 106, 94, 255), radius=10)
-        _draw_capsule(d, 26, 74, 8, 16, WOOD_DARK, radius=3)
-        _draw_capsule(d, 56, 74, 8, 16, WOOD_DARK, radius=3)
-        _draw_circle(d, 70, 62, 7, (176, 128, 116, 255))
-        _draw_poly(d, [(66, 66), (78, 58), (72, 70)], (248, 242, 224, 255))
-        _draw_capsule(d, 34, 28, 24, 26, SKIN_DARK, radius=7)
-        _draw_circle(d, 46, 20, 10, SKIN_DARK)
-        _draw_poly(d, [(38, 14), (46, 4), (54, 14)], (34, 34, 42, 255))
-        _draw_circle(d, 34, 58, 6, team_col, outline=GOLD)
-        _draw_line(d, (58, 44), (72, 24), WOOD_MID, width=4)
-        _iso_box(d, 64, 14, 18, 14, 5, IRON_MID, texture="metal")
-    elif unit_id == "archimage":
-        _draw_poly(d, [(24, 88), (31, 40), (61, 40), (67, 88)], (124, 46, 168, 255))
-        _draw_poly(d, [(34, 50), (56, 50), (50, 82), (40, 82)], team_col, outline=GOLD)
-        _draw_circle(d, 45, 27, 12, SKIN_LIGHT)
-        _draw_poly(d, [(35, 31), (45, 50), (55, 31)], (238, 242, 250, 255))
-        _draw_poly(d, [(25, 24), (65, 24), (45, 4)], (98, 32, 138, 255), outline=GOLD)
-        _draw_line(d, (72, 86), (72, 26), GOLD_DARK, width=4)
-        _draw_glow(img, 72, 20, 14, (108, 228, 255, 255), alpha=185, blur_radius=4.5)
-        d = ImageDraw.Draw(img)
-        _draw_poly(d, [(72, 8), (80, 20), (72, 32), (64, 20)], (112, 232, 255, 255), outline=GOLD)
-    elif unit_id == "pekka":
-        _draw_capsule(d, 28, 70, 14, 22, (44, 50, 88, 255), radius=5)
-        _draw_capsule(d, 50, 70, 14, 22, (44, 50, 88, 255), radius=5)
-        _iso_box(d, 22, 32, 46, 44, 10, (66, 78, 138, 255), texture="metal")
-        _draw_capsule(d, 17, 33, 14, 18, team_col, radius=5)
-        _iso_box(d, 28, 14, 34, 20, 7, (54, 64, 118, 255), texture="metal")
-        _draw_poly(d, [(22, 18), (28, 3), (36, 14)], (218, 86, 238, 255))
-        _draw_poly(d, [(54, 14), (62, 3), (68, 18)], (218, 86, 238, 255))
-        _draw_glow(img, 46, 24, 9, (255, 92, 220, 255), alpha=155, blur_radius=3.0)
-        d = ImageDraw.Draw(img)
-        d.rectangle([36 * SCALE, 22 * SCALE, 56 * SCALE, 27 * SCALE], fill=(255, 112, 232, 255))
-        _draw_poly(d, [(70, 68), (80, 14), (88, 16), (78, 70)], IRON_LIGHT, width=2)
-        _draw_line(d, (64, 66), (82, 68), GOLD, width=5)
-    elif unit_id == "dragon":
-        _draw_poly(d, [(12, 34), (36, 10), (48, 38), (26, 44)], (168, 36, 36, 255))
-        _draw_line(d, (36, 10), (24, 40), (220, 72, 64, 255), width=2)
-        _draw_line(d, (36, 10), (38, 40), (220, 72, 64, 255), width=2)
-        _draw_poly(d, [(8, 52), (28, 44), (30, 52), (14, 58)], (192, 44, 40, 255))
-        _draw_capsule(d, 24, 34, 38, 26, (218, 52, 46, 255), radius=10)
-        _draw_circle(d, 38, 48, 6, team_col, outline=GOLD)
-        _draw_circle(d, 64, 40, 12, (232, 68, 56, 255))
-        _draw_poly(d, [(54, 30), (48, 18), (60, 28)], GOLD_DARK)
-        _draw_circle(d, 68, 37, 2.5, GOLD_LIGHT, highlight=False, width=1)
-        _draw_glow(img, 82, 44, 13, (255, 142, 38, 255), alpha=170, blur_radius=4.5)
-        d = ImageDraw.Draw(img)
-        _draw_poly(d, [(72, 40), (92, 34), (88, 52)], (255, 138, 38, 255))
-        _draw_poly(d, [(74, 42), (87, 39), (84, 48)], GOLD_LIGHT, outline=(0, 0, 0, 0), width=0)
-    else:  # golem
-        rock_mid = (106, 124, 136, 255)
-        rock_dark = (74, 88, 98, 255)
-        _iso_box(d, 20, 72, 18, 20, 6, rock_dark, texture="stone")
-        _iso_box(d, 52, 72, 18, 20, 6, rock_dark, texture="stone")
-        _iso_box(d, 16, 28, 56, 48, 12, rock_mid, texture="stone")
-        _iso_box(d, 28, 14, 32, 18, 8, _shade(rock_mid, 1.12), texture="stone")
-        _iso_box(d, 6, 38, 12, 32, 4, rock_dark, texture="stone")
-        _iso_box(d, 74, 38, 12, 32, 4, rock_dark, texture="stone")
-        _draw_glow(img, 44, 52, 14, (176, 92, 245, 255), alpha=165, blur_radius=4.5)
-        d = ImageDraw.Draw(img)
-        _draw_poly(d, [(28, 42), (34, 24), (40, 42)], (168, 88, 240, 255), width=2)
-        _draw_poly(d, [(54, 48), (62, 30), (66, 50)], (168, 88, 240, 255), width=2)
-        _draw_circle(d, 44, 52, 7, (196, 122, 255, 255), outline=GOLD)
-        _draw_circle(d, 44, 23, 4.5, team_col, outline=GOLD)
+def _paint_farm_building(building_id: str, canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    stone = (128, 134, 146, 255)
+    stone_dark = (88, 94, 106, 255)
+    if building_id == "mine_or_1":
+        # Rocher sculpté + galerie charpentée + pierres taillées + wagonnet d'or + lanterne + bannière
+        d.polygon([(56, 366), (98, 186), (178, 126), (256, 122), (344, 178), (378, 366)], fill=stone, outline=DARK_OUTLINE, width=4)
+        d.polygon([(98, 186), (178, 126), (222, 168), (138, 232)], fill=_shade(stone, 1.16))
+        d.polygon([(256, 122), (344, 178), (378, 366), (294, 366), (288, 206)], fill=stone_dark)
+        _draw_shaded_round_rect(d, 134, 208, 162, 158, (28, 26, 36, 255), radius=46, width=4)
+        d.rectangle([124, 204, 306, 226], fill=WOOD_MID, outline=DARK_OUTLINE, width=3)
+        d.rectangle([132, 226, 152, 366], fill=WOOD_DARK, outline=DARK_OUTLINE, width=3)
+        d.rectangle([278, 226, 298, 366], fill=WOOD_DARK, outline=DARK_OUTLINE, width=3)
+        # Lanterne chaude suspendue
+        _draw_shaded_ellipse(d, 164, 246, 12, 14, GOLD_LIGHT, outline=GOLD_DARK, width=2)
+        # Rails + wagonnet rempli d'or
+        d.line([(164, 372), (348, 386)], fill=IRON_MID, width=6)
+        _draw_shaded_round_rect(d, 202, 294, 114, 70, IRON_DARK, radius=10, width=3)
+        for gx, gy in [(226, 292), (252, 284), (278, 292), (240, 296), (266, 296)]:
+            _draw_shaded_ellipse(d, gx, gy, 15, 11, GOLD, outline=GOLD_DARK, width=2)
+        d.polygon([(318, 128), (318, 224), (372, 162), (318, 182)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    elif building_id == "ferme_clics":
+        # Moulin médiéval + toit bardeaux + 4 grandes ailes + gerbes de blé
+        d.polygon([(136, 366), (158, 186), (274, 186), (296, 366)], fill=WOOD_LIGHT, outline=DARK_OUTLINE, width=4)
+        d.polygon([(132, 194), (216, 108), (300, 194)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=4)
+        _draw_shaded_round_rect(d, 188, 286, 56, 80, WOOD_DARK, radius=18, width=3)
+        hub = (216, 202)
+        for angle_deg in (32, 122, 212, 302):
+            ang = np.deg2rad(angle_deg)
+            ex, ey = hub[0] + float(np.cos(ang)) * 124, hub[1] + float(np.sin(ang)) * 124
+            nx, ny = -float(np.sin(ang)) * 18, float(np.cos(ang)) * 18
+            d.line([hub, (ex, ey)], fill=WOOD_DARK, width=8)
+            d.polygon([(hub[0] + float(np.cos(ang)) * 28, hub[1] + float(np.sin(ang)) * 28), (ex, ey), (ex + nx, ey + ny), (hub[0] + float(np.cos(ang)) * 28 + nx, hub[1] + float(np.sin(ang)) * 28 + ny)], fill=(242, 232, 206, 255), outline=DARK_OUTLINE, width=3)
+        _draw_shaded_ellipse(d, hub[0], hub[1], 14, 14, GOLD, width=3)
+        _draw_shaded_ellipse(d, 114, 344, 34, 24, GOLD, outline=GOLD_DARK, width=3)
+    elif building_id == "cabane_ouvrier":
+        # Atelier en rondins + cheminée fumante + toit tuilé bleu + enclume
+        _draw_shaded_round_rect(d, 102, 224, 224, 142, WOOD_MID, radius=10, width=4)
+        d.rectangle([264, 112, 302, 204], fill=stone_dark, outline=DARK_OUTLINE, width=3)
+        for py, pr in [(92, 16), (70, 22)]:
+            _draw_shaded_ellipse(d, 284, py, pr, pr * 0.75, (218, 226, 236, 210), outline=stone, width=2)
+        d.polygon([(82, 230), (214, 128), (348, 230)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=4)
+        _draw_shaded_round_rect(d, 154, 278, 66, 88, WOOD_DARK, radius=12, width=3)
+        _draw_shaded_round_rect(d, 238, 272, 54, 42, GOLD_LIGHT, radius=6, width=3)
+        _draw_shaded_round_rect(d, 296, 326, 62, 34, IRON_MID, radius=6, width=3)
+    elif building_id == "mine_or_avancee":
+        # Carrière fortifiée + grue derrick métallique & creuset d'or en fusion
+        _draw_shaded_round_rect(d, 88, 232, 256, 134, stone_dark, radius=14, width=4)
+        d.polygon([(114, 234), (216, 108), (318, 234)], fill=(0, 0, 0, 0))
+        d.line([(134, 248), (216, 98), (298, 248)], fill=GOLD_DARK, width=12)
+        d.line([(216, 98), (336, 128)], fill=GOLD, width=10)
+        d.line([(332, 128), (332, 244)], fill=IRON_LIGHT, width=4)
+        _draw_shaded_round_rect(d, 298, 242, 68, 52, IRON_MID, radius=8, width=3)
+        _draw_shaded_ellipse(d, 332, 242, 28, 12, GOLD_LIGHT, width=2)
+        _draw_shaded_round_rect(d, 158, 286, 114, 80, TEAM_BLUE, radius=12, width=3)
+        _draw_shaded_ellipse(d, 216, 104, 16, 16, TEAM_BLUE_LIGHT, outline=GOLD, width=3)
+    elif building_id == "tresorerie_imperiale":
+        # Palais à colonnade en marbre + grand dôme d'or + étendard royal
+        _draw_shaded_round_rect(d, 74, 344, 284, 28, stone, radius=6, width=3)
+        _draw_shaded_round_rect(d, 96, 214, 240, 132, (232, 236, 244, 255), radius=8, width=4)
+        _draw_shaded_ellipse(d, 216, 198, 92, 74, GOLD, outline=GOLD_DARK, width=4)
+        d.line([(216, 78), (216, 130)], fill=GOLD, width=8)
+        for cx in (122, 162, 270, 310):
+            _draw_shaded_round_rect(d, cx - 10, 224, 20, 118, (244, 246, 252, 255), radius=4, width=2)
+        d.polygon([(188, 344), (244, 344), (264, 376), (168, 376)], fill=TEAM_BLUE, outline=GOLD, width=3)
+        _draw_shaded_round_rect(d, 190, 266, 52, 78, TEAM_BLUE_DARK, radius=14, width=3)
+    else:  # banque_clan
+        # Coffre-fort forteresse en améthyste & pierre sombre + immense porte blindée dorée
+        _draw_shaded_round_rect(d, 86, 152, 260, 214, (74, 54, 112, 255), radius=24, width=4)
+        _draw_shaded_round_rect(d, 106, 170, 220, 192, (46, 38, 72, 255), radius=18, width=3)
+        _draw_shaded_ellipse(d, 216, 266, 72, 72, GOLD, outline=GOLD_DARK, width=4)
+        _draw_shaded_ellipse(d, 216, 266, 46, 46, TEAM_BLUE, outline=GOLD_LIGHT, width=3)
+        for ang_d in range(0, 360, 45):
+            a = np.deg2rad(ang_d)
+            d.line([(216, 266), (216 + float(np.cos(a)) * 42, 266 + float(np.sin(a)) * 42)], fill=GOLD_LIGHT, width=5)
+        d.polygon([(176, 152), (216, 86), (256, 152)], fill=TEAM_BLUE, outline=GOLD, width=3)
 
-    return _finalize_proc(img, w, h, flip_x=(player_id == 2))
+
+def _proc_farm_building(building_id: str, player_id: int) -> Image.Image:
+    w, h = TARGET_SIZES["farm"]
+    master = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
+    _paint_farm_building(building_id, master)
+    master = _apply_directional_shading(master, strength=0.16)
+    master = _apply_cel_outline(master, thickness=4)
+    return _compose_final_sprite(master, w, h, player_id, is_air=False)
 
 
 def render_hdv_sprite(age: int, player_id: int) -> Image.Image:
@@ -640,6 +1178,16 @@ def render_unit_sprite(unit_id: str, player_id: int) -> Image.Image:
             subj = _extract_subject_rgba(raw)
         return _compose_final_sprite(subj, tw, th, player_id, is_air=(unit_id == "dragon"))
     return _proc_unit(unit_id, player_id)
+
+
+def render_farm_sprite(building_id: str, player_id: int) -> Image.Image:
+    raw_path = RAW_DIR / f"farm_{building_id}.png"
+    tw, th = TARGET_SIZES["farm"]
+    if raw_path.exists():
+        with Image.open(raw_path) as raw:
+            subj = _extract_subject_rgba(raw)
+        return _compose_final_sprite(subj, tw, th, player_id, is_air=False)
+    return _proc_farm_building(building_id, player_id)
 
 
 def generate_all_sprites() -> list[Path]:
@@ -676,6 +1224,20 @@ def generate_all_sprites() -> list[Path]:
         for pid in (1, 2):
             path = OUT_DIR / f"unit_{uid}_p{pid}.png"
             render_unit_sprite(uid, pid).save(path, format="PNG", optimize=True)
+            written.append(path)
+
+    farm_ids = (
+        "mine_or_1",
+        "ferme_clics",
+        "cabane_ouvrier",
+        "mine_or_avancee",
+        "tresorerie_imperiale",
+        "banque_clan",
+    )
+    for bid in farm_ids:
+        for pid in (1, 2):
+            path = OUT_DIR / f"farm_{bid}_p{pid}.png"
+            render_farm_sprite(bid, pid).save(path, format="PNG", optimize=True)
             written.append(path)
 
     return written

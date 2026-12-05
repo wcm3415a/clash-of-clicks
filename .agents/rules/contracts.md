@@ -94,8 +94,8 @@ Tous les agents doivent respecter strictement ces noms de canaux, types Ingescap
   "paused": false,
   "elapsed_sec": 142,
   "bases": {
-    "p1": { "hp": 850, "max_hp": 1000, "age": 2, "turrets": ["archer_tower"] },
-    "p2": { "hp": 620, "max_hp": 1000, "age": 1, "turrets": [] }
+    "p1": { "hp": 850, "max_hp": 1000, "age": 2, "turrets": ["archer_tower"], "buildings": { "mine_or_1": 2 } },
+    "p2": { "hp": 620, "max_hp": 1000, "age": 1, "turrets": [], "buildings": {} }
   },
   "units": [
     { "id": "u-12", "owner": 1, "type": "barbarian", "x": 0.42, "hp": 80, "max_hp": 100, "state": "moving | attacking" }
