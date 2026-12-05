@@ -123,6 +123,8 @@ def on_agent_event_callback(
         if event == igs.AGENT_KNOWS_US:
             igs.info(f"Agent connected ({name}): publishing resources_state")
             agent_object.publish_resources_state()
+        elif event == igs.AGENT_EXITED:
+            igs.info(f"Agent disconnected ({name}): economy continues cleanly")
     except Exception:
         print(traceback.format_exc())
 

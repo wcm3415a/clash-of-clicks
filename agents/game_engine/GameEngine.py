@@ -160,6 +160,9 @@ class GameEngine(metaclass=Singleton):
         self._elapsed_sec: float = 0.0
         self._match_status: str = "waiting"
         self._pending_events: list[dict[str, Any]] = []
+        self._troops_deployed: dict[int, int] = {1: 0, 2: 0}
+        self._units_killed: dict[int, int] = {1: 0, 2: 0}
+        self._clicks_reported: dict[int, int] = {1: 0, 2: 0}
 
     # --- Properties ---
     @property
@@ -257,6 +260,21 @@ class GameEngine(metaclass=Singleton):
             },
             "units": units_list,
             "active_spells": spells_list,
+            "match_stats": {
+                "elapsed_sec": int(self._elapsed_sec),
+                "p1": {
+                    "clicks": self._clicks_reported[1],
+                    "troops_deployed": self._troops_deployed[1],
+                    "units_killed": self._units_killed[1],
+                    "age_reached": self._bases[1].age,
+                },
+                "p2": {
+                    "clicks": self._clicks_reported[2],
+                    "troops_deployed": self._troops_deployed[2],
+                    "units_killed": self._units_killed[2],
+                    "age_reached": self._bases[2].age,
+                },
+            },
             "events": list(self._pending_events) if include_events else [],
         }
 
@@ -328,6 +346,15 @@ class GameEngine(metaclass=Singleton):
                 igs.info("[GameEngine] Action ignorée : partie terminée")
                 return False
 
+            if "clicks" in data:
+                try:
+                    self._clicks_reported[expected_player] = max(
+                        self._clicks_reported[expected_player],
+                        max(0, int(data["clicks"])),
+                    )
+                except (TypeError, ValueError):
+                    pass
+
             if self._match_status == "waiting":
                 self._match_status = "running"
                 self._pending_events.append(
@@ -391,6 +418,7 @@ class GameEngine(metaclass=Singleton):
             state="moving",
         )
         self._units.append(unit)
+        self._troops_deployed[owner] = self._troops_deployed.get(owner, 0) + 1
         self.publish_world_state()
         return True
 
@@ -830,6 +858,7 @@ class GameEngine(metaclass=Singleton):
                 if unit.hp <= 0.0:
                     if unit.uid not in self_destruct_uids:
                         killer = 2 if unit.owner == 1 else 1
+                        self._units_killed[killer] = self._units_killed.get(killer, 0) + 1
                         self._emit_kill_reward(killer, unit)
                         self._pending_events.append(
                             {

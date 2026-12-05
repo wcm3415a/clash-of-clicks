@@ -87,6 +87,9 @@ class InputController(metaclass=Singleton):
 
         self._request_seq: int = 0
         self._total_clicks: int = 0
+        self._troops_deployed: int = 0
+        self._reset_generation: int = 0
+        self._last_match_status: str = "waiting"
         self._economy_connected: bool = False
         self._engine_connected: bool = False
         self._has_synced: bool = False
@@ -121,6 +124,16 @@ class InputController(metaclass=Singleton):
     def total_clicks(self) -> int:
         with self._lock:
             return self._total_clicks
+
+    @property
+    def troops_deployed(self) -> int:
+        with self._lock:
+            return self._troops_deployed
+
+    @property
+    def reset_generation(self) -> int:
+        with self._lock:
+            return self._reset_generation
 
     @property
     def economy_connected(self) -> bool:
@@ -228,6 +241,9 @@ class InputController(metaclass=Singleton):
     def emit_reset_game(self) -> None:
         with self._lock:
             self._total_clicks = 0
+            self._troops_deployed = 0
+            self._reset_generation += 1
+            self._last_match_status = "waiting"
         igs.output_set_impulsion("reset_game")
 
     def emit_buy_turret(
@@ -270,6 +286,16 @@ class InputController(metaclass=Singleton):
             self._resources_state = data
             self._has_synced = True
             self._economy_connected = True
+            if "total_clicks" in data:
+                try:
+                    self._total_clicks = int(data["total_clicks"])
+                except (TypeError, ValueError):
+                    pass
+            if "troops_deployed" in data:
+                try:
+                    self._troops_deployed = int(data["troops_deployed"])
+                except (TypeError, ValueError):
+                    pass
         return True
 
     def on_world_state(self, payload_str: str) -> bool:
@@ -287,6 +313,13 @@ class InputController(metaclass=Singleton):
         with self._lock:
             self._world_state = data
             self._engine_connected = True
+            new_status = str(data.get("match_status", "waiting"))
+            if (
+                self._last_match_status in ("running", "p1_win", "p2_win")
+                and new_status == "waiting"
+            ):
+                self._reset_generation += 1
+            self._last_match_status = new_status
         return True
 
     def on_agent_event(self, event: int, name: str) -> None:
@@ -385,3 +418,44 @@ class InputController(metaclass=Singleton):
         if cfg is None:
             return f"Âge {age_level}"
         return str(cfg["name"])
+
+    def get_match_summary(self) -> dict[str, Any]:
+        with self._lock:
+            status = str(self._world_state.get("match_status", "waiting"))
+            is_finished = status in ("p1_win", "p2_win")
+            winner = 1 if status == "p1_win" else (2 if status == "p2_win" else 0)
+            stats = self._world_state.get("match_stats", {})
+            if not isinstance(stats, dict):
+                stats = {}
+            elapsed_sec = int(
+                stats.get("elapsed_sec", self._world_state.get("elapsed_sec", 0))
+            )
+            p1_st = stats.get("p1", {}) if isinstance(stats.get("p1"), dict) else {}
+            p2_st = stats.get("p2", {}) if isinstance(stats.get("p2"), dict) else {}
+            bases = self._world_state.get("bases", {})
+            if not isinstance(bases, dict):
+                bases = {}
+            pkey = f"p{self._player_id}"
+            own_st = p1_st if self._player_id == 1 else p2_st
+            own_base = bases.get(pkey, {}) if isinstance(bases.get(pkey), dict) else {}
+            age_reached = int(
+                own_st.get(
+                    "age_reached",
+                    own_base.get("age", self._resources_state.get("age", 1)),
+                )
+            )
+            clicks = max(self._total_clicks, int(own_st.get("clicks", 0)))
+            troops = max(self._troops_deployed, int(own_st.get("troops_deployed", 0)))
+            return {
+                "match_status": status,
+                "is_finished": is_finished,
+                "winner": winner,
+                "is_victory": is_finished and winner == self._player_id,
+                "elapsed_sec": elapsed_sec,
+                "total_clicks": clicks,
+                "troops_deployed": troops,
+                "age_reached": age_reached,
+                "age_name": self.get_age_name(age_reached),
+                "p1_stats": dict(p1_st),
+                "p2_stats": dict(p2_st),
+            }

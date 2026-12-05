@@ -91,6 +91,7 @@ class CentralDisplay(metaclass=Singleton):
         self._last_bg_color: str | None = None
         self._last_title: str | None = None
         self._last_labels_visible: bool | None = None
+        self._victory_stats_announced: bool = False
 
         self._rpc_updates_sent: int = 0
         self._noop_ticks: int = 0
@@ -122,6 +123,9 @@ class CentralDisplay(metaclass=Singleton):
             self._unit_ids: dict[str, int] = {}
             self._pending_units: set[str] = set()
             self._orphaned_unit_uids: set[str] = set()
+            self._summary_ids: dict[str, int] = {}
+            self._pending_summary: set[str] = set()
+            self._orphaned_summary_keys: set[str] = set()
             self._last_rendered: dict[str, dict[str, Any]] = {}
 
     # --- Properties ---
@@ -194,6 +198,23 @@ class CentralDisplay(metaclass=Singleton):
             return dict(self._age_badge_ids)
 
     @property
+    def summary_element_ids(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._summary_ids)
+
+    @property
+    def total_tracked_elements(self) -> int:
+        with self._lock:
+            return (
+                len(self._static_ids)
+                + len(self._age_badge_ids)
+                + len(self._turret_ids)
+                + len(self._spell_ids)
+                + len(self._unit_ids)
+                + len(self._summary_ids)
+            )
+
+    @property
     def title_o(self) -> str:
         return self._title_o
 
@@ -243,6 +264,7 @@ class CentralDisplay(metaclass=Singleton):
                 self._last_bg_color = None
                 self._last_title = None
                 self._last_labels_visible = None
+                self._victory_stats_announced = False
                 igs.service_call("Whiteboard", "clear", None, None)
                 igs.service_call("Whiteboard", "hideLabels", None, None)
                 igs.service_call("Whiteboard", "getWhiteboardSize", None, None)
@@ -293,20 +315,31 @@ class CentralDisplay(metaclass=Singleton):
             if not token:
                 return
             if token in STATIC_TOKENS:
-                self._pending_static.discard(token)
-                self._static_ids[token] = int(element_id)
+                if token in self._pending_static:
+                    self._pending_static.discard(token)
+                    self._static_ids[token] = int(element_id)
+                else:
+                    igs.service_call("Whiteboard", "remove", (int(element_id),), None)
                 return
 
             if token.startswith("AGE_BADGE:"):
                 key = token.split(":", 1)[1]
-                self._pending_age_badges.discard(key)
-                self._age_badge_ids[key] = int(element_id)
+                if key in self._pending_age_badges:
+                    self._pending_age_badges.discard(key)
+                    self._age_badge_ids[key] = int(element_id)
+                else:
+                    igs.service_call("Whiteboard", "remove", (int(element_id),), None)
                 return
 
             if token.startswith("TURRET:"):
                 key = token.split(":", 1)[1]
+                is_pending = key in self._pending_turrets
                 self._pending_turrets.discard(key)
-                if key in self._active_turret_keys() and key not in self._orphaned_turret_keys:
+                if (
+                    is_pending
+                    and key in self._active_turret_keys()
+                    and key not in self._orphaned_turret_keys
+                ):
                     self._turret_ids[key] = int(element_id)
                 else:
                     self._orphaned_turret_keys.discard(key)
@@ -315,23 +348,52 @@ class CentralDisplay(metaclass=Singleton):
 
             if token.startswith("SPELL:"):
                 key = token.split(":", 1)[1]
+                is_pending = key in self._pending_spells
                 self._pending_spells.discard(key)
-                if key in self._active_spell_keys() and key not in self._orphaned_spell_keys:
+                if (
+                    is_pending
+                    and key in self._active_spell_keys()
+                    and key not in self._orphaned_spell_keys
+                ):
                     self._spell_ids[key] = int(element_id)
                 else:
                     self._orphaned_spell_keys.discard(key)
                     igs.service_call("Whiteboard", "remove", (int(element_id),), None)
                 return
 
+            if token.startswith("SUMMARY:"):
+                key = token.split(":", 1)[1]
+                is_pending = key in self._pending_summary
+                self._pending_summary.discard(key)
+                finished = str(self._world_state.get("match_status", "")) in (
+                    "p1_win",
+                    "p2_win",
+                )
+                if (
+                    is_pending
+                    and finished
+                    and key not in self._orphaned_summary_keys
+                ):
+                    self._summary_ids[key] = int(element_id)
+                else:
+                    self._orphaned_summary_keys.discard(key)
+                    igs.service_call("Whiteboard", "remove", (int(element_id),), None)
+                return
+
             if token.startswith("UNIT:"):
                 uid = token.split(":", 1)[1]
+                is_pending = uid in self._pending_units
                 self._pending_units.discard(uid)
                 alive_uids = {
                     str(u.get("id", ""))
                     for u in self._world_state.get("units", [])
                     if isinstance(u, dict)
                 }
-                if uid in alive_uids and uid not in self._orphaned_unit_uids:
+                if (
+                    is_pending
+                    and uid in alive_uids
+                    and uid not in self._orphaned_unit_uids
+                ):
                     self._unit_ids[uid] = int(element_id)
                 else:
                     self._orphaned_unit_uids.discard(uid)
@@ -349,8 +411,13 @@ class CentralDisplay(metaclass=Singleton):
                 or self._turret_ids
                 or self._spell_ids
                 or self._age_badge_ids
+                or self._summary_ids
                 or self._pending_static
+                or self._pending_age_badges
+                or self._pending_turrets
+                or self._pending_spells
                 or self._pending_units
+                or self._pending_summary
             )
             if has_elements:
                 igs.service_call("Whiteboard", "clear", None, None)
@@ -414,7 +481,12 @@ class CentralDisplay(metaclass=Singleton):
                 return
             igs.error(f"[Whiteboard] ui_error: {msg}")
             if self._whiteboard_connected and (
-                self._static_ids or self._unit_ids or self._turret_ids
+                self._static_ids
+                or self._unit_ids
+                or self._turret_ids
+                or self._spell_ids
+                or self._age_badge_ids
+                or self._summary_ids
             ):
                 igs.service_call("Whiteboard", "clear", None, None)
                 self.clean_ids()
@@ -446,10 +518,11 @@ class CentralDisplay(metaclass=Singleton):
             self._world_state = {}
             self._pending_chat_events.clear()
             self._last_match_status = None
+            self._victory_stats_announced = False
+            self.clean_ids()
             igs.output_set_impulsion("clear")
             if self._whiteboard_connected:
                 igs.service_call("Whiteboard", "clear", None, None)
-                self.clean_ids()
                 self.background_color_o = "#1A2230"
                 self._last_bg_color = "#1A2230"
                 self.chat_message_o = "Partie réinitialisée !"
@@ -551,9 +624,10 @@ class CentralDisplay(metaclass=Singleton):
             lane_w = max(100.0, lane_right - lane_left)
             lane_y = wb_h * 0.65
 
+            default_hp = int(self._ages_by_level.get(1, {}).get("hdv_max_hp", 1000))
             bases = self._world_state.get("bases", {})
-            p1 = bases.get("p1", {"hp": 1000, "max_hp": 1000, "age": 1})
-            p2 = bases.get("p2", {"hp": 1000, "max_hp": 1000, "age": 1})
+            p1 = bases.get("p1", {"hp": default_hp, "max_hp": default_hp, "age": 1})
+            p2 = bases.get("p2", {"hp": default_hp, "max_hp": default_hp, "age": 1})
             status = str(self._world_state.get("match_status", "waiting"))
             elapsed_sec = int(self._world_state.get("elapsed_sec", 0))
 
@@ -709,7 +783,7 @@ class CentralDisplay(metaclass=Singleton):
                     ops_this_tick += 1
 
                 hp_val = max(0, int(bdata.get("hp", 0)))
-                max_hp = max(1, int(bdata.get("max_hp", 1000)))
+                max_hp = max(1, int(bdata.get("max_hp", default_hp)))
                 ratio = max(0.0, min(1.0, hp_val / max_hp))
                 cur_bar_w = round(max(1.0, bar_w * ratio), 1)
                 cur_bar_col = self._hp_bar_color(ratio)
@@ -966,6 +1040,91 @@ class CentralDisplay(metaclass=Singleton):
                         prev["stroke"] = stroke
                         self._rpc_updates_sent += 1
                         ops_this_tick += 1
+
+            # 5. Panneau statistiques de fin de partie (SUMMARY:*)
+            if status in ("p1_win", "p2_win"):
+                stats = self._world_state.get("match_stats", {})
+                if not isinstance(stats, dict):
+                    stats = {}
+                s_elapsed = int(stats.get("elapsed_sec", elapsed_sec))
+                mins, secs = s_elapsed // 60, s_elapsed % 60
+                p1_st = stats.get("p1", {}) if isinstance(stats.get("p1"), dict) else {}
+                p2_st = stats.get("p2", {}) if isinstance(stats.get("p2"), dict) else {}
+
+                p1_age_r = int(p1_st.get("age_reached", p1_age))
+                p2_age_r = int(p2_st.get("age_reached", p2_age))
+                p1_age_n = str(
+                    self._ages_by_level.get(p1_age_r, {}).get("name", f"Âge {p1_age_r}")
+                )
+                p2_age_n = str(
+                    self._ages_by_level.get(p2_age_r, {}).get("name", f"Âge {p2_age_r}")
+                )
+                p1_clicks = int(p1_st.get("clicks", 0))
+                p2_clicks = int(p2_st.get("clicks", 0))
+                p1_troops = int(p1_st.get("troops_deployed", 0))
+                p2_troops = int(p2_st.get("troops_deployed", 0))
+
+                winner_num = 1 if status == "p1_win" else 2
+                sum_title = (
+                    f"FIN DE MATCH — VICTOIRE J{winner_num} | Durée {mins:02d}:{secs:02d}"
+                )
+                sum_p1 = (
+                    f"J1 : {p1_clicks} clics | {p1_troops} troupes | Âge {p1_age_r} ({p1_age_n})"
+                )
+                sum_p2 = (
+                    f"J2 : {p2_clicks} clics | {p2_troops} troupes | Âge {p2_age_r} ({p2_age_n})"
+                )
+
+                if not self._victory_stats_announced:
+                    self.chat_message_o = f"{sum_title} — {sum_p1} — {sum_p2}"
+                    self._victory_stats_announced = True
+                    ops_this_tick += 1
+
+                box_w = min(wb_w * 0.72, 760.0)
+                box_h = 112.0
+                box_x = round((wb_w - box_w) / 2.0, 1)
+                box_y = round(wb_h * 0.16, 1)
+
+                summary_items = [
+                    ("BG", "shape", box_x, box_y, box_w, box_h, "#141A26", "#FFD54F", {}),
+                    ("TITLE", "text", box_x + 20.0, box_y + 12.0, 0.0, 0.0, "#FFD54F", sum_title, {"text": sum_title}),
+                    ("P1", "text", box_x + 20.0, box_y + 46.0, 0.0, 0.0, "#42A5F5", sum_p1, {"text": sum_p1}),
+                    ("P2", "text", box_x + 20.0, box_y + 76.0, 0.0, 0.0, "#EF5350", sum_p2, {"text": sum_p2}),
+                ]
+                for s_key, kind, sx, sy, sw, sh, col, extra, init_st in summary_items:
+                    tok = f"SUMMARY:{s_key}"
+                    if s_key not in self._summary_ids and s_key not in self._pending_summary:
+                        self._pending_summary.add(s_key)
+                        if kind == "shape":
+                            self._add_shape(
+                                tok, "rectangle", sx, sy, sw, sh, col, str(extra), 2.0, init_st
+                            )
+                        else:
+                            self._add_text(tok, str(extra), sx, sy, col, init_st)
+                        ops_this_tick += 1
+                    elif s_key in self._summary_ids and kind == "text":
+                        eid = self._summary_ids[s_key]
+                        prev = self._last_rendered.setdefault(tok, {})
+                        if prev.get("text") != str(extra):
+                            igs.service_call(
+                                "Whiteboard",
+                                "setStringProperty",
+                                (eid, "text", str(extra)),
+                                None,
+                            )
+                            prev["text"] = str(extra)
+                            self._rpc_updates_sent += 1
+                            ops_this_tick += 1
+            else:
+                self._victory_stats_announced = False
+                for s_key in list(self._summary_ids.keys()):
+                    eid = self._summary_ids.pop(s_key)
+                    self._last_rendered.pop(f"SUMMARY:{s_key}", None)
+                    igs.service_call("Whiteboard", "remove", (eid,), None)
+                    self._rpc_updates_sent += 1
+                    ops_this_tick += 1
+                for s_key in list(self._pending_summary):
+                    self._orphaned_summary_keys.add(s_key)
 
             if ops_this_tick == 0:
                 self._noop_ticks += 1

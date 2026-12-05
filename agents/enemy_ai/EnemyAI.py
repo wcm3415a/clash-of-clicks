@@ -121,6 +121,8 @@ class EnemyAI(metaclass=Singleton):
         self._decision_accum_sec: float = 0.0
         self._econ_priority_score: float = self._economy_weight
         self._actions_emitted: int = 0
+        self._total_clicks: float = 0.0
+        self._troops_deployed: int = 0
 
     # --- Properties ---
     @property
@@ -225,6 +227,8 @@ class EnemyAI(metaclass=Singleton):
                 "turrets": [t if t is not None else "" for t in self._turrets],
                 "active_spell": str(active_spell["id"]) if active_spell else "",
                 "spell_charge": round(self._spell_charge, 3),
+                "total_clicks": int(self._total_clicks),
+                "troops_deployed": self._troops_deployed,
                 "last_error": "",
             }
 
@@ -244,6 +248,9 @@ class EnemyAI(metaclass=Singleton):
         }
         if slot is not None:
             payload_dict["slot"] = slot
+        clicks_int = int(self._total_clicks)
+        if clicks_int > 0:
+            payload_dict["clicks"] = clicks_int
         payload = json.dumps(payload_dict, ensure_ascii=False)
         self._actions_emitted += 1
         self.publish_resources_state()
@@ -263,6 +270,20 @@ class EnemyAI(metaclass=Singleton):
             return False
         with self._lock:
             self._world_state = data
+            if str(data.get("match_status", "waiting")) == "running":
+                bases = data.get("bases")
+                if isinstance(bases, dict) and isinstance(bases.get("p2"), dict):
+                    p2_base = bases["p2"]
+                    remote_age = int(p2_base.get("age", 1))
+                    if remote_age > self._age:
+                        self._age = remote_age
+                        age_cfg = self._ages_by_level.get(self._age, {})
+                        req_slots = int(age_cfg.get("turret_slots", len(self._turrets)))
+                        while len(self._turrets) < req_slots:
+                            self._turrets.append(None)
+                    remote_slots = p2_base.get("turret_slots")
+                    if isinstance(remote_slots, list) and len(remote_slots) >= len(self._turrets):
+                        self._turrets = [str(t) if t else None for t in remote_slots]
         return True
 
     def on_kill_reward(self, payload_str: str) -> bool:
@@ -297,6 +318,7 @@ class EnemyAI(metaclass=Singleton):
                 return
 
             # 1. Revenus (clics simulés + bâtiments passifs) & recharge du sort
+            self._total_clicks += self._clicks_per_sec * dt_sec
             self._gold += (
                 self._clicks_per_sec * self._gold_per_click + self._gold_per_sec
             ) * dt_sec
@@ -443,5 +465,6 @@ class EnemyAI(metaclass=Singleton):
         # Préférer l'unité la plus avancée/puissante disponible
         best = max(unlocked, key=lambda u: (int(u["age_required"]), int(u["cost"])))
         self._gold -= int(best["cost"])
+        self._troops_deployed += 1
         self._emit_validated_action("troop", str(best["id"]))
         return True

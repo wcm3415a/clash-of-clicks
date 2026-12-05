@@ -102,10 +102,12 @@ class ClickerUI:
         self._selected_troop_age: int = 1
         self._last_known_age: int = 1
         self._selected_turret_slot: int | None = None
+        self._seen_reset_gen: int = self._agent.reset_generation
 
         self.minimap_rect = pygame.Rect(0, 0, 0, 0)
         self.chest_rect = pygame.Rect(0, 0, 0, 0)
         self.reset_rect = pygame.Rect(0, 0, 0, 0)
+        self.play_again_rect = pygame.Rect(WIDTH // 2 - 120, HEIGHT // 2 + 115, 240, 48)
         self.age_upgrade_rect = pygame.Rect(0, 0, 0, 0)
         self.spell_rect = pygame.Rect(0, 0, 0, 0)
         self.troop_age_tabs: list[tuple[pygame.Rect, int]] = []
@@ -191,13 +193,22 @@ class ClickerUI:
             )
             self.troop_buttons.append((rect, "troop", str(cfg["id"])))
 
+    def _reset_ui_state(self) -> None:
+        self._particles.clear()
+        self._selected_troop_age = 1
+        self._last_known_age = 1
+        self._selected_turret_slot = None
+        self._rebuild_troop_buttons(1)
+
     def _sync_age_selection(self, state: dict[str, Any]) -> None:
+        if self._agent.reset_generation != self._seen_reset_gen:
+            self._seen_reset_gen = self._agent.reset_generation
+            self._reset_ui_state()
+            return
         current_age = int(state.get("age", 1))
         if current_age < self._last_known_age:
             # Reset détecté
-            self._selected_troop_age = 1
-            self._selected_turret_slot = None
-            self._rebuild_troop_buttons(1)
+            self._reset_ui_state()
         elif current_age > self._last_known_age:
             # Passage à l'âge supérieur : bascule sur les nouvelles troupes
             self._selected_troop_age = current_age
@@ -224,6 +235,13 @@ class ClickerUI:
     def handle_click(self, pos: tuple[int, int]) -> str | None:
         state = self._agent.get_resources_state()
         self._sync_age_selection(state)
+        summary = self._agent.get_match_summary()
+
+        if summary["is_finished"] and self.play_again_rect.collidepoint(pos):
+            self._agent.emit_reset_game()
+            self._seen_reset_gen = self._agent.reset_generation
+            self._reset_ui_state()
+            return "reset_game"
 
         if self.chest_rect.collidepoint(pos):
             self._agent.emit_click_farm()
@@ -232,11 +250,8 @@ class ClickerUI:
 
         if self.reset_rect.collidepoint(pos):
             self._agent.emit_reset_game()
-            self._particles.clear()
-            self._selected_troop_age = 1
-            self._last_known_age = 1
-            self._selected_turret_slot = None
-            self._rebuild_troop_buttons(1)
+            self._seen_reset_gen = self._agent.reset_generation
+            self._reset_ui_state()
             return "reset_game"
 
         if self.age_upgrade_rect.collidepoint(pos):
@@ -301,6 +316,13 @@ class ClickerUI:
                     self._agent.emit_cast_spell()
                 elif event.key == pygame.K_u:
                     self._agent.emit_upgrade_age()
+                elif (
+                    event.key == pygame.K_r
+                    and self._agent.get_match_summary()["is_finished"]
+                ):
+                    self._agent.emit_reset_game()
+                    self._seen_reset_gen = self._agent.reset_generation
+                    self._reset_ui_state()
                 elif event.key in troop_hotkeys:
                     idx = troop_hotkeys.index(event.key)
                     if idx < len(self.troop_buttons):
@@ -819,6 +841,61 @@ class ClickerUI:
         msg_s = self._font_small.render(msg, True, color)
         self.screen.blit(msg_s, (30, 784))
 
+    def _draw_match_end_overlay(self, summary: dict[str, Any]) -> None:
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((10, 14, 22, 185))
+        self.screen.blit(overlay, (0, 0))
+
+        card = pygame.Rect(WIDTH // 2 - 260, HEIGHT // 2 - 185, 520, 370)
+        is_victory = bool(summary["is_victory"])
+        accent = GREEN_OK if is_victory else RED_ERR
+        pygame.draw.rect(self.screen, PANEL, card, border_radius=16)
+        pygame.draw.rect(self.screen, accent, card, width=3, border_radius=16)
+
+        title_txt = "VICTOIRE !" if is_victory else "DÉFAITE"
+        title_s = self._font_big_stat.render(title_txt, True, accent)
+        self.screen.blit(
+            title_s, title_s.get_rect(center=(card.centerx, card.y + 42))
+        )
+
+        elapsed = int(summary["elapsed_sec"])
+        mins, secs = elapsed // 60, elapsed % 60
+        sub_s = self._font_heading.render(
+            f"Vainqueur : Joueur {summary['winner']} | Durée : {mins:02d}:{secs:02d}",
+            True,
+            GOLD,
+        )
+        self.screen.blit(sub_s, sub_s.get_rect(center=(card.centerx, card.y + 82)))
+
+        rows = [
+            ("Temps écoulé", f"{mins:02d}:{secs:02d}"),
+            ("Clics effectués", f"{_fmt_number(summary['total_clicks'])}"),
+            ("Troupes déployées", f"{_fmt_number(summary['troops_deployed'])}"),
+            ("Âge atteint", f"Âge {summary['age_reached']} — {summary['age_name']}"),
+        ]
+        y_pos = card.y + 124
+        for label, value in rows:
+            row_rect = pygame.Rect(card.x + 28, y_pos, card.w - 56, 36)
+            pygame.draw.rect(self.screen, CARD, row_rect, border_radius=8)
+            lbl_s = self._font_body.render(label, True, MUTED)
+            val_s = self._font_heading.render(value, True, TEXT)
+            self.screen.blit(lbl_s, (row_rect.x + 14, row_rect.y + 9))
+            self.screen.blit(
+                val_s, (row_rect.right - val_s.get_width() - 14, row_rect.y + 7)
+            )
+            y_pos += 44
+
+        hover = self.play_again_rect.collidepoint(pygame.mouse.get_pos())
+        btn_col = (76, 200, 146) if hover else GREEN_OK
+        pygame.draw.rect(self.screen, btn_col, self.play_again_rect, border_radius=10)
+        pygame.draw.rect(
+            self.screen, TEXT, self.play_again_rect, width=1, border_radius=10
+        )
+        btn_s = self._font_heading.render("[R] Rejouer (Reset)", True, (14, 18, 26))
+        self.screen.blit(
+            btn_s, btn_s.get_rect(center=self.play_again_rect.center)
+        )
+
     def render(self) -> None:
         state = self._agent.get_resources_state()
         world = self._agent.get_world_state()
@@ -828,6 +905,9 @@ class ClickerUI:
         self._draw_left_panel(state)
         self._draw_shop_panel(state)
         self._draw_footer(state)
+        summary = self._agent.get_match_summary()
+        if summary["is_finished"]:
+            self._draw_match_end_overlay(summary)
         pygame.display.flip()
 
     def step(self) -> None:

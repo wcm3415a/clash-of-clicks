@@ -122,6 +122,8 @@ def on_agent_event_callback(
         if event == igs.AGENT_KNOWS_US:
             igs.info(f"[EnemyAI] Agent connected ({name}): publishing resources_state")
             agent_object.publish_resources_state()
+        elif event == igs.AGENT_EXITED:
+            igs.info(f"[EnemyAI] Agent disconnected ({name}): AI loop continues cleanly")
     except Exception:
         print(traceback.format_exc())
 

@@ -106,6 +106,8 @@ class ClickEconomy(metaclass=Singleton):
         age1_slots = int(self._ages_by_level.get(1, {}).get("turret_slots", 1))
         self._turrets: list[str | None] = [None] * age1_slots
         self._spell_charge: float = 0.0
+        self._total_clicks: int = 0
+        self._troops_deployed: int = 0
         self._last_error: str = ""
         self._resources_state_o: str = ""
         self._validated_action_o: str = ""
@@ -196,6 +198,8 @@ class ClickEconomy(metaclass=Singleton):
                 "turrets": [t if t is not None else "" for t in self._turrets],
                 "active_spell": str(active_spell["id"]) if active_spell else "",
                 "spell_charge": round(self._spell_charge, 3),
+                "total_clicks": self._total_clicks,
+                "troops_deployed": self._troops_deployed,
                 "last_error": self._last_error,
             }
 
@@ -215,6 +219,8 @@ class ClickEconomy(metaclass=Singleton):
         }
         if slot is not None:
             payload_dict["slot"] = slot
+        if self._total_clicks > 0:
+            payload_dict["clicks"] = self._total_clicks
         payload = json.dumps(payload_dict, ensure_ascii=False)
         self.validated_action_o = payload
         return payload
@@ -228,6 +234,7 @@ class ClickEconomy(metaclass=Singleton):
     # --- Ingescape event & timer handlers ---
     def on_click_farm(self) -> None:
         with self._lock:
+            self._total_clicks += 1
             self._gold += self._gold_per_click
             self._last_error = ""
             self.publish_resources_state()
@@ -341,6 +348,7 @@ class ClickEconomy(metaclass=Singleton):
             )
 
         self._gold -= cost
+        self._troops_deployed += 1
         self._last_error = ""
         self.publish_resources_state()
         self._publish_validated_action("troop", item_id)
