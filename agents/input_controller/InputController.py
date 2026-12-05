@@ -96,6 +96,7 @@ class InputController(metaclass=Singleton):
         self._p2_connected: bool = False
         self._has_synced: bool = False
         self._is_paused: bool = False
+        self._sent_chat_messages: list[str] = []
 
         self._resources_state: dict[str, Any] = {
             "player_id": self._player_id,
@@ -171,6 +172,11 @@ class InputController(metaclass=Singleton):
     def is_paused(self) -> bool:
         with self._lock:
             return self._is_paused
+
+    @property
+    def sent_chat_messages(self) -> list[str]:
+        with self._lock:
+            return list(self._sent_chat_messages)
 
     @property
     def click_upgrades_config(self) -> list[dict[str, Any]]:
@@ -296,6 +302,17 @@ class InputController(metaclass=Singleton):
                 return None
             resolved = str(cfg["id"])
         return self.emit_action_request("spell", resolved)
+
+    def emit_chat_message(self, message: str) -> dict[str, Any] | None:
+        clean = " ".join(str(message).strip().split())[:120]
+        if not clean:
+            return None
+        with self._lock:
+            payload = {"player_id": self._player_id, "message": clean}
+            self._sent_chat_messages.append(clean)
+            encoded = json.dumps(payload, ensure_ascii=False)
+        igs.output_set_string("player_chat", encoded)
+        return payload
 
     # --- Input & event handlers ---
     def on_resources_state(self, payload_str: str) -> bool:

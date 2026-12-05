@@ -132,9 +132,15 @@ class ClickerUI:
         self._prev_own_unit_hps: dict[str, int] = {}
         self._prev_enemy_unit_ids: set[str] = set()
         self._prev_enemy_spell_keys: set[str] = set()
+        self._prev_attack_ids: set[str] = set()
         self._prev_match_status_sfx: str = "waiting"
         self._prev_age_sfx: int = int(self._agent.get_resources_state().get("age", 1))
         self._world_sfx_initialized: bool = False
+
+        self._chat_text: str = ""
+        self._chat_focused: bool = False
+        self._chat_sent_flash: float = 0.0
+        self._dragging_slider: str | None = None
 
         self.minimap_rect = pygame.Rect(0, 0, 0, 0)
         self.chest_rect = pygame.Rect(0, 0, 0, 0)
@@ -151,9 +157,22 @@ class ClickerUI:
         self.turret_slot_buttons: list[tuple[pygame.Rect, int]] = []
         self.turret_buy_buttons: list[tuple[pygame.Rect, str]] = []
 
+        self.chat_input_rect = pygame.Rect(0, 0, 0, 0)
+        self.chat_send_rect = pygame.Rect(0, 0, 0, 0)
+        self.quick_chat_buttons: list[tuple[pygame.Rect, str]] = []
+
         self.menu_difficulty_buttons: list[tuple[pygame.Rect, str]] = []
         self.menu_solo_btn_rect = pygame.Rect(0, 0, 0, 0)
         self.menu_lan_btn_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_audio_panel_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_music_toggle_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_music_vol_down_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_music_slider_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_music_vol_up_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_sfx_toggle_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_sfx_vol_down_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_sfx_slider_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_sfx_vol_up_rect = pygame.Rect(0, 0, 0, 0)
         self._build_layout()
         if self._show_menu:
             self._agent.emit_game_paused(True)
@@ -173,6 +192,30 @@ class ClickerUI:
     @property
     def is_muted(self) -> bool:
         return self._music.muted
+
+    @property
+    def music_enabled(self) -> bool:
+        return self._music.music_enabled
+
+    @property
+    def sfx_enabled(self) -> bool:
+        return self._music.sfx_enabled
+
+    @property
+    def music_volume(self) -> float:
+        return self._music.music_volume
+
+    @property
+    def sfx_volume(self) -> float:
+        return self._music.sfx_volume
+
+    @property
+    def chat_text(self) -> str:
+        return self._chat_text
+
+    @property
+    def chat_focused(self) -> bool:
+        return self._chat_focused
 
     @property
     def sfx_history(self) -> list[str]:
@@ -241,12 +284,23 @@ class ClickerUI:
             b_rect = pygame.Rect(col_x + idx * 201, 772, 191, 50)
             self.turret_buy_buttons.append((b_rect, str(cfg["id"])))
 
-        # Menu d'accueil 1J / 2J LAN
+        # Zone Chat Arène (colonne gauche, sous les troupes)
+        self.chat_input_rect = pygame.Rect(38, 742, 290, 28)
+        self.chat_send_rect = pygame.Rect(334, 742, 70, 28)
+        quick_labels = ("GG!", "Bien joué", "À l'attaque !", "Bonne chance")
+        self.quick_chat_buttons.clear()
+        q_x = 38
+        q_widths = (48, 84, 108, 112)
+        for q_lbl, q_w in zip(quick_labels, q_widths):
+            self.quick_chat_buttons.append((pygame.Rect(q_x, 778, q_w, 28), q_lbl))
+            q_x += q_w + 4
+
+        # Menu d'accueil 1J / 2J LAN + Paramètres Audio
         card_w_menu = 486
-        card_h_menu = 420
+        card_h_menu = 408
         left_card_x = WIDTH // 2 - card_w_menu - 22
         right_card_x = WIDTH // 2 + 22
-        cards_y = 225
+        cards_y = 166
 
         self.menu_difficulty_buttons.clear()
         diff_w = 136
@@ -254,24 +308,37 @@ class ClickerUI:
         for idx, diff in enumerate(("easy", "medium", "hard")):
             d_rect = pygame.Rect(
                 left_card_x + 28 + idx * (diff_w + diff_gap),
-                cards_y + 130,
+                cards_y + 124,
                 diff_w,
-                58,
+                56,
             )
             self.menu_difficulty_buttons.append((d_rect, diff))
 
         self.menu_solo_btn_rect = pygame.Rect(
-            left_card_x + 28, cards_y + card_h_menu - 76, card_w_menu - 56, 52
+            left_card_x + 28, cards_y + card_h_menu - 72, card_w_menu - 56, 50
         )
         self.menu_lan_btn_rect = pygame.Rect(
-            right_card_x + 28, cards_y + card_h_menu - 76, card_w_menu - 56, 52
+            right_card_x + 28, cards_y + card_h_menu - 72, card_w_menu - 56, 50
         )
+
+        audio_x = WIDTH // 2 - 490
+        audio_y = 594
+        self.menu_audio_panel_rect = pygame.Rect(audio_x, audio_y, 980, 198)
+        self.menu_music_toggle_rect = pygame.Rect(audio_x + 170, audio_y + 62, 92, 34)
+        self.menu_music_vol_down_rect = pygame.Rect(audio_x + 284, audio_y + 62, 36, 34)
+        self.menu_music_slider_rect = pygame.Rect(audio_x + 332, audio_y + 71, 490, 16)
+        self.menu_music_vol_up_rect = pygame.Rect(audio_x + 834, audio_y + 62, 36, 34)
+
+        self.menu_sfx_toggle_rect = pygame.Rect(audio_x + 170, audio_y + 126, 92, 34)
+        self.menu_sfx_vol_down_rect = pygame.Rect(audio_x + 284, audio_y + 126, 36, 34)
+        self.menu_sfx_slider_rect = pygame.Rect(audio_x + 332, audio_y + 135, 490, 16)
+        self.menu_sfx_vol_up_rect = pygame.Rect(audio_x + 834, audio_y + 126, 36, 34)
 
     def _rebuild_troop_buttons(self, age_level: int) -> None:
         self.troop_buttons.clear()
-        troop_y_start = 508
-        troop_h = 72
-        troop_gap = 12
+        troop_y_start = 502
+        troop_h = 64
+        troop_gap = 8
         units = self._agent.get_units_for_age(age_level)
         for idx, cfg in enumerate(units[:3]):
             rect = pygame.Rect(
@@ -291,6 +358,7 @@ class ClickerUI:
         self._prev_own_unit_hps.clear()
         self._prev_enemy_unit_ids.clear()
         self._prev_enemy_spell_keys.clear()
+        self._prev_attack_ids.clear()
         self._prev_match_status_sfx = "waiting"
         self._prev_age_sfx = 1
         self._world_sfx_initialized = False
@@ -326,6 +394,27 @@ class ClickerUI:
             FloatingText(text=f"+{gpc} Or", x=float(px), y=float(py - 18))
         )
 
+    def _submit_chat_input(self) -> str | None:
+        msg = self._chat_text.strip()
+        self._chat_text = ""
+        self._chat_focused = False
+        if not msg:
+            return None
+        res = self._agent.emit_chat_message(msg)
+        if res:
+            self._chat_sent_flash = 0.8
+            self._music.play_sfx("click")
+            return "chat:send"
+        return None
+
+    def _apply_slider_pos(self, which: str, x_pos: int) -> None:
+        rect = self.menu_music_slider_rect if which == "music" else self.menu_sfx_slider_rect
+        ratio = max(0.0, min(1.0, (x_pos - rect.x) / max(1.0, float(rect.w))))
+        if which == "music":
+            self._music.set_music_volume(round(ratio, 2))
+        else:
+            self._music.set_sfx_volume(round(ratio, 2))
+
     def handle_click(self, pos: tuple[int, int]) -> str | None:
         if self.mute_rect.collidepoint(pos):
             self._music.toggle_mute()
@@ -349,7 +438,58 @@ class ClickerUI:
                 self._agent.emit_game_paused(False)
                 self._music.play_sfx("buy")
                 return "menu:start_lan"
+            if self.menu_music_toggle_rect.collidepoint(pos):
+                self._music.toggle_music()
+                self._music.play_sfx("click")
+                return "menu:audio:music_toggle"
+            if self.menu_sfx_toggle_rect.collidepoint(pos):
+                self._music.toggle_sfx()
+                self._music.play_sfx("click")
+                return "menu:audio:sfx_toggle"
+            if self.menu_music_vol_down_rect.collidepoint(pos):
+                self._music.set_music_volume(round(self._music.music_volume - 0.1, 2))
+                self._music.play_sfx("click")
+                return "menu:audio:music_vol_down"
+            if self.menu_music_vol_up_rect.collidepoint(pos):
+                self._music.set_music_volume(round(self._music.music_volume + 0.1, 2))
+                self._music.play_sfx("click")
+                return "menu:audio:music_vol_up"
+            if self.menu_sfx_vol_down_rect.collidepoint(pos):
+                self._music.set_sfx_volume(round(self._music.sfx_volume - 0.1, 2))
+                self._music.play_sfx("click")
+                return "menu:audio:sfx_vol_down"
+            if self.menu_sfx_vol_up_rect.collidepoint(pos):
+                self._music.set_sfx_volume(round(self._music.sfx_volume + 0.1, 2))
+                self._music.play_sfx("click")
+                return "menu:audio:sfx_vol_up"
+            if self.menu_music_slider_rect.inflate(0, 16).collidepoint(pos):
+                self._dragging_slider = "music"
+                self._apply_slider_pos("music", pos[0])
+                self._music.play_sfx("click")
+                return "menu:audio:music_slider"
+            if self.menu_sfx_slider_rect.inflate(0, 16).collidepoint(pos):
+                self._dragging_slider = "sfx"
+                self._apply_slider_pos("sfx", pos[0])
+                self._music.play_sfx("click")
+                return "menu:audio:sfx_slider"
             return None
+
+        if self.chat_input_rect.collidepoint(pos):
+            self._chat_focused = True
+            return "chat:focus"
+
+        if self.chat_send_rect.collidepoint(pos):
+            return self._submit_chat_input()
+
+        for q_rect, q_msg in self.quick_chat_buttons:
+            if q_rect.collidepoint(pos):
+                self._chat_focused = False
+                self._agent.emit_chat_message(q_msg)
+                self._chat_sent_flash = 0.8
+                self._music.play_sfx("click")
+                return f"chat:quick:{q_msg}"
+
+        self._chat_focused = False
 
         state = self._agent.get_resources_state()
         self._sync_age_selection(state)
@@ -387,8 +527,9 @@ class ClickerUI:
             return f"age:{res['item_id']}" if res else "age:max"
 
         if self.spell_rect.collidepoint(pos):
+            charge = float(state.get("spell_charge", 0.0))
             res = self._agent.emit_cast_spell()
-            if res:
+            if res and charge >= 1.0 - 1e-6:
                 self._music.play_sfx("spell")
             return f"spell:{res['item_id']}" if res else None
 
@@ -441,7 +582,23 @@ class ClickerUI:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                self._dragging_slider = None
+            elif event.type == pygame.MOUSEMOTION and self._show_menu and self._dragging_slider:
+                self._apply_slider_pos(self._dragging_slider, event.pos[0])
             elif event.type == pygame.KEYDOWN:
+                if not self._show_menu and self._chat_focused:
+                    if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                        self._submit_chat_input()
+                    elif event.key == pygame.K_ESCAPE:
+                        self._chat_focused = False
+                    elif event.key == pygame.K_BACKSPACE:
+                        self._chat_text = self._chat_text[:-1]
+                    elif event.unicode and len(event.unicode) == 1 and event.unicode.isprintable():
+                        if len(self._chat_text) < 80:
+                            self._chat_text += event.unicode
+                    continue
+
                 if event.key == pygame.K_ESCAPE:
                     self.running = False
                 elif event.key == pygame.K_m:
@@ -451,12 +608,15 @@ class ClickerUI:
                         self._show_menu = False
                         self._agent.emit_game_paused(False)
                         self._music.play_sfx("buy")
+                elif event.key == pygame.K_t:
+                    self._chat_focused = True
                 elif event.key == pygame.K_SPACE:
                     self._agent.emit_click_farm()
                     self._trigger_click_feedback(self.chest_rect.center)
                     self._music.play_sfx("click")
                 elif event.key == pygame.K_s:
-                    if self._agent.emit_cast_spell():
+                    charge = float(self._agent.get_resources_state().get("spell_charge", 0.0))
+                    if self._agent.emit_cast_spell() and charge >= 1.0 - 1e-6:
                         self._music.play_sfx("spell")
                 elif event.key == pygame.K_u:
                     self._agent.emit_upgrade_age()
@@ -510,6 +670,11 @@ class ClickerUI:
             for sp in world.get("active_spells", [])
             if isinstance(sp, dict) and int(sp.get("owner", 0)) == enemy_id
         }
+        attack_ids = {
+            str(a["id"])
+            for a in world.get("attacks", [])
+            if isinstance(a, dict) and "id" in a
+        }
         status = str(world.get("match_status", "waiting"))
 
         if not self._world_sfx_initialized:
@@ -518,6 +683,7 @@ class ClickerUI:
             self._prev_own_unit_hps = own_unit_hps
             self._prev_enemy_unit_ids = enemy_unit_ids
             self._prev_enemy_spell_keys = enemy_spell_keys
+            self._prev_attack_ids = attack_ids
             self._prev_match_status_sfx = status
             return
 
@@ -532,6 +698,9 @@ class ClickerUI:
                     break
         if took_damage:
             self._music.play_sfx("damage_taken")
+
+        if attack_ids - self._prev_attack_ids:
+            self._music.play_sfx("attack", cooldown_sec=0.25)
 
         # 2. Déploiement ennemi (nouvelle unité ou nouveau sort adverse)
         if (enemy_unit_ids - self._prev_enemy_unit_ids) or (
@@ -548,10 +717,13 @@ class ClickerUI:
         self._prev_own_unit_hps = own_unit_hps
         self._prev_enemy_unit_ids = enemy_unit_ids
         self._prev_enemy_spell_keys = enemy_spell_keys
+        self._prev_attack_ids = attack_ids
         self._prev_match_status_sfx = status
 
     def update(self, dt: float) -> None:
         self._anim_time += dt
+        if self._chat_sent_flash > 0.0:
+            self._chat_sent_flash = max(0.0, self._chat_sent_flash - dt)
         state = self._agent.get_resources_state()
         world = self._agent.get_world_state()
         self._sync_age_selection(state)
@@ -976,9 +1148,9 @@ class ClickerUI:
                 tags.append("Air")
             elif float(cfg.get("range", 0.0)) >= 100.0:
                 tags.append("Dist.")
-            elif int(cfg.get("hp", 0)) >= 450:
+            elif int(cfg.get("hp", 0)) >= 700:
                 tags.append("Tank")
-            elif float(cfg.get("speed", 0.0)) >= 85.0:
+            elif float(cfg.get("speed", 0.0)) >= 50.0:
                 tags.append("Rapide")
             else:
                 tags.append("Mêlée")
@@ -999,27 +1171,61 @@ class ClickerUI:
             cost_s = self._font_body_bold.render(
                 f"{_fmt_number(cost)} Or", True, GOLD if affordable else RED_ERR
             )
-            self.screen.blit(name_s, (rect.x + 48, rect.y + 12))
-            self.screen.blit(stats_s, (rect.x + 48, rect.y + 40))
-            self.screen.blit(cost_s, (rect.right - cost_s.get_width() - 14, rect.y + 24))
+            self.screen.blit(name_s, (rect.x + 48, rect.y + 9))
+            self.screen.blit(stats_s, (rect.x + 48, rect.y + 34))
+            self.screen.blit(cost_s, (rect.right - cost_s.get_width() - 14, rect.y + 20))
 
-        # Encart récapitulatif tactique en bas de colonne gauche
-        tip_rect = pygame.Rect(30, 756, 382, 58)
-        pygame.draw.rect(self.screen, PANEL_ALT, tip_rect, border_radius=9)
-        pygame.draw.rect(self.screen, BORDER, tip_rect, width=1, border_radius=9)
-        t_deployed = self._agent.troops_deployed
-        lbl1 = self._font_small.render(
-            f"Armée déployée : {t_deployed} troupes | Âge affiché : Â{self._selected_troop_age}",
+        # Encart Chat Arène (messages adversaires sur le Whiteboard)
+        chat_rect = pygame.Rect(30, 718, 382, 100)
+        pygame.draw.rect(self.screen, PANEL_ALT, chat_rect, border_radius=9)
+        pygame.draw.rect(self.screen, BORDER, chat_rect, width=1, border_radius=9)
+        chat_hdr = self._font_small.render(
+            "Chat Arène ([T] écrire, Entrée envoyer)",
             True,
-            TEXT,
+            GREEN_OK if self._chat_sent_flash > 0.0 else GOLD,
         )
-        lbl2 = self._font_tiny.render(
-            "Astuce : Les troupes AoE/Distance ciblent aussi les Dragons ennemis.",
-            True,
-            MUTED,
+        self.screen.blit(chat_hdr, (chat_rect.x + 10, chat_rect.y + 5))
+
+        pygame.draw.rect(
+            self.screen,
+            (18, 24, 38) if self._chat_focused else CARD,
+            self.chat_input_rect,
+            border_radius=6,
         )
-        self.screen.blit(lbl1, (tip_rect.x + 12, tip_rect.y + 10))
-        self.screen.blit(lbl2, (tip_rect.x + 12, tip_rect.y + 32))
+        pygame.draw.rect(
+            self.screen,
+            P1_BLUE if self._chat_focused else BORDER,
+            self.chat_input_rect,
+            width=2 if self._chat_focused else 1,
+            border_radius=6,
+        )
+        display_txt = self._chat_text
+        if self._chat_focused and int(self._anim_time * 2) % 2 == 0:
+            display_txt += "|"
+        if not self._chat_text and not self._chat_focused:
+            txt_surf = self._font_small.render("Message pour le Whiteboard...", True, MUTED)
+        else:
+            txt_surf = self._font_small.render(display_txt[-34:], True, TEXT)
+        self.screen.blit(txt_surf, (self.chat_input_rect.x + 8, self.chat_input_rect.y + 6))
+
+        send_hov = self.chat_send_rect.collidepoint(mouse_pos)
+        pygame.draw.rect(
+            self.screen,
+            (76, 178, 255) if send_hov else P1_BLUE,
+            self.chat_send_rect,
+            border_radius=6,
+        )
+        send_s = self._font_small.render("Envoyer", True, (12, 18, 28))
+        self.screen.blit(send_s, send_s.get_rect(center=self.chat_send_rect.center))
+
+        for q_rect, q_lbl in self.quick_chat_buttons:
+            q_hov = q_rect.collidepoint(mouse_pos)
+            pygame.draw.rect(
+                self.screen, CARD_HOVER if q_hov else CARD, q_rect, border_radius=6
+            )
+            pygame.draw.rect(self.screen, BORDER_BRIGHT, q_rect, width=1, border_radius=6)
+            q_s = self._font_tiny.render(q_lbl, True, TEXT)
+            self.screen.blit(q_s, q_s.get_rect(center=q_rect.center))
 
         for p in self._particles:
             p_surf = self._font_heading.render(p.text, True, GOLD)
@@ -1399,12 +1605,12 @@ class ClickerUI:
         self.screen.blit(overlay, (0, 0))
 
         # En-tête du menu d'accueil
-        hero = pygame.Rect(WIDTH // 2 - 490, 56, 980, 130)
+        hero = pygame.Rect(WIDTH // 2 - 490, 32, 980, 116)
         self._draw_panel(self.screen, hero, PANEL, GOLD_DARK, radius=16, border_width=2)
 
         world_status = str(self._agent.get_world_state().get("match_status", "waiting"))
         pause_tag = " [EN PAUSE]" if world_status == "running" else ""
-        title = pygame.font.SysFont("sans", 34, bold=True).render(
+        title = pygame.font.SysFont("sans", 32, bold=True).render(
             f"CLASH OF CLICKS — ARÈNE MULTI-ÉCRANS{pause_tag}", True, GOLD
         )
         subtitle = self._font_heading.render(
@@ -1413,22 +1619,22 @@ class ClickerUI:
             TEXT,
         )
         hint = self._font_body.render(
-            "Choisissez votre mode de partie ci-dessous ou activez/coupez la musique épique [M].",
+            "Choisissez votre mode ci-dessous ou réglez Musique & Effets Sonores (mute global [M]).",
             True,
             MUTED,
         )
-        self.screen.blit(title, title.get_rect(center=(hero.centerx, hero.y + 38)))
-        self.screen.blit(subtitle, subtitle.get_rect(center=(hero.centerx, hero.y + 76)))
-        self.screen.blit(hint, hint.get_rect(center=(hero.centerx, hero.y + 104)))
+        self.screen.blit(title, title.get_rect(center=(hero.centerx, hero.y + 32)))
+        self.screen.blit(subtitle, subtitle.get_rect(center=(hero.centerx, hero.y + 66)))
+        self.screen.blit(hint, hint.get_rect(center=(hero.centerx, hero.y + 94)))
 
         mouse_pos = pygame.mouse.get_pos()
 
         # Carte 1 : 1 Joueur (vs IA)
         card_w = 486
-        card_h = 420
+        card_h = 408
         left_x = WIDTH // 2 - card_w - 22
         right_x = WIDTH // 2 + 22
-        cards_y = 225
+        cards_y = 166
 
         c1_rect = pygame.Rect(left_x, cards_y, card_w, card_h)
         self._draw_panel(
@@ -1484,7 +1690,7 @@ class ClickerUI:
             f"./scripts/launch_solo.sh --device {self._device} --port {self._port} "
             f"--difficulty {self._selected_difficulty}"
         )
-        cmd_box1 = pygame.Rect(left_x + 28, cards_y + 212, card_w - 56, 98)
+        cmd_box1 = pygame.Rect(left_x + 28, cards_y + 198, card_w - 56, 98)
         pygame.draw.rect(self.screen, (16, 22, 34), cmd_box1, border_radius=10)
         pygame.draw.rect(self.screen, BORDER, cmd_box1, width=1, border_radius=10)
         self.screen.blit(
@@ -1580,6 +1786,83 @@ class ClickerUI:
             "Rejoindre / Jouer en 2 Joueurs LAN", True, (14, 18, 26)
         )
         self.screen.blit(lan_btn_s, lan_btn_s.get_rect(center=self.menu_lan_btn_rect.center))
+
+        # Panneau Paramètres Audio complets (Musique & Effets Sonores indépendants + Sliders)
+        ap = self.menu_audio_panel_rect
+        self._draw_panel(self.screen, ap, PANEL, BORDER_BRIGHT, radius=16, border_width=2)
+        audio_title = self._font_heading.render("Paramètres Audio", True, GOLD)
+        audio_sub = self._font_small.render(
+            "Contrôle en temps réel sur pygame.mixer (raccourci Mute global : [M])",
+            True,
+            MUTED,
+        )
+        self.screen.blit(audio_title, (ap.x + 28, ap.y + 16))
+        self.screen.blit(audio_sub, (ap.x + 210, ap.y + 19))
+
+        audio_rows = [
+            (
+                "Musique",
+                self._music.music_enabled,
+                self._music.music_volume,
+                self.menu_music_toggle_rect,
+                self.menu_music_vol_down_rect,
+                self.menu_music_slider_rect,
+                self.menu_music_vol_up_rect,
+                P1_BLUE,
+            ),
+            (
+                "Effets Sonores",
+                self._music.sfx_enabled,
+                self._music.sfx_volume,
+                self.menu_sfx_toggle_rect,
+                self.menu_sfx_vol_down_rect,
+                self.menu_sfx_slider_rect,
+                self.menu_sfx_vol_up_rect,
+                GOLD,
+            ),
+        ]
+        for label, is_on, vol, tog_r, dn_r, sld_r, up_r, accent in audio_rows:
+            lbl_s = self._font_body_bold.render(label, True, TEXT)
+            self.screen.blit(lbl_s, (ap.x + 28, tog_r.y + 8))
+
+            tog_col = GREEN_OK if is_on else RED_ERR
+            pygame.draw.rect(
+                self.screen,
+                CARD_HOVER if tog_r.collidepoint(mouse_pos) else CARD,
+                tog_r,
+                border_radius=8,
+            )
+            pygame.draw.rect(self.screen, tog_col, tog_r, width=2, border_radius=8)
+            tog_s = self._font_body_bold.render("ON" if is_on else "OFF", True, tog_col)
+            self.screen.blit(tog_s, tog_s.get_rect(center=tog_r.center))
+
+            for btn_r, sym in ((dn_r, "-"), (up_r, "+")):
+                pygame.draw.rect(
+                    self.screen,
+                    CARD_HOVER if btn_r.collidepoint(mouse_pos) else CARD,
+                    btn_r,
+                    border_radius=8,
+                )
+                pygame.draw.rect(self.screen, BORDER_BRIGHT, btn_r, width=1, border_radius=8)
+                sym_s = self._font_heading.render(sym, True, TEXT)
+                self.screen.blit(sym_s, sym_s.get_rect(center=btn_r.center))
+
+            pygame.draw.rect(self.screen, (16, 22, 34), sld_r, border_radius=8)
+            pygame.draw.rect(self.screen, BORDER, sld_r, width=1, border_radius=8)
+            fill_w = max(0, int(round(sld_r.w * vol)))
+            if fill_w > 0:
+                pygame.draw.rect(
+                    self.screen,
+                    accent if (is_on and not self._music.muted) else MUTED,
+                    (sld_r.x, sld_r.y, fill_w, sld_r.h),
+                    border_radius=8,
+                )
+            knob_x = sld_r.x + fill_w
+            pygame.draw.circle(self.screen, TEXT, (knob_x, sld_r.centery), 10)
+            pygame.draw.circle(self.screen, accent, (knob_x, sld_r.centery), 10, width=2)
+
+            pct_s = self._font_heading.render(f"{int(round(vol * 100))}%", True, TEXT)
+            self.screen.blit(pct_s, (up_r.right + 18, tog_r.y + 6))
 
         # Bouton Son [M] accessible en haut à droite même depuis le menu
         muted = self._music.muted

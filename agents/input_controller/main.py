@@ -277,6 +277,7 @@ if __name__ == "__main__":
     igs.output_create("action_request", igs.STRING_T, None)
     igs.output_create("reset_game", igs.IMPULSION_T, None)
     igs.output_create("game_paused", igs.BOOL_T, False)
+    igs.output_create("player_chat", igs.STRING_T, None)
 
     if auto_map:
         source_agent = f"ClickEconomyAgent_P{player_id}"
@@ -315,6 +316,8 @@ if __name__ == "__main__":
                         agent.emit_action_request(parts[1], parts[2])
                     else:
                         print("Usage: /buy <category> <item_id>")
+                elif command.startswith("/chat "):
+                    agent.emit_chat_message(command[6:])
         else:
             from ui import ClickerUI
 

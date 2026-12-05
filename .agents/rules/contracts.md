@@ -47,15 +47,28 @@ Tous les agents doivent respecter strictement ces noms de canaux, types Ingescap
 ```
 
 ### `validated_action_p1` / `validated_action_p2` (`STRING_T` — JSON)
-* **Émetteur :** `ClickEconomyAgent_P1` / `_P2`
+* **Émetteur :** `ClickEconomyAgent_P1` / `_P2`, `EnemyAIAgent`
 * **Destinataire :** `GameEngineAgent`
 * **Format :**
 ```json
 {
   "player_id": 1,
-  "category": "troop | turret | age | spell",
+  "category": "troop | turret | age | spell | building | click_upgrade",
   "item_id": "barbarian",
-  "slot": 0
+  "slot": 0,
+  "level": 2
+}
+```
+*(Note : `slot` est utilisé pour `turret`, `level` est optionnel et utilisé pour les notifications de `building` et `click_upgrade`.)*
+
+### `player_chat` (`STRING_T` — JSON)
+* **Émetteur :** `InputControllerAgent_P1` / `_P2`
+* **Destinataire :** `CentralDisplayAgent`
+* **Format :**
+```json
+{
+  "player_id": 1,
+  "message": "GG!"
 }
 ```
 
@@ -87,8 +100,41 @@ Tous les agents doivent respecter strictement ces noms de canaux, types Ingescap
   "units": [
     { "id": "u-12", "owner": 1, "type": "barbarian", "x": 0.42, "hp": 80, "max_hp": 100, "state": "moving | attacking" }
   ],
+  "active_spells": [
+    {
+      "uid": "sp-1",
+      "id": "pluie_fleches",
+      "name": "Pluie de Flèches",
+      "owner": 1,
+      "effect_type": "lane_damage",
+      "elapsed_sec": 0.8,
+      "duration_sec": 2.0,
+      "remaining_sec": 1.2,
+      "progress": 0.4,
+      "target_xs": [0.42, 0.58]
+    }
+  ],
+  "attacks": [
+    {
+      "id": "atk-4",
+      "type": "melee | ranged | turret_canon | turret_archer | turret_mortier | turret_enfer",
+      "owner": 1,
+      "source_x": 0.42,
+      "target_x": 0.55,
+      "source_air": false,
+      "target_air": false,
+      "source_uid": "u-12",
+      "turret_slot": null,
+      "unit_type": "archer",
+      "style": "arrow",
+      "aoe_radius": 0.0,
+      "elapsed_sec": 0.15,
+      "duration_sec": 0.38,
+      "progress": 0.395
+    }
+  ],
   "events": [
-    { "type": "spell | age_up | kill", "player": 1, "label": "Pluie de Flèches !" }
+    { "type": "spell | age_up | upgrade | turret | kill", "player": 1, "label": "[J1] lance : Pluie de Flèches !" }
   ]
 }
 ```

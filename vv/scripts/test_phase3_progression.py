@@ -557,7 +557,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
         children_by_uuid = {c["uuid"]: c for c in view["children"]}
         classes_by_uuid = {c["uuid"]: c for c in data["library"]["classes"]}
         self.assertEqual(len(view["children"]), 8)
-        self.assertEqual(len(view["links"]["others"]), 41)
+        self.assertEqual(len(view["links"]["others"]), 43)
         self.assertIn("EnemyAIAgent", {c["name"] for c in view["children"]})
 
         for link in view["links"]["others"]:
@@ -671,7 +671,12 @@ class TestPhase3ProgressionVV(unittest.TestCase):
         engine._units[0].x = 200.0
         engine._units[1].x = 240.0  # dans aoe_radius=85
         engine.step(0.05)
-        # Les 2 barbares (110 PV) sont détruits par un seul obus de mortier (120 dégâts AoE)
+        # 1er obus (120 dégâts AoE) sur 2 barbares (180 PV) -> 60 PV restants chacun
+        self.assertEqual(len(engine.get_world_state_dict()["units"]), 2)
+        for u in engine._units:
+            self.assertAlmostEqual(u.hp, 60.0, places=2)
+        # 2e obus après rechargement mortier -> les 2 barbares éliminés
+        engine.step(2.3)
         self.assertEqual(engine.get_world_state_dict()["units"], [])
 
     def test_req06_all_12_units_special_behaviors(self) -> None:
@@ -709,7 +714,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
         engine.on_reset_game()
         engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "chevalier"}))
         engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
-        for _ in range(300):
+        for _ in range(600):
             engine.step(0.05)
             units = engine.get_world_state_dict()["units"]
             if len(units) == 1:
@@ -729,9 +734,13 @@ class TestPhase3ProgressionVV(unittest.TestCase):
         engine._units[2].x = 550.0  # dans aoe_radius=65 de 530 et portée 175
         dragon_hp_before = engine._units[2].hp
         engine.step(0.05)
-        # Archer (65 PV) éliminé par les 74 dégâts AoE, Dragon blessé de 74 PV
+        # 1er tir (74 AoE) : Archer (105 PV -> 31 PV), Dragon blessé de 74 PV
+        self.assertAlmostEqual(engine._units[1].hp, 31.0, places=2)
+        self.assertAlmostEqual(engine._units[2].hp, dragon_hp_before - 74.0, places=2)
+        engine.step(1.1)
+        # 2e tir : Archer éliminé, il reste Archimage + Dragon
         self.assertEqual(len(engine.get_world_state_dict()["units"]), 2)
-        self.assertAlmostEqual(engine._units[1].hp, dragon_hp_before - 74.0, places=2)
+        self.assertAlmostEqual(engine._units[1].hp, dragon_hp_before - 148.0, places=2)
 
         # 4. Unité sol mêlée ne touche pas une unité is_air (Dragon)
         engine.on_reset_game()
@@ -761,29 +770,38 @@ class TestPhase3ProgressionVV(unittest.TestCase):
             MOCK_BUS.fire_timer(econ_p1)
         self.assertGreaterEqual(ctrl_p1.get_resources_state()["spell_charge"], 1.0)
 
-        # Lancer pluie_fleches sur un gobelin ennemi (70 PV, sort=60 dégâts sur 2s)
+        # Lancer pluie_fleches sur un gobelin ennemi (115 PV, sort=75 dégâts sur 2s)
         MOCK_BUS.set_active_agent("GameEngineAgent")
         engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "gobelin"}))
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
         ctrl_p1.emit_cast_spell("pluie_fleches")
         self.assertEqual(ctrl_p1.get_resources_state()["spell_charge"], 0.0)
-        self.assertEqual(len(engine.get_world_state_dict()["active_spells"]), 1)
+        active = engine.get_world_state_dict()["active_spells"]
+        self.assertEqual(len(active), 1)
+        self.assertIn("progress", active[0])
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
         for _ in range(45):  # 2.25s -> sort appliqué et expiré
             engine.step(0.05)
         self.assertEqual(engine.get_world_state_dict()["active_spells"], [])
-        self.assertLess(engine._units[0].hp, 20.0)
+        self.assertAlmostEqual(engine._units[0].hp, 40.0, places=1)
 
-        # Tester sort_foudre (450 dégâts sur 3 ennemis les plus forts) & sort_guerison
+        # Tester sort_foudre (600 dégâts sur 3 ennemis les plus forts) & sort_guerison
         engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "geant"}))
         engine._units[1].hp = 100.0
         engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "sort_foudre"}))
         engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "sort_guerison"}))
         engine.step(0.5)
-        # Gobelin (<= 20 PV) tué par foudre, géant soigné par sort_guerison
+        # Gobelin (40 PV) tué par foudre, géant soigné par sort_guerison
         self.assertFalse(any(u["owner"] == 2 for u in engine.get_world_state_dict()["units"]))
         self.assertGreater(engine._units[0].hp, 100.0)
+
+        # Tester pluie_meteores (J2 vers J1 : dégâts unités + siège HDV P1)
+        p1_hp_before = engine._bases[1].hp
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "spell", "item_id": "pluie_meteores"}))
+        for _ in range(65):
+            engine.step(0.05)
+        self.assertLess(engine._bases[1].hp, p1_hp_before)
 
     def test_req09_whiteboard_ages_turrets_and_spells(self) -> None:
         """REQ-09: Whiteboard affiche âges HDV, tourelles, sorts, chatMessage et dirty checking."""

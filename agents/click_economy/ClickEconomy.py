@@ -216,7 +216,11 @@ class ClickEconomy(metaclass=Singleton):
             return payload
 
     def _publish_validated_action(
-        self, category: str, item_id: str, slot: int | None = None
+        self,
+        category: str,
+        item_id: str,
+        slot: int | None = None,
+        level: int | None = None,
     ) -> str:
         payload_dict: dict[str, Any] = {
             "player_id": self._player_id,
@@ -225,6 +229,8 @@ class ClickEconomy(metaclass=Singleton):
         }
         if slot is not None:
             payload_dict["slot"] = slot
+        if level is not None:
+            payload_dict["level"] = int(level)
         if self._total_clicks > 0:
             payload_dict["clicks"] = self._total_clicks
         payload = json.dumps(payload_dict, ensure_ascii=False)
@@ -312,10 +318,12 @@ class ClickEconomy(metaclass=Singleton):
             )
 
         self._gold -= cost
-        self._click_upgrades[item_id] = self._click_upgrades.get(item_id, 0) + 1
+        new_level = self._click_upgrades.get(item_id, 0) + 1
+        self._click_upgrades[item_id] = new_level
         self._recalculate_income()
         self._last_error = ""
         self.publish_resources_state()
+        self._publish_validated_action("click_upgrade", item_id, level=new_level)
         return True
 
     def _handle_building(self, item_id: str) -> bool:
@@ -334,10 +342,12 @@ class ClickEconomy(metaclass=Singleton):
             )
 
         self._gold -= cost
-        self._buildings[item_id] = self._buildings.get(item_id, 0) + 1
+        new_level = self._buildings.get(item_id, 0) + 1
+        self._buildings[item_id] = new_level
         self._recalculate_income()
         self._last_error = ""
         self.publish_resources_state()
+        self._publish_validated_action("building", item_id, level=new_level)
         return True
 
     def _handle_troop(self, item_id: str) -> bool:

@@ -394,7 +394,10 @@ class TestPhase1ClickerVV(unittest.TestCase):
         ic_inputs = {io["name"] for io in classes["InputController"]["definition"]["inputs"]}
         ic_outputs = {io["name"] for io in classes["InputController"]["definition"]["outputs"]}
         self.assertEqual(ic_inputs, {"resources_state", "world_state"})
-        self.assertEqual(ic_outputs, {"click_farm", "action_request", "reset_game", "game_paused"})
+        self.assertEqual(
+            ic_outputs,
+            {"click_farm", "action_request", "reset_game", "game_paused", "player_chat"},
+        )
 
         view = data["systemViews"][0]
         agent_names = {child["name"] for child in view["children"]}
