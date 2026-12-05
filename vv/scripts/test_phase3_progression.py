@@ -557,7 +557,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
         children_by_uuid = {c["uuid"]: c for c in view["children"]}
         classes_by_uuid = {c["uuid"]: c for c in data["library"]["classes"]}
         self.assertEqual(len(view["children"]), 8)
-        self.assertEqual(len(view["links"]["others"]), 34)
+        self.assertEqual(len(view["links"]["others"]), 41)
         self.assertIn("EnemyAIAgent", {c["name"] for c in view["children"]})
 
         for link in view["links"]["others"]:

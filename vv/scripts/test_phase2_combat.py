@@ -606,7 +606,7 @@ class TestPhase2CombatVV(unittest.TestCase):
         ge_def = classes["GameEngine"]["definition"]
         self.assertEqual(
             {io["name"] for io in ge_def["inputs"]},
-            {"validated_action_p1", "validated_action_p2", "reset_game"},
+            {"validated_action_p1", "validated_action_p2", "reset_game", "game_paused"},
         )
         self.assertEqual(
             {io["name"] for io in ge_def["outputs"]},

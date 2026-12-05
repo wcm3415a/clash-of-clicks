@@ -128,6 +128,14 @@ class ClickerUI:
         self._selected_turret_slot: int | None = None
         self._seen_reset_gen: int = self._agent.reset_generation
 
+        self._prev_own_base_hp: int | None = None
+        self._prev_own_unit_hps: dict[str, int] = {}
+        self._prev_enemy_unit_ids: set[str] = set()
+        self._prev_enemy_spell_keys: set[str] = set()
+        self._prev_match_status_sfx: str = "waiting"
+        self._prev_age_sfx: int = int(self._agent.get_resources_state().get("age", 1))
+        self._world_sfx_initialized: bool = False
+
         self.minimap_rect = pygame.Rect(0, 0, 0, 0)
         self.chest_rect = pygame.Rect(0, 0, 0, 0)
         self.reset_rect = pygame.Rect(0, 0, 0, 0)
@@ -147,6 +155,8 @@ class ClickerUI:
         self.menu_solo_btn_rect = pygame.Rect(0, 0, 0, 0)
         self.menu_lan_btn_rect = pygame.Rect(0, 0, 0, 0)
         self._build_layout()
+        if self._show_menu:
+            self._agent.emit_game_paused(True)
 
     @property
     def show_menu(self) -> bool:
@@ -163,6 +173,10 @@ class ClickerUI:
     @property
     def is_muted(self) -> bool:
         return self._music.muted
+
+    @property
+    def sfx_history(self) -> list[str]:
+        return self._music.sfx_history
 
     def _build_layout(self) -> None:
         self.mute_rect = pygame.Rect(WIDTH - 314, 21, 96, 38)
@@ -273,6 +287,13 @@ class ClickerUI:
         self._selected_troop_age = 1
         self._last_known_age = 1
         self._selected_turret_slot = None
+        self._prev_own_base_hp = None
+        self._prev_own_unit_hps.clear()
+        self._prev_enemy_unit_ids.clear()
+        self._prev_enemy_spell_keys.clear()
+        self._prev_match_status_sfx = "waiting"
+        self._prev_age_sfx = 1
+        self._world_sfx_initialized = False
         self._rebuild_troop_buttons(1)
 
     def _sync_age_selection(self, state: dict[str, Any]) -> None:
@@ -314,14 +335,19 @@ class ClickerUI:
             for d_rect, diff in self.menu_difficulty_buttons:
                 if d_rect.collidepoint(pos):
                     self._selected_difficulty = diff
+                    self._music.play_sfx("click")
                     return f"menu:difficulty:{diff}"
             if self.menu_solo_btn_rect.collidepoint(pos):
                 self._selected_mode = "solo"
                 self._show_menu = False
+                self._agent.emit_game_paused(False)
+                self._music.play_sfx("buy")
                 return f"menu:start_solo:{self._selected_difficulty}"
             if self.menu_lan_btn_rect.collidepoint(pos):
                 self._selected_mode = "lan"
                 self._show_menu = False
+                self._agent.emit_game_paused(False)
+                self._music.play_sfx("buy")
                 return "menu:start_lan"
             return None
 
@@ -333,21 +359,26 @@ class ClickerUI:
             self._agent.emit_reset_game()
             self._seen_reset_gen = self._agent.reset_generation
             self._reset_ui_state()
+            self._music.play_sfx("click")
             return "reset_game"
 
         if self.menu_btn_rect.collidepoint(pos):
             self._show_menu = True
+            self._agent.emit_game_paused(True)
+            self._music.play_sfx("click")
             return "open_menu"
 
         if self.chest_rect.collidepoint(pos):
             self._agent.emit_click_farm()
             self._trigger_click_feedback(pos)
+            self._music.play_sfx("click")
             return "click_farm"
 
         if self.reset_rect.collidepoint(pos):
             self._agent.emit_reset_game()
             self._seen_reset_gen = self._agent.reset_generation
             self._reset_ui_state()
+            self._music.play_sfx("click")
             return "reset_game"
 
         if self.age_upgrade_rect.collidepoint(pos):
@@ -357,22 +388,27 @@ class ClickerUI:
 
         if self.spell_rect.collidepoint(pos):
             res = self._agent.emit_cast_spell()
+            if res:
+                self._music.play_sfx("spell")
             return f"spell:{res['item_id']}" if res else None
 
         for tab_rect, age_lvl in self.troop_age_tabs:
             if tab_rect.collidepoint(pos):
                 if self.select_troop_age(age_lvl):
+                    self._music.play_sfx("click")
                     return f"tab_age:{age_lvl}"
                 return None
 
         for rect, category, item_id in self.troop_buttons:
             if rect.collidepoint(pos):
                 self._agent.emit_action_request(category, item_id)
+                self._music.play_sfx("buy")
                 return f"{category}:{item_id}"
 
         for rect, category, item_id in self.shop_buttons:
             if rect.collidepoint(pos):
                 self._agent.emit_action_request(category, item_id)
+                self._music.play_sfx("buy")
                 return f"{category}:{item_id}"
 
         turrets = list(state.get("turrets", [""]))
@@ -380,8 +416,10 @@ class ClickerUI:
             if s_rect.collidepoint(pos) and slot_idx < len(turrets):
                 if turrets[slot_idx]:
                     self._agent.emit_sell_turret(slot_idx)
+                    self._music.play_sfx("buy")
                     return f"turret:sell:{slot_idx}"
                 self._selected_turret_slot = slot_idx
+                self._music.play_sfx("click")
                 return f"turret:select:{slot_idx}"
 
         for b_rect, turret_id in self.turret_buy_buttons:
@@ -393,6 +431,7 @@ class ClickerUI:
                     target_slot = None
                 self._agent.emit_buy_turret(turret_id, slot=target_slot)
                 self._selected_turret_slot = None
+                self._music.play_sfx("buy")
                 return f"turret:{turret_id}"
 
         return None
@@ -410,11 +449,15 @@ class ClickerUI:
                 elif self._show_menu:
                     if event.key in (pygame.K_RETURN, pygame.K_SPACE):
                         self._show_menu = False
+                        self._agent.emit_game_paused(False)
+                        self._music.play_sfx("buy")
                 elif event.key == pygame.K_SPACE:
                     self._agent.emit_click_farm()
                     self._trigger_click_feedback(self.chest_rect.center)
+                    self._music.play_sfx("click")
                 elif event.key == pygame.K_s:
-                    self._agent.emit_cast_spell()
+                    if self._agent.emit_cast_spell():
+                        self._music.play_sfx("spell")
                 elif event.key == pygame.K_u:
                     self._agent.emit_upgrade_age()
                 elif (
@@ -424,19 +467,95 @@ class ClickerUI:
                     self._agent.emit_reset_game()
                     self._seen_reset_gen = self._agent.reset_generation
                     self._reset_ui_state()
+                    self._music.play_sfx("click")
                 elif event.key in troop_hotkeys:
                     idx = troop_hotkeys.index(event.key)
                     if idx < len(self.troop_buttons):
                         _, category, item_id = self.troop_buttons[idx]
                         self._agent.emit_action_request(category, item_id)
+                        self._music.play_sfx("buy")
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 self._last_click_pos = event.pos
                 self.handle_click(event.pos)
 
+    def _poll_audio_events(self, state: dict[str, Any], world: dict[str, Any]) -> None:
+        current_age = int(state.get("age", 1))
+        if current_age > self._prev_age_sfx:
+            self._music.play_sfx("age_up")
+        self._prev_age_sfx = current_age
+
+        if not world:
+            return
+
+        pid = self._agent.player_id
+        pkey = f"p{pid}"
+        enemy_id = 2 if pid == 1 else 1
+        bases = world.get("bases", {})
+        own_base = bases.get(pkey, {}) if isinstance(bases, dict) else {}
+        own_base_hp = int(own_base.get("hp", 0)) if isinstance(own_base, dict) else 0
+
+        units = [u for u in world.get("units", []) if isinstance(u, dict)]
+        own_unit_hps = {
+            str(u["id"]): int(u.get("hp", 0))
+            for u in units
+            if int(u.get("owner", 0)) == pid and "id" in u
+        }
+        enemy_unit_ids = {
+            str(u["id"])
+            for u in units
+            if int(u.get("owner", 0)) == enemy_id and "id" in u
+        }
+        enemy_spell_keys = {
+            f"{sp.get('owner')}:{sp.get('id')}"
+            for sp in world.get("active_spells", [])
+            if isinstance(sp, dict) and int(sp.get("owner", 0)) == enemy_id
+        }
+        status = str(world.get("match_status", "waiting"))
+
+        if not self._world_sfx_initialized:
+            self._world_sfx_initialized = True
+            self._prev_own_base_hp = own_base_hp
+            self._prev_own_unit_hps = own_unit_hps
+            self._prev_enemy_unit_ids = enemy_unit_ids
+            self._prev_enemy_spell_keys = enemy_spell_keys
+            self._prev_match_status_sfx = status
+            return
+
+        # 1. Dégâts subis par notre HDV ou nos unités
+        took_damage = False
+        if self._prev_own_base_hp is not None and own_base_hp < self._prev_own_base_hp:
+            took_damage = True
+        else:
+            for uid, prev_hp in self._prev_own_unit_hps.items():
+                if uid in own_unit_hps and own_unit_hps[uid] < prev_hp:
+                    took_damage = True
+                    break
+        if took_damage:
+            self._music.play_sfx("damage_taken")
+
+        # 2. Déploiement ennemi (nouvelle unité ou nouveau sort adverse)
+        if (enemy_unit_ids - self._prev_enemy_unit_ids) or (
+            enemy_spell_keys - self._prev_enemy_spell_keys
+        ):
+            self._music.play_sfx("enemy_deploy")
+
+        # 3. Fin de partie (victoire / défaite)
+        if status in ("p1_win", "p2_win") and self._prev_match_status_sfx != status:
+            winner = 1 if status == "p1_win" else 2
+            self._music.play_sfx("victory" if winner == pid else "defeat")
+
+        self._prev_own_base_hp = own_base_hp
+        self._prev_own_unit_hps = own_unit_hps
+        self._prev_enemy_unit_ids = enemy_unit_ids
+        self._prev_enemy_spell_keys = enemy_spell_keys
+        self._prev_match_status_sfx = status
+
     def update(self, dt: float) -> None:
         self._anim_time += dt
         state = self._agent.get_resources_state()
+        world = self._agent.get_world_state()
         self._sync_age_selection(state)
+        self._poll_audio_events(state, world)
 
         if self._chest_pulse > 0.0:
             self._chest_pulse = max(0.0, self._chest_pulse - dt * 5.0)
@@ -1283,8 +1402,10 @@ class ClickerUI:
         hero = pygame.Rect(WIDTH // 2 - 490, 56, 980, 130)
         self._draw_panel(self.screen, hero, PANEL, GOLD_DARK, radius=16, border_width=2)
 
+        world_status = str(self._agent.get_world_state().get("match_status", "waiting"))
+        pause_tag = " [EN PAUSE]" if world_status == "running" else ""
         title = pygame.font.SysFont("sans", 34, bold=True).render(
-            "CLASH OF CLICKS — ARÈNE MULTI-ÉCRANS", True, GOLD
+            f"CLASH OF CLICKS — ARÈNE MULTI-ÉCRANS{pause_tag}", True, GOLD
         )
         subtitle = self._font_heading.render(
             f"Poste Joueur {self._agent.player_id} | Architecture Ingescape (port {self._port}, interface {self._device})",
