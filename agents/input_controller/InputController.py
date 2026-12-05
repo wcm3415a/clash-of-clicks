@@ -69,10 +69,15 @@ class InputController(metaclass=Singleton):
         self._farm_buildings_by_id: dict[str, dict[str, Any]] = {
             item["id"]: item for item in self._farm_buildings_list
         }
+        self._units_list: list[dict[str, Any]] = list(self._config.get("units", []))
+        self._units_by_id: dict[str, dict[str, Any]] = {
+            item["id"]: item for item in self._units_list
+        }
 
         self._request_seq: int = 0
         self._total_clicks: int = 0
         self._economy_connected: bool = False
+        self._engine_connected: bool = False
         self._has_synced: bool = False
 
         self._resources_state: dict[str, Any] = {
@@ -110,6 +115,11 @@ class InputController(metaclass=Singleton):
             return self._economy_connected
 
     @property
+    def engine_connected(self) -> bool:
+        with self._lock:
+            return self._engine_connected
+
+    @property
     def has_synced(self) -> bool:
         with self._lock:
             return self._has_synced
@@ -121,6 +131,17 @@ class InputController(metaclass=Singleton):
     @property
     def farm_buildings_config(self) -> list[dict[str, Any]]:
         return list(self._farm_buildings_list)
+
+    @property
+    def units_config(self) -> list[dict[str, Any]]:
+        return list(self._units_list)
+
+    @property
+    def age1_units_config(self) -> list[dict[str, Any]]:
+        return [u for u in self._units_list if int(u.get("age_required", 1)) == 1]
+
+    def get_unit_config(self, unit_id: str) -> dict[str, Any] | None:
+        return self._units_by_id.get(unit_id)
 
     # --- Output emitters ---
     def emit_click_farm(self) -> None:
@@ -182,17 +203,23 @@ class InputController(metaclass=Singleton):
 
         with self._lock:
             self._world_state = data
+            self._engine_connected = True
         return True
 
     def on_agent_event(self, event: int, name: str) -> None:
         expected_economy = f"ClickEconomyAgent_P{self._player_id}"
-        if name != expected_economy:
-            return
-        with self._lock:
-            if event == igs.AGENT_KNOWS_US:
-                self._economy_connected = True
-            elif event == igs.AGENT_EXITED:
-                self._economy_connected = False
+        if name == expected_economy:
+            with self._lock:
+                if event == igs.AGENT_KNOWS_US:
+                    self._economy_connected = True
+                elif event == igs.AGENT_EXITED:
+                    self._economy_connected = False
+        elif name == "GameEngineAgent":
+            with self._lock:
+                if event == igs.AGENT_KNOWS_US:
+                    self._engine_connected = True
+                elif event == igs.AGENT_EXITED:
+                    self._engine_connected = False
 
     def timer_timeout(self) -> None:
         # Heartbeat interne léger pour maintenance future
@@ -210,7 +237,22 @@ class InputController(metaclass=Singleton):
 
     def get_world_state(self) -> dict[str, Any]:
         with self._lock:
-            return dict(self._world_state)
+            ws = dict(self._world_state)
+            if "bases" in self._world_state and isinstance(
+                self._world_state["bases"], dict
+            ):
+                ws["bases"] = {
+                    k: dict(v) if isinstance(v, dict) else v
+                    for k, v in self._world_state["bases"].items()
+                }
+            if "units" in self._world_state and isinstance(
+                self._world_state["units"], list
+            ):
+                ws["units"] = [
+                    dict(u) if isinstance(u, dict) else u
+                    for u in self._world_state["units"]
+                ]
+            return ws
 
     def get_item_level(self, category: str, item_id: str) -> int:
         with self._lock:
@@ -241,6 +283,9 @@ class InputController(metaclass=Singleton):
                         * (self._building_growth_factor**level)
                     )
                 )
+            if category == "troop":
+                cfg = self._units_by_id[item_id]
+                return int(cfg["cost"])
             raise KeyError(f"Unknown category: {category}")
 
     def get_age_name(self, age_level: int) -> str:

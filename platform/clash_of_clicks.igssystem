@@ -78,6 +78,617 @@
         "plugin": "ingescape_class",
         "uuid": "1c0c0002-0002-4000-8000-000000000002",
         "version": "1.0.0"
+      },
+      {
+        "className": "GameEngine",
+        "color": 15158332,
+        "definition": {
+          "inputs": [
+            {
+              "name": "validated_action_p1",
+              "type": "STRING"
+            },
+            {
+              "name": "validated_action_p2",
+              "type": "STRING"
+            },
+            {
+              "name": "reset_game",
+              "type": "IMPULSION"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "world_state",
+              "type": "STRING"
+            },
+            {
+              "name": "kill_reward_p1",
+              "type": "STRING"
+            },
+            {
+              "name": "kill_reward_p2",
+              "type": "STRING"
+            }
+          ],
+          "services": []
+        },
+        "description": "Moteur temps réel 1D (spawn, déplacements, collisions, combats, PV HDV, récompenses).",
+        "icon": -1,
+        "package": "",
+        "plugin": "ingescape_class",
+        "uuid": "6a3e0003-0003-4000-8000-000000000003",
+        "version": "1.0.0"
+      },
+      {
+        "className": "CentralDisplay",
+        "color": 3066993,
+        "definition": {
+          "inputs": [
+            {
+              "name": "world_state",
+              "type": "STRING"
+            },
+            {
+              "name": "reset_game",
+              "type": "IMPULSION"
+            },
+            {
+              "name": "whiteboardWidth",
+              "type": "INTEGER"
+            },
+            {
+              "name": "whiteboardHeight",
+              "type": "INTEGER"
+            },
+            {
+              "name": "lastAction",
+              "type": "STRING"
+            },
+            {
+              "name": "ui_error",
+              "type": "STRING"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "title",
+              "type": "STRING"
+            },
+            {
+              "name": "backgroundColor",
+              "type": "STRING"
+            },
+            {
+              "name": "chatMessage",
+              "type": "STRING"
+            },
+            {
+              "name": "labelsVisible",
+              "type": "BOOL"
+            },
+            {
+              "name": "clear",
+              "type": "IMPULSION"
+            }
+          ],
+          "services": [
+            {
+              "arguments": [
+                {
+                  "name": "elementId",
+                  "type": "INTEGER"
+                }
+              ],
+              "name": "elementCreated"
+            },
+            {
+              "arguments": [
+                {
+                  "name": "succeeded",
+                  "type": "BOOL"
+                }
+              ],
+              "name": "actionResult"
+            },
+            {
+              "arguments": [
+                {
+                  "name": "width",
+                  "type": "INTEGER"
+                },
+                {
+                  "name": "height",
+                  "type": "INTEGER"
+                }
+              ],
+              "name": "getWhiteboardSizeResult"
+            }
+          ]
+        },
+        "description": "Pilote du Whiteboard natif Ingescape (Moniteur 3) avec dirty checking à 15 FPS.",
+        "icon": -1,
+        "package": "",
+        "plugin": "ingescape_class",
+        "uuid": "ce4d0004-0004-4000-8000-000000000004",
+        "version": "1.0.0"
+      },
+      {
+        "className": "Whiteboard",
+        "color": 0,
+        "definition": {
+          "inputs": [
+            {
+              "name": "title",
+              "type": "STRING"
+            },
+            {
+              "name": "backgroundColor",
+              "type": "STRING"
+            },
+            {
+              "name": "chatMessage",
+              "type": "STRING"
+            },
+            {
+              "name": "clear",
+              "type": "IMPULSION"
+            },
+            {
+              "name": "ui_command",
+              "type": "STRING"
+            },
+            {
+              "name": "labelsVisible",
+              "type": "BOOL"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "windowWidth",
+              "type": "INTEGER"
+            },
+            {
+              "name": "windowHeight",
+              "type": "INTEGER"
+            },
+            {
+              "name": "whiteboardWidth",
+              "type": "INTEGER"
+            },
+            {
+              "name": "whiteboardHeight",
+              "type": "INTEGER"
+            },
+            {
+              "name": "lastChatMessage",
+              "type": "STRING"
+            },
+            {
+              "name": "lastAction",
+              "type": "STRING"
+            },
+            {
+              "name": "ui_error",
+              "type": "STRING"
+            },
+            {
+              "name": "click",
+              "type": "STRING"
+            }
+          ],
+          "services": [
+            {
+              "arguments": [
+                {
+                  "name": "title",
+                  "type": "STRING"
+                }
+              ],
+              "name": "setTitle"
+            },
+            {
+              "arguments": [
+                {
+                  "name": "color",
+                  "type": "STRING"
+                }
+              ],
+              "name": "setBackgroundColor"
+            },
+            {
+              "name": "getWindowSize",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "width",
+                      "type": "INTEGER"
+                    },
+                    {
+                      "name": "height",
+                      "type": "INTEGER"
+                    }
+                  ],
+                  "name": "getWindowSizeResult"
+                }
+              ]
+            },
+            {
+              "name": "getWhiteboardSize",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "width",
+                      "type": "INTEGER"
+                    },
+                    {
+                      "name": "height",
+                      "type": "INTEGER"
+                    }
+                  ],
+                  "name": "getWhiteboardSizeResult"
+                }
+              ]
+            },
+            {
+              "arguments": [
+                {
+                  "name": "message",
+                  "type": "STRING"
+                }
+              ],
+              "name": "chat"
+            },
+            {
+              "arguments": [
+                {
+                  "name": "name",
+                  "type": "STRING"
+                },
+                {
+                  "name": "message",
+                  "type": "STRING"
+                }
+              ],
+              "name": "chatAs"
+            },
+            {
+              "name": "snapshot",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "base64Png",
+                      "type": "DATA"
+                    }
+                  ],
+                  "name": "snapshotResult"
+                }
+              ]
+            },
+            {
+              "name": "clear"
+            },
+            {
+              "arguments": [
+                {
+                  "name": "type",
+                  "type": "STRING"
+                },
+                {
+                  "name": "x",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "y",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "width",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "height",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "fill",
+                  "type": "STRING"
+                },
+                {
+                  "name": "stroke",
+                  "type": "STRING"
+                },
+                {
+                  "name": "strokeWidth",
+                  "type": "DOUBLE"
+                }
+              ],
+              "name": "addShape",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "elementId",
+                      "type": "INTEGER"
+                    }
+                  ],
+                  "name": "elementCreated"
+                }
+              ]
+            },
+            {
+              "arguments": [
+                {
+                  "name": "text",
+                  "type": "STRING"
+                },
+                {
+                  "name": "x",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "y",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "color",
+                  "type": "STRING"
+                }
+              ],
+              "name": "addText",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "elementId",
+                      "type": "INTEGER"
+                    }
+                  ],
+                  "name": "elementCreated"
+                }
+              ]
+            },
+            {
+              "arguments": [
+                {
+                  "name": "base64",
+                  "type": "DATA"
+                },
+                {
+                  "name": "x",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "y",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "width",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "height",
+                  "type": "DOUBLE"
+                }
+              ],
+              "name": "addImage",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "elementId",
+                      "type": "INTEGER"
+                    }
+                  ],
+                  "name": "elementCreated"
+                }
+              ]
+            },
+            {
+              "arguments": [
+                {
+                  "name": "url",
+                  "type": "STRING"
+                },
+                {
+                  "name": "x",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "y",
+                  "type": "DOUBLE"
+                }
+              ],
+              "name": "addImageFromUrl",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "elementId",
+                      "type": "INTEGER"
+                    }
+                  ],
+                  "name": "elementCreated"
+                }
+              ]
+            },
+            {
+              "arguments": [
+                {
+                  "name": "elementId",
+                  "type": "INTEGER"
+                }
+              ],
+              "name": "remove",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "succeeded",
+                      "type": "BOOL"
+                    }
+                  ],
+                  "name": "actionResult"
+                }
+              ]
+            },
+            {
+              "arguments": [
+                {
+                  "name": "elementId",
+                  "type": "INTEGER"
+                },
+                {
+                  "name": "dx",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "dy",
+                  "type": "DOUBLE"
+                }
+              ],
+              "name": "translate",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "succeeded",
+                      "type": "BOOL"
+                    }
+                  ],
+                  "name": "actionResult"
+                }
+              ]
+            },
+            {
+              "arguments": [
+                {
+                  "name": "elementId",
+                  "type": "INTEGER"
+                },
+                {
+                  "name": "x",
+                  "type": "DOUBLE"
+                },
+                {
+                  "name": "y",
+                  "type": "DOUBLE"
+                }
+              ],
+              "name": "moveTo",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "succeeded",
+                      "type": "BOOL"
+                    }
+                  ],
+                  "name": "actionResult"
+                }
+              ]
+            },
+            {
+              "arguments": [
+                {
+                  "name": "elementId",
+                  "type": "INTEGER"
+                },
+                {
+                  "name": "property",
+                  "type": "STRING"
+                },
+                {
+                  "name": "value",
+                  "type": "STRING"
+                }
+              ],
+              "name": "setStringProperty",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "succeeded",
+                      "type": "BOOL"
+                    }
+                  ],
+                  "name": "actionResult"
+                }
+              ]
+            },
+            {
+              "arguments": [
+                {
+                  "name": "elementId",
+                  "type": "INTEGER"
+                },
+                {
+                  "name": "property",
+                  "type": "STRING"
+                },
+                {
+                  "name": "value",
+                  "type": "DOUBLE"
+                }
+              ],
+              "name": "setDoubleProperty",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "succeeded",
+                      "type": "BOOL"
+                    }
+                  ],
+                  "name": "actionResult"
+                }
+              ]
+            },
+            {
+              "name": "getElementIds",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "jsonArray",
+                      "type": "STRING"
+                    }
+                  ],
+                  "name": "elementIds"
+                }
+              ]
+            },
+            {
+              "name": "getElements",
+              "replies": [
+                {
+                  "arguments": [
+                    {
+                      "name": "jsonArray",
+                      "type": "STRING"
+                    }
+                  ],
+                  "name": "elements"
+                }
+              ]
+            },
+            {
+              "name": "showLabels"
+            },
+            {
+              "name": "hideLabels"
+            }
+          ]
+        },
+        "description": "Whiteboard natif d'Ingescape pour l'écran central (Moniteur 3).",
+        "icon": -1,
+        "package": "",
+        "plugin": "ingescape_class",
+        "uuid": "118ec52d-5aba-5ee0-baa7-ae34d567f092",
+        "version": ""
       }
     ],
     "snippets": []
@@ -124,7 +735,7 @@
           "uuid": "a2000002-0002-4000-8000-000000000002",
           "width": 250,
           "x": 80,
-          "y": 400,
+          "y": 420,
           "z": 1.0
         },
         {
@@ -138,7 +749,49 @@
           "uuid": "e2000002-0002-4000-8000-000000000002",
           "width": 250,
           "x": 450,
-          "y": 400,
+          "y": 420,
+          "z": 1.0
+        },
+        {
+          "agent": {
+            "instances": []
+          },
+          "class": "6a3e0003-0003-4000-8000-000000000003",
+          "height": 220,
+          "name": "GameEngineAgent",
+          "simulationTime": 0,
+          "uuid": "6e000003-0003-4000-8000-000000000003",
+          "width": 260,
+          "x": 820,
+          "y": 260,
+          "z": 1.0
+        },
+        {
+          "agent": {
+            "instances": []
+          },
+          "class": "ce4d0004-0004-4000-8000-000000000004",
+          "height": 250,
+          "name": "CentralDisplayAgent",
+          "simulationTime": 0,
+          "uuid": "cd000004-0004-4000-8000-000000000004",
+          "width": 270,
+          "x": 1180,
+          "y": 250,
+          "z": 1.0
+        },
+        {
+          "agent": {
+            "instances": []
+          },
+          "class": "118ec52d-5aba-5ee0-baa7-ae34d567f092",
+          "height": 254,
+          "name": "Whiteboard",
+          "simulationTime": 0,
+          "uuid": "008143c2-5824-48d7-9bb9-625658feb192",
+          "width": 252,
+          "x": 1540,
+          "y": 250,
           "z": 1.0
         }
       ],
@@ -237,6 +890,270 @@
             "source": "e2000002-0002-4000-8000-000000000002",
             "sourceIO": {
               "name": "resources_state",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "6e000003-0003-4000-8000-000000000003",
+            "destinationIO": {
+              "name": "validated_action_p1",
+              "type": "INPUT"
+            },
+            "source": "e1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "validated_action",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "6e000003-0003-4000-8000-000000000003",
+            "destinationIO": {
+              "name": "validated_action_p2",
+              "type": "INPUT"
+            },
+            "source": "e2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "validated_action",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e1000001-0001-4000-8000-000000000001",
+            "destinationIO": {
+              "name": "kill_reward",
+              "type": "INPUT"
+            },
+            "source": "6e000003-0003-4000-8000-000000000003",
+            "sourceIO": {
+              "name": "kill_reward_p1",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e2000002-0002-4000-8000-000000000002",
+            "destinationIO": {
+              "name": "kill_reward",
+              "type": "INPUT"
+            },
+            "source": "6e000003-0003-4000-8000-000000000003",
+            "sourceIO": {
+              "name": "kill_reward_p2",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "a1000001-0001-4000-8000-000000000001",
+            "destinationIO": {
+              "name": "world_state",
+              "type": "INPUT"
+            },
+            "source": "6e000003-0003-4000-8000-000000000003",
+            "sourceIO": {
+              "name": "world_state",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "a2000002-0002-4000-8000-000000000002",
+            "destinationIO": {
+              "name": "world_state",
+              "type": "INPUT"
+            },
+            "source": "6e000003-0003-4000-8000-000000000003",
+            "sourceIO": {
+              "name": "world_state",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "cd000004-0004-4000-8000-000000000004",
+            "destinationIO": {
+              "name": "world_state",
+              "type": "INPUT"
+            },
+            "source": "6e000003-0003-4000-8000-000000000003",
+            "sourceIO": {
+              "name": "world_state",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "6e000003-0003-4000-8000-000000000003",
+            "destinationIO": {
+              "name": "reset_game",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "reset_game",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "6e000003-0003-4000-8000-000000000003",
+            "destinationIO": {
+              "name": "reset_game",
+              "type": "INPUT"
+            },
+            "source": "a2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "reset_game",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "cd000004-0004-4000-8000-000000000004",
+            "destinationIO": {
+              "name": "reset_game",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "reset_game",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "cd000004-0004-4000-8000-000000000004",
+            "destinationIO": {
+              "name": "reset_game",
+              "type": "INPUT"
+            },
+            "source": "a2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "reset_game",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e2000002-0002-4000-8000-000000000002",
+            "destinationIO": {
+              "name": "reset_game",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "reset_game",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e1000001-0001-4000-8000-000000000001",
+            "destinationIO": {
+              "name": "reset_game",
+              "type": "INPUT"
+            },
+            "source": "a2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "reset_game",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "008143c2-5824-48d7-9bb9-625658feb192",
+            "destinationIO": {
+              "name": "title",
+              "type": "INPUT"
+            },
+            "source": "cd000004-0004-4000-8000-000000000004",
+            "sourceIO": {
+              "name": "title",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "008143c2-5824-48d7-9bb9-625658feb192",
+            "destinationIO": {
+              "name": "backgroundColor",
+              "type": "INPUT"
+            },
+            "source": "cd000004-0004-4000-8000-000000000004",
+            "sourceIO": {
+              "name": "backgroundColor",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "008143c2-5824-48d7-9bb9-625658feb192",
+            "destinationIO": {
+              "name": "chatMessage",
+              "type": "INPUT"
+            },
+            "source": "cd000004-0004-4000-8000-000000000004",
+            "sourceIO": {
+              "name": "chatMessage",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "008143c2-5824-48d7-9bb9-625658feb192",
+            "destinationIO": {
+              "name": "labelsVisible",
+              "type": "INPUT"
+            },
+            "source": "cd000004-0004-4000-8000-000000000004",
+            "sourceIO": {
+              "name": "labelsVisible",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "008143c2-5824-48d7-9bb9-625658feb192",
+            "destinationIO": {
+              "name": "clear",
+              "type": "INPUT"
+            },
+            "source": "cd000004-0004-4000-8000-000000000004",
+            "sourceIO": {
+              "name": "clear",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "cd000004-0004-4000-8000-000000000004",
+            "destinationIO": {
+              "name": "whiteboardWidth",
+              "type": "INPUT"
+            },
+            "source": "008143c2-5824-48d7-9bb9-625658feb192",
+            "sourceIO": {
+              "name": "whiteboardWidth",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "cd000004-0004-4000-8000-000000000004",
+            "destinationIO": {
+              "name": "whiteboardHeight",
+              "type": "INPUT"
+            },
+            "source": "008143c2-5824-48d7-9bb9-625658feb192",
+            "sourceIO": {
+              "name": "whiteboardHeight",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "cd000004-0004-4000-8000-000000000004",
+            "destinationIO": {
+              "name": "lastAction",
+              "type": "INPUT"
+            },
+            "source": "008143c2-5824-48d7-9bb9-625658feb192",
+            "sourceIO": {
+              "name": "lastAction",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "cd000004-0004-4000-8000-000000000004",
+            "destinationIO": {
+              "name": "ui_error",
+              "type": "INPUT"
+            },
+            "source": "008143c2-5824-48d7-9bb9-625658feb192",
+            "sourceIO": {
+              "name": "ui_error",
               "type": "OUTPUT"
             }
           }
