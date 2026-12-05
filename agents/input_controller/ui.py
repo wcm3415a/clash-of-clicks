@@ -1,0 +1,444 @@
+#!/usr/bin/env -P /usr/bin:/usr/local/bin python3 -B
+# coding: utf-8
+
+#
+#  ui.py
+#  InputController
+#  Clash of Clicks — Phase 1 (Interface Joueur Pygame)
+#
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import pygame
+
+if TYPE_CHECKING:
+    from InputController import InputController
+
+WIDTH = 1100
+HEIGHT = 700
+FPS = 60
+
+# Palette sombre thème Clash / Or
+BG = (22, 26, 36)
+PANEL = (32, 38, 52)
+CARD = (42, 49, 68)
+CARD_HOVER = (54, 63, 86)
+BORDER = (72, 82, 108)
+GOLD = (245, 196, 66)
+GOLD_DARK = (176, 126, 28)
+WOOD = (128, 76, 38)
+WOOD_LIGHT = (158, 98, 52)
+BLUE_XP = (79, 172, 254)
+GREEN_OK = (67, 181, 129)
+AMBER_WAIT = (245, 166, 35)
+RED_ERR = (235, 87, 87)
+LOCKED = (62, 68, 84)
+TEXT = (240, 244, 252)
+MUTED = (160, 170, 190)
+
+
+@dataclass
+class FloatingText:
+    text: str
+    x: float
+    y: float
+    ttl: float = 0.85
+    vy: float = -48.0
+
+
+def _fmt_number(value: float | int) -> str:
+    if isinstance(value, int) or abs(float(value) - round(float(value))) < 1e-6:
+        return f"{int(round(float(value))):,}".replace(",", " ")
+    return f"{float(value):.1f}"
+
+
+class ClickerUI:
+    """Interface Pygame du poste joueur (Coffre d'Or cliquable + Boutique)."""
+
+    def __init__(self, agent: InputController) -> None:
+        self._agent = agent
+        pygame.init()
+        pygame.font.init()
+
+        self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
+        pygame.display.set_caption(
+            f"Clash of Clicks — Poste Joueur {self._agent.player_id}"
+        )
+        self.clock = pygame.time.Clock()
+        self.running = True
+
+        self._font_title = pygame.font.SysFont("sans", 24, bold=True)
+        self._font_heading = pygame.font.SysFont("sans", 19, bold=True)
+        self._font_body = pygame.font.SysFont("sans", 16)
+        self._font_small = pygame.font.SysFont("sans", 14)
+        self._font_big_stat = pygame.font.SysFont("sans", 26, bold=True)
+
+        self._chest_pulse = 0.0
+        self._particles: list[FloatingText] = []
+        self._last_click_pos: tuple[int, int] = (205, 300)
+
+        self.chest_rect = pygame.Rect(0, 0, 0, 0)
+        self.reset_rect = pygame.Rect(0, 0, 0, 0)
+        self.shop_buttons: list[tuple[pygame.Rect, str, str]] = []
+        self._build_layout()
+
+    def _build_layout(self) -> None:
+        # Bouton Reset dans le bandeau supérieur
+        self.reset_rect = pygame.Rect(WIDTH - 125, 22, 100, 38)
+
+        # Coffre d'Or dans la colonne gauche (x: 25..385)
+        self.chest_rect = pygame.Rect(85, 200, 240, 190)
+
+        # Grille boutique dans la colonne droite (x: 410..1075)
+        self.shop_buttons.clear()
+        col_x = 425
+        card_w = 305
+        card_h = 84
+        gap_x = 16
+        gap_y = 12
+
+        # 1. Améliorations de clic (2x2)
+        upgrade_y_start = 148
+        for idx, cfg in enumerate(self._agent.click_upgrades_config):
+            col = idx % 2
+            row = idx // 2
+            rect = pygame.Rect(
+                col_x + col * (card_w + gap_x),
+                upgrade_y_start + row * (card_h + gap_y),
+                card_w,
+                card_h,
+            )
+            self.shop_buttons.append((rect, "click_upgrade", str(cfg["id"])))
+
+        # 2. Bâtiments de farm passif (2x3)
+        building_y_start = 382
+        for idx, cfg in enumerate(self._agent.farm_buildings_config):
+            col = idx % 2
+            row = idx // 2
+            rect = pygame.Rect(
+                col_x + col * (card_w + gap_x),
+                building_y_start + row * (card_h + gap_y),
+                card_w,
+                card_h,
+            )
+            self.shop_buttons.append((rect, "building", str(cfg["id"])))
+
+    def _trigger_click_feedback(self, pos: tuple[int, int] | None = None) -> None:
+        state = self._agent.get_resources_state()
+        gpc = state.get("gold_per_click", 1)
+        px, py = pos if pos is not None else self.chest_rect.center
+        self._chest_pulse = 1.0
+        self._particles.append(
+            FloatingText(text=f"+{gpc} Or", x=float(px), y=float(py - 18))
+        )
+
+    def handle_click(self, pos: tuple[int, int]) -> str | None:
+        if self.chest_rect.collidepoint(pos):
+            self._agent.emit_click_farm()
+            self._trigger_click_feedback(pos)
+            return "click_farm"
+
+        if self.reset_rect.collidepoint(pos):
+            self._agent.emit_reset_game()
+            self._particles.clear()
+            return "reset_game"
+
+        for rect, category, item_id in self.shop_buttons:
+            if rect.collidepoint(pos):
+                self._agent.emit_action_request(category, item_id)
+                return f"{category}:{item_id}"
+
+        return None
+
+    def process_events(self) -> None:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                self.running = False
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    self.running = False
+                elif event.key == pygame.K_SPACE:
+                    self._agent.emit_click_farm()
+                    self._trigger_click_feedback(self.chest_rect.center)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                self._last_click_pos = event.pos
+                self.handle_click(event.pos)
+
+    def update(self, dt: float) -> None:
+        if self._chest_pulse > 0.0:
+            self._chest_pulse = max(0.0, self._chest_pulse - dt * 5.0)
+
+        alive: list[FloatingText] = []
+        for p in self._particles:
+            p.y += p.vy * dt
+            p.ttl -= dt
+            if p.ttl > 0.0:
+                alive.append(p)
+        self._particles = alive
+
+    def _draw_header(self, state: dict) -> None:
+        header_rect = pygame.Rect(16, 12, WIDTH - 32, 74)
+        pygame.draw.rect(self.screen, PANEL, header_rect, border_radius=12)
+        pygame.draw.rect(self.screen, BORDER, header_rect, width=1, border_radius=12)
+
+        age_num = int(state.get("age", 1))
+        age_name = self._agent.get_age_name(age_num)
+        badge_rect = pygame.Rect(28, 22, 160, 52)
+        pygame.draw.rect(self.screen, CARD, badge_rect, border_radius=8)
+        p_surf = self._font_heading.render(
+            f"JOUEUR {self._agent.player_id}", True, GOLD
+        )
+        age_surf = self._font_small.render(
+            f"Âge {age_num} — {age_name}", True, TEXT
+        )
+        self.screen.blit(p_surf, (40, 26))
+        self.screen.blit(age_surf, (40, 50))
+
+        # Compteurs Or, Or/s, XP
+        gold_val = _fmt_number(state.get("gold", 0))
+        gps_val = _fmt_number(state.get("gold_per_sec", 0.0))
+        xp_val = _fmt_number(state.get("xp", 0))
+        gpc_val = _fmt_number(state.get("gold_per_click", 1))
+
+        stats = [
+            ("OR", f"{gold_val}", GOLD, 230),
+            ("OR / SEC", f"+{gps_val}/s", GREEN_OK, 400),
+            ("OR / CLIC", f"+{gpc_val}", GOLD_DARK, 570),
+            ("XP", f"{xp_val}", BLUE_XP, 730),
+        ]
+        for label, value_str, color, x_pos in stats:
+            lbl_s = self._font_small.render(label, True, MUTED)
+            val_s = self._font_big_stat.render(value_str, True, color)
+            self.screen.blit(lbl_s, (x_pos, 22))
+            self.screen.blit(val_s, (x_pos, 42))
+
+        # Indicateur connexion Ingescape
+        connected = self._agent.economy_connected
+        dot_color = GREEN_OK if connected else AMBER_WAIT
+        status_label = "Connecté" if connected else "En attente..."
+        pygame.draw.circle(self.screen, dot_color, (875, 48), 6)
+        conn_s = self._font_small.render(status_label, True, MUTED)
+        self.screen.blit(conn_s, (888, 39))
+
+        # Bouton Reset
+        hover_reset = self.reset_rect.collidepoint(pygame.mouse.get_pos())
+        reset_bg = (165, 58, 58) if hover_reset else (130, 46, 46)
+        pygame.draw.rect(self.screen, reset_bg, self.reset_rect, border_radius=8)
+        pygame.draw.rect(self.screen, RED_ERR, self.reset_rect, width=1, border_radius=8)
+        reset_s = self._font_body.render("Reset", True, TEXT)
+        self.screen.blit(
+            reset_s, reset_s.get_rect(center=self.reset_rect.center)
+        )
+
+    def _draw_chest_panel(self, state: dict) -> None:
+        panel_rect = pygame.Rect(16, 100, 378, 540)
+        pygame.draw.rect(self.screen, PANEL, panel_rect, border_radius=12)
+        pygame.draw.rect(self.screen, BORDER, panel_rect, width=1, border_radius=12)
+
+        title_s = self._font_heading.render("Récolte Active", True, TEXT)
+        self.screen.blit(title_s, (34, 116))
+        hint_s = self._font_small.render(
+            "Cliquez sur le coffre (ou touche Espace)", True, MUTED
+        )
+        self.screen.blit(hint_s, (34, 144))
+
+        # Effet de survol / rebond sur le coffre
+        mouse_pos = pygame.mouse.get_pos()
+        hovered = self.chest_rect.collidepoint(mouse_pos)
+        scale_offset = int(round(self._chest_pulse * 8))
+        draw_rect = self.chest_rect.inflate(
+            (6 if hovered else 0) - scale_offset,
+            (6 if hovered else 0) - scale_offset,
+        )
+
+        # Ombre
+        shadow = draw_rect.move(0, 8)
+        pygame.draw.ellipse(
+            self.screen, (14, 17, 24), pygame.Rect(shadow.x + 14, shadow.bottom - 22, shadow.w - 28, 28)
+        )
+
+        # Corps du coffre
+        body_rect = pygame.Rect(
+            draw_rect.x, draw_rect.y + 42, draw_rect.w, draw_rect.h - 42
+        )
+        lid_rect = pygame.Rect(draw_rect.x - 4, draw_rect.y + 6, draw_rect.w + 8, 52)
+        pygame.draw.rect(self.screen, WOOD, body_rect, border_radius=12)
+        pygame.draw.rect(self.screen, WOOD_LIGHT, lid_rect, border_radius=14)
+
+        # Cerclages dorés
+        strap_w = 18
+        pygame.draw.rect(
+            self.screen,
+            GOLD_DARK,
+            pygame.Rect(draw_rect.x + 28, draw_rect.y + 8, strap_w, draw_rect.h - 10),
+            border_radius=4,
+        )
+        pygame.draw.rect(
+            self.screen,
+            GOLD_DARK,
+            pygame.Rect(draw_rect.right - 46, draw_rect.y + 8, strap_w, draw_rect.h - 10),
+            border_radius=4,
+        )
+        pygame.draw.rect(
+            self.screen,
+            GOLD,
+            pygame.Rect(draw_rect.x - 4, draw_rect.y + 46, draw_rect.w + 8, 12),
+            border_radius=4,
+        )
+
+        # Serrure centrale
+        lock_rect = pygame.Rect(draw_rect.centerx - 16, draw_rect.y + 40, 32, 36)
+        pygame.draw.rect(self.screen, GOLD, lock_rect, border_radius=6)
+        pygame.draw.circle(self.screen, (50, 36, 12), lock_rect.center, 5)
+
+        # Bordure lumineuse au survol
+        border_col = GOLD if hovered else GOLD_DARK
+        pygame.draw.rect(self.screen, border_col, body_rect, width=2, border_radius=12)
+        pygame.draw.rect(self.screen, border_col, lid_rect, width=2, border_radius=14)
+
+        # Label sur le coffre
+        gpc = state.get("gold_per_click", 1)
+        chest_lbl = self._font_heading.render(f"+{gpc} Or / clic", True, GOLD)
+        self.screen.blit(
+            chest_lbl, chest_lbl.get_rect(center=(draw_rect.centerx, draw_rect.bottom + 24))
+        )
+
+        # Compteur clics session
+        clicks_s = self._font_small.render(
+            f"Clics session : {self._agent.total_clicks}", True, MUTED
+        )
+        self.screen.blit(
+            clicks_s, clicks_s.get_rect(center=(draw_rect.centerx, draw_rect.bottom + 48))
+        )
+
+        # Encart Mini-map (réservé Phase 2)
+        minimap_rect = pygame.Rect(32, 488, 346, 136)
+        pygame.draw.rect(self.screen, (24, 28, 38), minimap_rect, border_radius=10)
+        pygame.draw.rect(self.screen, BORDER, minimap_rect, width=1, border_radius=10)
+        mm_title = self._font_body.render("Mini-map Front 1D", True, MUTED)
+        mm_sub = self._font_small.render(
+            "Disponible en Phase 2 (world_state)", True, LOCKED
+        )
+        self.screen.blit(
+            mm_title, mm_title.get_rect(center=(minimap_rect.centerx, minimap_rect.centery - 12))
+        )
+        self.screen.blit(
+            mm_sub, mm_sub.get_rect(center=(minimap_rect.centerx, minimap_rect.centery + 14))
+        )
+
+        # Particules flottantes
+        for p in self._particles:
+            p_surf = self._font_heading.render(p.text, True, GOLD)
+            self.screen.blit(p_surf, p_surf.get_rect(center=(int(p.x), int(p.y))))
+
+    def _draw_shop_panel(self, state: dict) -> None:
+        panel_rect = pygame.Rect(408, 100, WIDTH - 424, 540)
+        pygame.draw.rect(self.screen, PANEL, panel_rect, border_radius=12)
+        pygame.draw.rect(self.screen, BORDER, panel_rect, width=1, border_radius=12)
+
+        sec1 = self._font_heading.render("Améliorations de Clic", True, GOLD)
+        self.screen.blit(sec1, (425, 114))
+
+        sec2 = self._font_heading.render("Bâtiments de Farm Passif", True, GREEN_OK)
+        self.screen.blit(sec2, (425, 348))
+
+        gold = float(state.get("gold", 0))
+        current_age = int(state.get("age", 1))
+        mouse_pos = pygame.mouse.get_pos()
+
+        cfg_map: dict[tuple[str, str], dict] = {
+            ("click_upgrade", str(c["id"])): c
+            for c in self._agent.click_upgrades_config
+        }
+        for c in self._agent.farm_buildings_config:
+            cfg_map[("building", str(c["id"]))] = c
+
+        for rect, category, item_id in self.shop_buttons:
+            cfg = cfg_map[(category, item_id)]
+            age_req = int(cfg["age_required"])
+            level = self._agent.get_item_level(category, item_id)
+            cost = self._agent.get_item_cost(category, item_id)
+            unlocked = current_age >= age_req
+            affordable = unlocked and gold >= cost
+            hovered = rect.collidepoint(mouse_pos)
+
+            if not unlocked:
+                bg = LOCKED
+                border = (85, 92, 110)
+            elif affordable:
+                bg = CARD_HOVER if hovered else CARD
+                border = GREEN_OK
+            else:
+                bg = CARD_HOVER if hovered else CARD
+                border = BORDER
+
+            pygame.draw.rect(self.screen, bg, rect, border_radius=10)
+            pygame.draw.rect(self.screen, border, rect, width=2 if affordable else 1, border_radius=10)
+
+            name_color = TEXT if unlocked else MUTED
+            name_s = self._font_body.render(str(cfg["name"]), True, name_color)
+            lvl_s = self._font_small.render(f"Niv. {level}", True, MUTED)
+            self.screen.blit(name_s, (rect.x + 12, rect.y + 10))
+            self.screen.blit(lvl_s, (rect.right - lvl_s.get_width() - 12, rect.y + 12))
+
+            if category == "click_upgrade":
+                bonus_txt = f"+{cfg['gold_per_click_bonus']} Or/clic"
+                bonus_col = GOLD
+            else:
+                bonus_txt = f"+{cfg['gold_per_sec']:.0f} Or/s"
+                bonus_col = GREEN_OK
+
+            bonus_s = self._font_small.render(bonus_txt, True, bonus_col if unlocked else MUTED)
+            self.screen.blit(bonus_s, (rect.x + 12, rect.y + 42))
+
+            if not unlocked:
+                cost_txt = f"Âge {age_req} requis"
+                cost_col = RED_ERR
+            else:
+                cost_txt = f"Coût : {_fmt_number(cost)} Or"
+                cost_col = GOLD if affordable else RED_ERR
+
+            cost_s = self._font_small.render(cost_txt, True, cost_col)
+            self.screen.blit(
+                cost_s, (rect.right - cost_s.get_width() - 12, rect.y + 42)
+            )
+
+    def _draw_footer(self, state: dict) -> None:
+        footer_rect = pygame.Rect(16, 650, WIDTH - 32, 38)
+        pygame.draw.rect(self.screen, PANEL, footer_rect, border_radius=8)
+        pygame.draw.rect(self.screen, BORDER, footer_rect, width=1, border_radius=8)
+
+        last_err = str(state.get("last_error", "")).strip()
+        if last_err:
+            msg = f"Erreur économie : {last_err}"
+            color = RED_ERR
+        else:
+            msg = (
+                f"Prêt — Bus Ingescape : ClickEconomyAgent_P{self._agent.player_id} | "
+                "Espace = Cliquer | Échap = Quitter"
+            )
+            color = MUTED
+
+        msg_s = self._font_small.render(msg, True, color)
+        self.screen.blit(msg_s, (30, 661))
+
+    def render(self) -> None:
+        state = self._agent.get_resources_state()
+        self.screen.fill(BG)
+        self._draw_header(state)
+        self._draw_chest_panel(state)
+        self._draw_shop_panel(state)
+        self._draw_footer(state)
+        pygame.display.flip()
+
+    def step(self) -> None:
+        dt = self.clock.tick(FPS) / 1000.0
+        self.process_events()
+        self.update(dt)
+        self.render()
+
+    def close(self) -> None:
+        pygame.quit()

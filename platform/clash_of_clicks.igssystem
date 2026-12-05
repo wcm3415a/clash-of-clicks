@@ -1,0 +1,248 @@
+{
+  "library": {
+    "classes": [
+      {
+        "className": "ClickEconomy",
+        "color": 16753920,
+        "definition": {
+          "inputs": [
+            {
+              "name": "click_farm",
+              "type": "IMPULSION"
+            },
+            {
+              "name": "action_request",
+              "type": "STRING"
+            },
+            {
+              "name": "kill_reward",
+              "type": "STRING"
+            },
+            {
+              "name": "reset_game",
+              "type": "IMPULSION"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "resources_state",
+              "type": "STRING"
+            },
+            {
+              "name": "validated_action",
+              "type": "STRING"
+            }
+          ],
+          "services": []
+        },
+        "description": "Gestion privée de l'économie d'un joueur (Or, Or/s, XP, solvabilité).",
+        "icon": -1,
+        "package": "",
+        "plugin": "ingescape_class",
+        "uuid": "c1e0c001-0001-4000-8000-000000000001",
+        "version": "1.0.0"
+      },
+      {
+        "className": "InputController",
+        "color": 3447003,
+        "definition": {
+          "inputs": [
+            {
+              "name": "resources_state",
+              "type": "STRING"
+            },
+            {
+              "name": "world_state",
+              "type": "STRING"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "click_farm",
+              "type": "IMPULSION"
+            },
+            {
+              "name": "action_request",
+              "type": "STRING"
+            },
+            {
+              "name": "reset_game",
+              "type": "IMPULSION"
+            }
+          ],
+          "services": []
+        },
+        "description": "Interface graphique Pygame du poste joueur (Clicker + Boutique + Mini-map).",
+        "icon": -1,
+        "package": "",
+        "plugin": "ingescape_class",
+        "uuid": "1c0c0002-0002-4000-8000-000000000002",
+        "version": "1.0.0"
+      }
+    ],
+    "snippets": []
+  },
+  "systemViews": [
+    {
+      "children": [
+        {
+          "agent": {
+            "instances": []
+          },
+          "class": "1c0c0002-0002-4000-8000-000000000002",
+          "height": 200,
+          "name": "InputControllerAgent_P1",
+          "simulationTime": 0,
+          "uuid": "a1000001-0001-4000-8000-000000000001",
+          "width": 250,
+          "x": 80,
+          "y": 100,
+          "z": 1.0
+        },
+        {
+          "agent": {
+            "instances": []
+          },
+          "class": "c1e0c001-0001-4000-8000-000000000001",
+          "height": 220,
+          "name": "ClickEconomyAgent_P1",
+          "simulationTime": 0,
+          "uuid": "e1000001-0001-4000-8000-000000000001",
+          "width": 250,
+          "x": 450,
+          "y": 100,
+          "z": 1.0
+        },
+        {
+          "agent": {
+            "instances": []
+          },
+          "class": "1c0c0002-0002-4000-8000-000000000002",
+          "height": 200,
+          "name": "InputControllerAgent_P2",
+          "simulationTime": 0,
+          "uuid": "a2000002-0002-4000-8000-000000000002",
+          "width": 250,
+          "x": 80,
+          "y": 400,
+          "z": 1.0
+        },
+        {
+          "agent": {
+            "instances": []
+          },
+          "class": "c1e0c001-0001-4000-8000-000000000001",
+          "height": 220,
+          "name": "ClickEconomyAgent_P2",
+          "simulationTime": 0,
+          "uuid": "e2000002-0002-4000-8000-000000000002",
+          "width": 250,
+          "x": 450,
+          "y": 400,
+          "z": 1.0
+        }
+      ],
+      "links": {
+        "others": [
+          {
+            "destination": "e1000001-0001-4000-8000-000000000001",
+            "destinationIO": {
+              "name": "click_farm",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "click_farm",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e1000001-0001-4000-8000-000000000001",
+            "destinationIO": {
+              "name": "action_request",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "action_request",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e1000001-0001-4000-8000-000000000001",
+            "destinationIO": {
+              "name": "reset_game",
+              "type": "INPUT"
+            },
+            "source": "a1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "reset_game",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "a1000001-0001-4000-8000-000000000001",
+            "destinationIO": {
+              "name": "resources_state",
+              "type": "INPUT"
+            },
+            "source": "e1000001-0001-4000-8000-000000000001",
+            "sourceIO": {
+              "name": "resources_state",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e2000002-0002-4000-8000-000000000002",
+            "destinationIO": {
+              "name": "click_farm",
+              "type": "INPUT"
+            },
+            "source": "a2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "click_farm",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e2000002-0002-4000-8000-000000000002",
+            "destinationIO": {
+              "name": "action_request",
+              "type": "INPUT"
+            },
+            "source": "a2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "action_request",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e2000002-0002-4000-8000-000000000002",
+            "destinationIO": {
+              "name": "reset_game",
+              "type": "INPUT"
+            },
+            "source": "a2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "reset_game",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "a2000002-0002-4000-8000-000000000002",
+            "destinationIO": {
+              "name": "resources_state",
+              "type": "INPUT"
+            },
+            "source": "e2000002-0002-4000-8000-000000000002",
+            "sourceIO": {
+              "name": "resources_state",
+              "type": "OUTPUT"
+            }
+          }
+        ]
+      },
+      "name": "Main view"
+    }
+  ]
+}

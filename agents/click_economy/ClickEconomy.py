@@ -1,0 +1,419 @@
+#!/usr/bin/env -P /usr/bin:/usr/local/bin python3 -B
+# coding: utf-8
+
+#
+#  ClickEconomy.py
+#  ClickEconomy
+#  Clash of Clicks — Phase 1
+#
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+from typing import Any
+
+import ingescape as igs
+
+
+class Singleton(type):
+    _instances: dict[type, Any] = {}
+
+    def __call__(cls, *args: Any, **kwargs: Any) -> Any:
+        if cls not in cls._instances:
+            cls._instances[cls] = super(Singleton, cls).__call__(*args, **kwargs)
+        return cls._instances[cls]
+
+
+def _default_config_path() -> Path:
+    return Path(__file__).resolve().parents[2] / "config" / "config.json"
+
+
+def _clean_number(value: float) -> int | float:
+    rounded = round(value)
+    if abs(value - rounded) < 1e-9:
+        return int(rounded)
+    return round(value, 2)
+
+
+class ClickEconomy(metaclass=Singleton):
+    """Source de vérité privée de l'économie d'un joueur (Or, Or/s, XP, solvabilité)."""
+
+    def __init__(
+        self,
+        player_id: int = 1,
+        config_path: Path | str | None = None,
+    ) -> None:
+        self._lock = threading.RLock()
+        self._player_id: int = int(player_id)
+        self._config_path: Path = (
+            Path(config_path) if config_path is not None else _default_config_path()
+        )
+        self._config: dict[str, Any] = self._load_config(self._config_path)
+
+        sim = self._config["simulation"]
+        self._economy_tick_ms: int = int(sim["economy_tick_ms"])
+        self._building_growth_factor: float = float(sim["building_cost_growth_factor"])
+        self._click_upgrade_growth_factor: float = float(
+            sim["click_upgrade_cost_growth_factor"]
+        )
+        self._starting_gold: float = float(sim["starting_gold"])
+        self._base_gold_per_click: int = int(sim["base_gold_per_click"])
+
+        self._ages_by_level: dict[int, dict[str, Any]] = {
+            int(item["level"]): item for item in self._config.get("ages", [])
+        }
+        self._click_upgrades_cfg: dict[str, dict[str, Any]] = {
+            item["id"]: item for item in self._config.get("click_upgrades", [])
+        }
+        self._buildings_cfg: dict[str, dict[str, Any]] = {
+            item["id"]: item for item in self._config.get("farm_buildings", [])
+        }
+        self._units_cfg: dict[str, dict[str, Any]] = {
+            item["id"]: item for item in self._config.get("units", [])
+        }
+        self._turrets_cfg: dict[str, dict[str, Any]] = {
+            item["id"]: item for item in self._config.get("turrets", [])
+        }
+        self._spells_cfg: dict[str, dict[str, Any]] = {
+            item["id"]: item for item in self._config.get("spells", [])
+        }
+
+        self._init_state()
+
+    @staticmethod
+    def _load_config(path: Path) -> dict[str, Any]:
+        with path.open("r", encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def _init_state(self) -> None:
+        self._gold: float = self._starting_gold
+        self._gold_per_sec: float = 0.0
+        self._gold_per_click: int = self._base_gold_per_click
+        self._xp: int = 0
+        self._age: int = 1
+        self._buildings: dict[str, int] = {
+            item_id: 0 for item_id in self._buildings_cfg
+        }
+        self._click_upgrades: dict[str, int] = {
+            item_id: 0 for item_id in self._click_upgrades_cfg
+        }
+        self._spell_charge: float = 0.0
+        self._last_error: str = ""
+        self._resources_state_o: str = ""
+        self._validated_action_o: str = ""
+
+    # --- Properties ---
+    @property
+    def economy_tick_ms(self) -> int:
+        return self._economy_tick_ms
+
+    @property
+    def player_id(self) -> int:
+        return self._player_id
+
+    @property
+    def resources_state_o(self) -> str:
+        return self._resources_state_o
+
+    @resources_state_o.setter
+    def resources_state_o(self, value: str) -> None:
+        self._resources_state_o = value
+        if self._resources_state_o is not None:
+            igs.output_set_string("resources_state", self._resources_state_o)
+
+    @property
+    def validated_action_o(self) -> str:
+        return self._validated_action_o
+
+    @validated_action_o.setter
+    def validated_action_o(self, value: str) -> None:
+        self._validated_action_o = value
+        if self._validated_action_o is not None:
+            igs.output_set_string("validated_action", self._validated_action_o)
+
+    # --- Cost & recalculation helpers ---
+    def get_building_cost(self, item_id: str) -> int:
+        with self._lock:
+            item = self._buildings_cfg[item_id]
+            level = self._buildings.get(item_id, 0)
+            return int(
+                round(float(item["base_cost"]) * (self._building_growth_factor**level))
+            )
+
+    def get_click_upgrade_cost(self, item_id: str) -> int:
+        with self._lock:
+            item = self._click_upgrades_cfg[item_id]
+            level = self._click_upgrades.get(item_id, 0)
+            return int(
+                round(
+                    float(item["base_cost"])
+                    * (self._click_upgrade_growth_factor**level)
+                )
+            )
+
+    def _recalculate_income(self) -> None:
+        click_bonus = sum(
+            self._click_upgrades[item_id] * int(cfg["gold_per_click_bonus"])
+            for item_id, cfg in self._click_upgrades_cfg.items()
+        )
+        self._gold_per_click = self._base_gold_per_click + click_bonus
+        self._gold_per_sec = sum(
+            self._buildings[item_id] * float(cfg["gold_per_sec"])
+            for item_id, cfg in self._buildings_cfg.items()
+        )
+
+    def get_state_dict(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "player_id": self._player_id,
+                "gold": _clean_number(self._gold),
+                "gold_per_sec": round(self._gold_per_sec, 2),
+                "gold_per_click": self._gold_per_click,
+                "xp": self._xp,
+                "age": self._age,
+                "buildings": dict(self._buildings),
+                "click_upgrades": dict(self._click_upgrades),
+                "spell_charge": round(self._spell_charge, 3),
+                "last_error": self._last_error,
+            }
+
+    def publish_resources_state(self) -> str:
+        with self._lock:
+            payload = json.dumps(self.get_state_dict(), ensure_ascii=False)
+            self.resources_state_o = payload
+            return payload
+
+    def _publish_validated_action(
+        self, category: str, item_id: str, slot: int | None = None
+    ) -> str:
+        payload_dict: dict[str, Any] = {
+            "player_id": self._player_id,
+            "category": category,
+            "item_id": item_id,
+        }
+        if slot is not None:
+            payload_dict["slot"] = slot
+        payload = json.dumps(payload_dict, ensure_ascii=False)
+        self.validated_action_o = payload
+        return payload
+
+    def _reject(self, message: str) -> bool:
+        self._last_error = message
+        igs.warn(f"[P{self._player_id}] {message}")
+        self.publish_resources_state()
+        return False
+
+    # --- Ingescape event & timer handlers ---
+    def on_click_farm(self) -> None:
+        with self._lock:
+            self._gold += self._gold_per_click
+            self._last_error = ""
+            self.publish_resources_state()
+
+    def timer_timeout(self) -> None:
+        with self._lock:
+            if self._gold_per_sec > 0.0:
+                dt_sec = self._economy_tick_ms / 1000.0
+                self._gold += self._gold_per_sec * dt_sec
+                self.publish_resources_state()
+
+    def on_action_request(self, payload_str: str) -> bool:
+        with self._lock:
+            if not isinstance(payload_str, str) or not payload_str.strip():
+                return self._reject("Requête JSON vide")
+            try:
+                data = json.loads(payload_str)
+            except (json.JSONDecodeError, TypeError):
+                return self._reject("Requête JSON invalide")
+
+            if not isinstance(data, dict):
+                return self._reject("Requête JSON invalide")
+
+            category = data.get("category", "")
+            item_id = data.get("item_id", "")
+            slot = data.get("slot")
+
+            if category == "click_upgrade":
+                return self._handle_click_upgrade(item_id)
+            if category == "building":
+                return self._handle_building(item_id)
+            if category == "troop":
+                return self._handle_troop(item_id)
+            if category == "turret":
+                return self._handle_turret(item_id, slot)
+            if category == "age":
+                return self._handle_age(item_id)
+            if category == "spell":
+                return self._handle_spell(item_id)
+
+            return self._reject(f"Catégorie inconnue: {category}")
+
+    def _handle_click_upgrade(self, item_id: str) -> bool:
+        cfg = self._click_upgrades_cfg.get(item_id)
+        if cfg is None:
+            return self._reject(f"Amélioration de clic inconnue: {item_id}")
+
+        age_req = int(cfg["age_required"])
+        if self._age < age_req:
+            return self._reject(f"{cfg['name']} requiert l'Âge {age_req}")
+
+        cost = self.get_click_upgrade_cost(item_id)
+        if self._gold < cost:
+            return self._reject(
+                f"Or insuffisant pour {cfg['name']} ({cost} Or requis)"
+            )
+
+        self._gold -= cost
+        self._click_upgrades[item_id] = self._click_upgrades.get(item_id, 0) + 1
+        self._recalculate_income()
+        self._last_error = ""
+        self.publish_resources_state()
+        return True
+
+    def _handle_building(self, item_id: str) -> bool:
+        cfg = self._buildings_cfg.get(item_id)
+        if cfg is None:
+            return self._reject(f"Bâtiment inconnu: {item_id}")
+
+        age_req = int(cfg["age_required"])
+        if self._age < age_req:
+            return self._reject(f"{cfg['name']} requiert l'Âge {age_req}")
+
+        cost = self.get_building_cost(item_id)
+        if self._gold < cost:
+            return self._reject(
+                f"Or insuffisant pour {cfg['name']} ({cost} Or requis)"
+            )
+
+        self._gold -= cost
+        self._buildings[item_id] = self._buildings.get(item_id, 0) + 1
+        self._recalculate_income()
+        self._last_error = ""
+        self.publish_resources_state()
+        return True
+
+    def _handle_troop(self, item_id: str) -> bool:
+        cfg = self._units_cfg.get(item_id)
+        if cfg is None:
+            return self._reject(f"Unité inconnue: {item_id}")
+
+        age_req = int(cfg["age_required"])
+        if self._age < age_req:
+            return self._reject(f"{cfg['name']} requiert l'Âge {age_req}")
+
+        cost = int(cfg["cost"])
+        if self._gold < cost:
+            return self._reject(
+                f"Or insuffisant pour {cfg['name']} ({cost} Or requis)"
+            )
+
+        self._gold -= cost
+        self._last_error = ""
+        self.publish_resources_state()
+        self._publish_validated_action("troop", item_id)
+        return True
+
+    def _handle_turret(self, item_id: str, slot: Any) -> bool:
+        cfg = self._turrets_cfg.get(item_id)
+        if cfg is None:
+            return self._reject(f"Tourelle inconnue: {item_id}")
+
+        age_req = int(cfg["age_required"])
+        if self._age < age_req:
+            return self._reject(f"{cfg['name']} requiert l'Âge {age_req}")
+
+        resolved_slot = 0 if slot is None else slot
+        current_age_cfg = self._ages_by_level.get(self._age, {})
+        max_slots = int(current_age_cfg.get("turret_slots", 1))
+        if (
+            not isinstance(resolved_slot, int)
+            or isinstance(resolved_slot, bool)
+            or resolved_slot < 0
+            or resolved_slot >= max_slots
+        ):
+            return self._reject(f"Emplacement de tourelle invalide: {slot}")
+
+        cost = int(cfg["cost"])
+        if self._gold < cost:
+            return self._reject(
+                f"Or insuffisant pour {cfg['name']} ({cost} Or requis)"
+            )
+
+        self._gold -= cost
+        self._last_error = ""
+        self.publish_resources_state()
+        self._publish_validated_action("turret", item_id, slot=resolved_slot)
+        return True
+
+    def _handle_age(self, item_id: str) -> bool:
+        next_level = self._age + 1
+        next_age_cfg = self._ages_by_level.get(next_level)
+        if next_age_cfg is None:
+            return self._reject("Âge maximum déjà atteint")
+
+        if item_id and item_id not in (next_age_cfg["id"], str(next_level)):
+            return self._reject(f"Âge cible invalide: {item_id}")
+
+        gold_cost = int(next_age_cfg["upgrade_cost_gold"])
+        xp_cost = int(next_age_cfg["upgrade_cost_xp"])
+        if self._gold < gold_cost:
+            return self._reject(
+                f"Or insuffisant pour {next_age_cfg['name']} ({gold_cost} Or requis)"
+            )
+        if self._xp < xp_cost:
+            return self._reject(
+                f"XP insuffisant pour {next_age_cfg['name']} ({xp_cost} XP requis)"
+            )
+
+        self._gold -= gold_cost
+        self._xp -= xp_cost
+        self._age = next_level
+        self._last_error = ""
+        self.publish_resources_state()
+        self._publish_validated_action("age", next_age_cfg["id"])
+        return True
+
+    def _handle_spell(self, item_id: str) -> bool:
+        cfg = self._spells_cfg.get(item_id)
+        if cfg is None:
+            return self._reject(f"Sort inconnu: {item_id}")
+
+        age_req = int(cfg["age_required"])
+        if self._age < age_req:
+            return self._reject(f"{cfg['name']} requiert l'Âge {age_req}")
+
+        if self._spell_charge < 1.0:
+            return self._reject(f"{cfg['name']} n'est pas encore chargé")
+
+        self._spell_charge = 0.0
+        self._last_error = ""
+        self.publish_resources_state()
+        self._publish_validated_action("spell", item_id)
+        return True
+
+    def on_kill_reward(self, payload_str: str) -> bool:
+        with self._lock:
+            if not isinstance(payload_str, str) or not payload_str.strip():
+                return False
+            try:
+                data = json.loads(payload_str)
+            except (json.JSONDecodeError, TypeError):
+                igs.warn(f"[P{self._player_id}] kill_reward JSON invalide")
+                return False
+
+            if not isinstance(data, dict):
+                return False
+
+            gold_bonus = max(0.0, float(data.get("gold_bonus", 0)))
+            xp_bonus = max(0, int(data.get("xp_bonus", 0)))
+            self._gold += gold_bonus
+            self._xp += xp_bonus
+            self.publish_resources_state()
+            return True
+
+    def on_reset_game(self) -> None:
+        with self._lock:
+            self._init_state()
+            self.publish_resources_state()
