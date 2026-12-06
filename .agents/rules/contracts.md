@@ -21,7 +21,7 @@ Tous les agents doivent respecter strictement ces noms de canaux, types Ingescap
 ```json
 {
   "request_id": "req-001",
-  "category": "troop | building | turret | age | spell | click_upgrade",
+  "category": "troop | building | turret | age | spell | click_upgrade | troop_upgrade",
   "item_id": "barbarian",
   "slot": 0
 }
@@ -41,6 +41,9 @@ Tous les agents doivent respecter strictement ces noms de canaux, types Ingescap
   "xp": 120,
   "age": 1,
   "buildings": { "gold_mine": 2, "click_farm": 1 },
+  "troop_levels": { "barbare": 2, "dragon": 1 },
+  "active_units": 4,
+  "max_units": 25,
   "spell_charge": 0.75,
   "last_error": ""
 }
@@ -53,13 +56,13 @@ Tous les agents doivent respecter strictement ces noms de canaux, types Ingescap
 ```json
 {
   "player_id": 1,
-  "category": "troop | turret | age | spell | building | click_upgrade",
+  "category": "troop | turret | age | spell | building | click_upgrade | troop_upgrade",
   "item_id": "barbarian",
   "slot": 0,
   "level": 2
 }
 ```
-*(Note : `slot` est utilisé pour `turret`, `level` est optionnel et utilisé pour les notifications de `building` et `click_upgrade`.)*
+*(Note : `slot` est utilisé pour `turret`, `level` est optionnel et utilisé pour les notifications de `building`, `click_upgrade` et `troop_upgrade`.)*
 
 ### `player_chat` (`STRING_T` — JSON)
 * **Émetteur :** `InputControllerAgent_P1` / `_P2`
@@ -80,25 +83,29 @@ Tous les agents doivent respecter strictement ces noms de canaux, types Ingescap
 {
   "gold_bonus": 25,
   "xp_bonus": 15,
-  "unit_killed": "archer"
+  "unit_killed": "archer",
+  "refund_reason": "unit_cap_reached",
+  "unit_refunded": "barbare"
 }
 ```
+*(Note : `refund_reason` et `unit_refunded` sont optionnels et émis en cas de rejet de spawn dû au plafond d'unités.)*
 
 ### `world_state` (`STRING_T` — JSON)
 * **Émetteur :** `GameEngineAgent`
-* **Destinataire :** `CentralDisplayAgent`, `InputControllerAgent_P1` / `_P2`, `EnemyAIAgent`
+* **Destinataire :** `CentralDisplayAgent`, `InputControllerAgent_P1` / `_P2`, `ClickEconomyAgent_P1` / `_P2`, `EnemyAIAgent`
 * **Format :**
 ```json
 {
   "match_status": "waiting | running | p1_win | p2_win",
   "paused": false,
   "elapsed_sec": 142,
+  "max_units_per_player": 25,
   "bases": {
-    "p1": { "hp": 850, "max_hp": 1000, "age": 2, "turrets": ["archer_tower"], "buildings": { "mine_or_1": 2 } },
-    "p2": { "hp": 620, "max_hp": 1000, "age": 1, "turrets": [], "buildings": {} }
+    "p1": { "hp": 850, "max_hp": 1000, "age": 2, "turrets": ["archer_tower"], "buildings": { "mine_or_1": 2 }, "unit_count": 3, "max_units": 25, "troop_levels": { "barbare": 2 } },
+    "p2": { "hp": 620, "max_hp": 1000, "age": 1, "turrets": [], "buildings": {}, "unit_count": 2, "max_units": 25, "troop_levels": {} }
   },
   "units": [
-    { "id": "u-12", "owner": 1, "type": "barbarian", "x": 0.42, "hp": 80, "max_hp": 100, "state": "moving | attacking" }
+    { "id": "u-12", "owner": 1, "type": "barbarian", "x": 0.42, "hp": 80, "max_hp": 100, "state": "moving | attacking", "level": 2 }
   ],
   "active_spells": [
     {

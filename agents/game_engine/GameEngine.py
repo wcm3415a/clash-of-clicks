@@ -90,6 +90,7 @@ class BaseState:
     age: int = 1
     turrets: list[TurretState | None] = field(default_factory=list)
     buildings: dict[str, int] = field(default_factory=dict)
+    troop_levels: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -111,6 +112,7 @@ class UnitState:
     kill_reward_gold: int
     kill_reward_xp: int
     state: str = "moving"
+    level: int = 1
 
 
 class GameEngine(metaclass=Singleton):
@@ -149,6 +151,10 @@ class GameEngine(metaclass=Singleton):
         self._click_upgrades_cfg: dict[str, dict[str, Any]] = {
             str(item["id"]): item for item in self._config.get("click_upgrades", [])
         }
+        tu_cfg = self._config.get("troop_upgrades", {})
+        self._troop_upgrade_max_level: int = int(tu_cfg.get("max_level", 5))
+        self._troop_hp_bonus_per_level: float = float(tu_cfg.get("hp_bonus_per_level", 0.15))
+        self._troop_dmg_bonus_per_level: float = float(tu_cfg.get("damage_bonus_per_level", 0.15))
 
         self._world_state_o: str = ""
         self._kill_reward_p1_o: str = ""
@@ -251,6 +257,7 @@ class GameEngine(metaclass=Singleton):
     # --- State serialization ---
     def _build_world_state_dict(self, include_events: bool = True) -> dict[str, Any]:
         def _base_dict(base: BaseState) -> dict[str, Any]:
+            unit_count = sum(1 for u in self._units if u.owner == base.player_id)
             return {
                 "hp": int(round(max(0.0, base.hp))),
                 "max_hp": int(round(base.max_hp)),
@@ -260,6 +267,9 @@ class GameEngine(metaclass=Singleton):
                     t.turret_id if t is not None else None for t in base.turrets
                 ],
                 "buildings": dict(base.buildings),
+                "troop_levels": dict(base.troop_levels),
+                "unit_count": unit_count,
+                "max_units": self._max_units_per_player,
             }
 
         units_list = [
@@ -272,6 +282,7 @@ class GameEngine(metaclass=Singleton):
                 "max_hp": int(round(u.max_hp)),
                 "state": u.state,
                 "is_air": u.is_air,
+                "level": u.level,
             }
             for u in self._units
         ]
@@ -321,6 +332,7 @@ class GameEngine(metaclass=Singleton):
             "match_status": self._match_status,
             "paused": self._paused,
             "elapsed_sec": int(self._elapsed_sec),
+            "max_units_per_player": self._max_units_per_player,
             "bases": {
                 "p1": _base_dict(self._bases[1]),
                 "p2": _base_dict(self._bases[2]),
@@ -434,6 +446,10 @@ class GameEngine(metaclass=Singleton):
                 return self._handle_upgrade_notification(
                     expected_player, category, item_id, data.get("level")
                 )
+            if category == "troop_upgrade":
+                return self._handle_troop_upgrade(
+                    expected_player, item_id, data.get("level")
+                )
 
             if self._match_status == "waiting":
                 self._match_status = "running"
@@ -468,11 +484,28 @@ class GameEngine(metaclass=Singleton):
             igs.warn(
                 f"[GameEngine] Plafond d'unités atteint pour P{owner} ({self._max_units_per_player})"
             )
+            refund_payload = json.dumps(
+                {
+                    "gold_bonus": int(cfg["cost"]),
+                    "xp_bonus": 0,
+                    "refund_reason": "unit_cap_reached",
+                    "unit_refunded": unit_id,
+                },
+                ensure_ascii=False,
+            )
+            if owner == 1:
+                self.kill_reward_p1_o = refund_payload
+            elif owner == 2:
+                self.kill_reward_p2_o = refund_payload
             return False
 
         self._unit_seq += 1
         spawn_x = 0.0 if owner == 1 else self._lane_length
-        max_hp = float(cfg["hp"])
+        u_lvl = max(1, int(self._bases[owner].troop_levels.get(unit_id, 1)))
+        hp_mult = 1.0 + (u_lvl - 1) * self._troop_hp_bonus_per_level
+        dmg_mult = 1.0 + (u_lvl - 1) * self._troop_dmg_bonus_per_level
+        max_hp = float(round(float(cfg["hp"]) * hp_mult))
+        dmg_val = float(round(float(cfg["damage"]) * dmg_mult, 2))
         unit = UnitState(
             uid=f"u-{self._unit_seq}",
             owner=owner,
@@ -481,7 +514,7 @@ class GameEngine(metaclass=Singleton):
             x=spawn_x,
             hp=max_hp,
             max_hp=max_hp,
-            damage=float(cfg["damage"]),
+            damage=dmg_val,
             attack_speed=float(cfg["attack_speed"]),
             attack_cooldown=0.0,
             range=float(cfg["range"]),
@@ -491,6 +524,7 @@ class GameEngine(metaclass=Singleton):
             kill_reward_gold=int(cfg.get("kill_reward_gold", 0)),
             kill_reward_xp=int(cfg.get("kill_reward_xp", 0)),
             state="moving",
+            level=u_lvl,
         )
         self._units.append(unit)
         self._troops_deployed[owner] = self._troops_deployed.get(owner, 0) + 1
@@ -556,6 +590,30 @@ class GameEngine(metaclass=Singleton):
                 "type": "upgrade",
                 "player": player_id,
                 "label": f"[J{player_id}] a amélioré : {name}{lvl_str}",
+            }
+        )
+        self.publish_world_state()
+        return True
+
+    def _handle_troop_upgrade(
+        self, player_id: int, unit_id: str, level: Any
+    ) -> bool:
+        cfg = self._units_cfg.get(unit_id)
+        if cfg is None:
+            return False
+        base = self._bases[player_id]
+        cur_lvl = max(1, int(base.troop_levels.get(unit_id, 1)))
+        try:
+            lvl_num = int(level) if level is not None else cur_lvl + 1
+        except (TypeError, ValueError):
+            lvl_num = cur_lvl + 1
+        new_lvl = min(self._troop_upgrade_max_level, max(cur_lvl + 1, lvl_num))
+        base.troop_levels[unit_id] = new_lvl
+        self._pending_events.append(
+            {
+                "type": "upgrade",
+                "player": player_id,
+                "label": f"[J{player_id}] a amélioré : {cfg['name']} (Niv. {new_lvl})",
             }
         )
         self.publish_world_state()

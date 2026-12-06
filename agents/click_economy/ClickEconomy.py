@@ -63,6 +63,14 @@ class ClickEconomy(metaclass=Singleton):
         self._turret_sell_refund_ratio: float = float(
             sim.get("turret_sell_refund_ratio", 0.5)
         )
+        self._max_units_per_player: int = int(sim.get("max_units_per_player", 25))
+
+        tu_cfg = self._config.get("troop_upgrades", {})
+        self._troop_upgrade_age_req: int = int(tu_cfg.get("age_required", 4))
+        self._troop_upgrade_max_level: int = int(tu_cfg.get("max_level", 5))
+        self._troop_upgrade_cost_mult: float = float(tu_cfg.get("base_cost_multiplier", 6.0))
+        self._troop_upgrade_min_cost: int = int(tu_cfg.get("min_base_cost", 400))
+        self._troop_upgrade_growth: float = float(tu_cfg.get("cost_growth_factor", 1.65))
 
         self._ages_by_level: dict[int, dict[str, Any]] = {
             int(item["level"]): item for item in self._config.get("ages", [])
@@ -108,6 +116,8 @@ class ClickEconomy(metaclass=Singleton):
         self._spell_charge: float = 0.0
         self._total_clicks: int = 0
         self._troops_deployed: int = 0
+        self._active_unit_count: int = 0
+        self._troop_levels: dict[str, int] = {item_id: 1 for item_id in self._units_cfg}
         self._last_error: str = ""
         self._resources_state_o: str = ""
         self._validated_action_o: str = ""
@@ -167,6 +177,16 @@ class ClickEconomy(metaclass=Singleton):
                 )
             )
 
+    def get_troop_upgrade_cost(self, unit_id: str) -> int:
+        with self._lock:
+            cfg = self._units_cfg[unit_id]
+            level = max(1, int(self._troop_levels.get(unit_id, 1)))
+            base_cost = max(
+                self._troop_upgrade_min_cost,
+                int(round(float(cfg["cost"]) * self._troop_upgrade_cost_mult)),
+            )
+            return int(round(base_cost * (self._troop_upgrade_growth ** (level - 1))))
+
     def _recalculate_income(self) -> None:
         click_bonus = sum(
             self._click_upgrades[item_id] * int(cfg["gold_per_click_bonus"])
@@ -201,6 +221,9 @@ class ClickEconomy(metaclass=Singleton):
                 "age": self._age,
                 "buildings": dict(self._buildings),
                 "click_upgrades": dict(self._click_upgrades),
+                "troop_levels": dict(self._troop_levels),
+                "active_units": self._active_unit_count,
+                "max_units": self._max_units_per_player,
                 "turrets": [t if t is not None else "" for t in self._turrets],
                 "active_spell": str(active_spell["id"]) if active_spell else "",
                 "spell_charge": round(self._spell_charge, 3),
@@ -299,6 +322,8 @@ class ClickEconomy(metaclass=Singleton):
                 return self._handle_age(item_id)
             if category == "spell":
                 return self._handle_spell(item_id)
+            if category == "troop_upgrade":
+                return self._handle_troop_upgrade(item_id)
 
             return self._reject(f"Catégorie inconnue: {category}")
 
@@ -359,6 +384,11 @@ class ClickEconomy(metaclass=Singleton):
         if self._age < age_req:
             return self._reject(f"{cfg['name']} requiert l'Âge {age_req}")
 
+        if self._active_unit_count >= self._max_units_per_player:
+            return self._reject(
+                f"Armée pleine ({self._active_unit_count}/{self._max_units_per_player})"
+            )
+
         cost = int(cfg["cost"])
         if self._gold < cost:
             return self._reject(
@@ -367,9 +397,40 @@ class ClickEconomy(metaclass=Singleton):
 
         self._gold -= cost
         self._troops_deployed += 1
+        self._active_unit_count += 1
         self._last_error = ""
         self.publish_resources_state()
         self._publish_validated_action("troop", item_id)
+        return True
+
+    def _handle_troop_upgrade(self, unit_id: str) -> bool:
+        cfg = self._units_cfg.get(unit_id)
+        if cfg is None:
+            return self._reject(f"Unité inconnue: {unit_id}")
+
+        if self._age < self._troop_upgrade_age_req:
+            return self._reject(
+                f"L'arbre des troupes requiert l'Âge {self._troop_upgrade_age_req}"
+            )
+
+        cur_lvl = max(1, int(self._troop_levels.get(unit_id, 1)))
+        if cur_lvl >= self._troop_upgrade_max_level:
+            return self._reject(
+                f"{cfg['name']} déjà au niveau maximum ({self._troop_upgrade_max_level})"
+            )
+
+        cost = self.get_troop_upgrade_cost(unit_id)
+        if self._gold < cost:
+            return self._reject(
+                f"Or insuffisant pour améliorer {cfg['name']} ({cost} Or requis)"
+            )
+
+        self._gold -= cost
+        new_lvl = cur_lvl + 1
+        self._troop_levels[unit_id] = new_lvl
+        self._last_error = ""
+        self.publish_resources_state()
+        self._publish_validated_action("troop_upgrade", unit_id, level=new_lvl)
         return True
 
     def _handle_turret(self, item_id: str, slot: Any) -> bool:
@@ -510,9 +571,56 @@ class ClickEconomy(metaclass=Singleton):
 
             gold_bonus = max(0.0, float(data.get("gold_bonus", 0)))
             xp_bonus = max(0, int(data.get("xp_bonus", 0)))
+            refund_reason = str(data.get("refund_reason", ""))
+            if refund_reason == "unit_cap_reached":
+                self._gold += gold_bonus
+                self._troops_deployed = max(0, self._troops_deployed - 1)
+                self._active_unit_count = self._max_units_per_player
+                self._last_error = (
+                    f"Armée pleine ({self._max_units_per_player}/{self._max_units_per_player}) — or remboursé"
+                )
+                self.publish_resources_state()
+                return True
             self._gold += gold_bonus
             self._xp += xp_bonus
             self.publish_resources_state()
+            return True
+
+    def on_world_state(self, payload_str: str) -> bool:
+        if not isinstance(payload_str, str) or not payload_str.strip():
+            return False
+        try:
+            data = json.loads(payload_str)
+        except (json.JSONDecodeError, TypeError):
+            return False
+        if not isinstance(data, dict):
+            return False
+        with self._lock:
+            pkey = f"p{self._player_id}"
+            bases = data.get("bases", {})
+            own_base = bases.get(pkey, {}) if isinstance(bases, dict) else {}
+            if isinstance(own_base, dict) and "unit_count" in own_base:
+                new_count = max(0, int(own_base["unit_count"]))
+            else:
+                units = data.get("units", [])
+                new_count = sum(
+                    1
+                    for u in units
+                    if isinstance(u, dict) and int(u.get("owner", 0)) == self._player_id
+                )
+            new_max = int(
+                (own_base.get("max_units") if isinstance(own_base, dict) else None)
+                or data.get("max_units_per_player")
+                or self._max_units_per_player
+            )
+            changed = (
+                new_count != self._active_unit_count
+                or new_max != self._max_units_per_player
+            )
+            self._active_unit_count = new_count
+            self._max_units_per_player = max(1, new_max)
+            if changed:
+                self.publish_resources_state()
             return True
 
     def on_game_paused(self, paused: Any) -> None:

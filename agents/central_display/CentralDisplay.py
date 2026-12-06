@@ -146,8 +146,8 @@ class CentralDisplay(metaclass=Singleton):
             if isinstance(item, dict) and item.get("id")
         ]
 
-        self._wb_width: int = 1200
-        self._wb_height: int = 600
+        self._wb_width: int = 1440
+        self._wb_height: int = 820
         self._whiteboard_connected: bool = False
         self._world_state: dict[str, Any] = {}
         self._pending_chat_events: list[str] = []
@@ -235,6 +235,9 @@ class CentralDisplay(metaclass=Singleton):
             self._farm_ids: dict[str, int] = {}
             self._pending_farms: set[str] = set()
             self._orphaned_farm_keys: set[str] = set()
+            self._farm_qty_ids: dict[str, int] = {}
+            self._pending_farm_qtys: set[str] = set()
+            self._orphaned_farm_qty_keys: set[str] = set()
             self._spell_ids: dict[str, int] = {}
             self._pending_spells: set[str] = set()
             self._orphaned_spell_keys: set[str] = set()
@@ -330,6 +333,11 @@ class CentralDisplay(metaclass=Singleton):
             return dict(self._farm_ids)
 
     @property
+    def farm_qty_element_ids(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._farm_qty_ids)
+
+    @property
     def spell_element_ids(self) -> dict[str, int]:
         with self._lock:
             return dict(self._spell_ids)
@@ -363,6 +371,7 @@ class CentralDisplay(metaclass=Singleton):
                 + len(self._age_badge_ids)
                 + len(self._turret_ids)
                 + len(self._farm_ids)
+                + len(self._farm_qty_ids)
                 + len(self._spell_ids)
                 + len(self._spell_fx_ids)
                 + len(self._attack_ids)
@@ -549,6 +558,21 @@ class CentralDisplay(metaclass=Singleton):
                     igs.service_call("Whiteboard", "remove", (int(element_id),), None)
                 return
 
+            if token.startswith("FARM_QTY:"):
+                key = token.split(":", 1)[1]
+                is_pending = key in self._pending_farm_qtys
+                self._pending_farm_qtys.discard(key)
+                if (
+                    is_pending
+                    and key in self._active_farm_keys()
+                    and key not in self._orphaned_farm_qty_keys
+                ):
+                    self._farm_qty_ids[key] = int(element_id)
+                else:
+                    self._orphaned_farm_qty_keys.discard(key)
+                    igs.service_call("Whiteboard", "remove", (int(element_id),), None)
+                return
+
             if token.startswith("SPELL:"):
                 key = token.split(":", 1)[1]
                 is_pending = key in self._pending_spells
@@ -667,6 +691,7 @@ class CentralDisplay(metaclass=Singleton):
                 or self._unit_hp_ids
                 or self._turret_ids
                 or self._farm_ids
+                or self._farm_qty_ids
                 or self._spell_ids
                 or self._spell_fx_ids
                 or self._attack_ids
@@ -677,6 +702,7 @@ class CentralDisplay(metaclass=Singleton):
                 or self._pending_age_badges
                 or self._pending_turrets
                 or self._pending_farms
+                or self._pending_farm_qtys
                 or self._pending_spells
                 or self._pending_spell_fx
                 or self._pending_attacks
@@ -695,6 +721,7 @@ class CentralDisplay(metaclass=Singleton):
             return
         if w <= 0:
             return
+        w = max(1400, w)
         with self._lock:
             if w != self._wb_width:
                 self._wb_width = w
@@ -707,6 +734,7 @@ class CentralDisplay(metaclass=Singleton):
             return
         if h <= 0:
             return
+        h = max(800, h)
         with self._lock:
             if h != self._wb_height:
                 self._wb_height = h
@@ -720,6 +748,8 @@ class CentralDisplay(metaclass=Singleton):
             return
         if w <= 0 or h <= 0:
             return
+        w = max(1400, w)
+        h = max(800, h)
         with self._lock:
             if w != self._wb_width or h != self._wb_height:
                 self._wb_width = w
@@ -733,6 +763,7 @@ class CentralDisplay(metaclass=Singleton):
             or self._unit_ids
             or self._unit_hp_ids
             or self._farm_ids
+            or self._farm_qty_ids
             or self._spell_fx_ids
             or self._attack_ids
             or self._pending_decor
@@ -740,6 +771,7 @@ class CentralDisplay(metaclass=Singleton):
             or self._pending_units
             or self._pending_unit_hp
             or self._pending_farms
+            or self._pending_farm_qtys
             or self._pending_spell_fx
             or self._pending_attacks
         ):
@@ -768,6 +800,7 @@ class CentralDisplay(metaclass=Singleton):
                 or self._unit_hp_ids
                 or self._turret_ids
                 or self._farm_ids
+                or self._farm_qty_ids
                 or self._spell_ids
                 or self._spell_fx_ids
                 or self._attack_ids
@@ -952,7 +985,7 @@ class CentralDisplay(metaclass=Singleton):
         self._last_rendered[token] = initial_state
         self._rpc_updates_sent += 1
 
-    def _sync_dynamic_shape(
+    def _sync_dynamic_visual(
         self,
         ids_map: dict[str, int],
         pending_set: set[str],
@@ -967,8 +1000,97 @@ class CentralDisplay(metaclass=Singleton):
         stroke: str,
         stroke_width: float,
         gen_start: int,
+        sprite_key: str = "",
     ) -> int:
         tok = f"{tok_prefix}:{key}"
+        use_img = bool(
+            sprite_key
+            and self._use_sprites
+            and sprite_key in self._sprites_b64
+        )
+        if use_img:
+            img_w, img_h = self._sprite_aspect_size(sprite_key, max(12.0, float(h)))
+            rx = float(round(x + (w - img_w) * 0.5, 1))
+            ry = float(round(y + (h - img_h) * 0.5, 1))
+            if key not in ids_map and key not in pending_set:
+                pending_set.add(key)
+                if not self._add_image(
+                    tok,
+                    sprite_key,
+                    rx,
+                    ry,
+                    img_w,
+                    img_h,
+                    {"x": rx, "y": ry, "sprite": sprite_key, "is_image": True},
+                ):
+                    self._add_shape(
+                        tok,
+                        shape_type,
+                        float(round(x, 1)),
+                        float(round(y, 1)),
+                        float(round(max(2.0, w), 1)),
+                        float(round(max(2.0, h), 1)),
+                        fill,
+                        stroke,
+                        stroke_width,
+                        {
+                            "x": float(round(x, 1)),
+                            "y": float(round(y, 1)),
+                            "width": float(round(max(2.0, w), 1)),
+                            "height": float(round(max(2.0, h), 1)),
+                            "fill": fill,
+                            "stroke": stroke,
+                            "is_image": False,
+                        },
+                    )
+                return 1
+            if key in ids_map:
+                eid = ids_map[key]
+                prev = self._last_rendered.setdefault(tok, {})
+                if not prev.get("is_image") or prev.get("sprite") != sprite_key:
+                    ids_map.pop(key, None)
+                    self._last_rendered.pop(tok, None)
+                    igs.service_call("Whiteboard", "remove", (eid,), None)
+                    self._rpc_updates_sent += 1
+                    if self._scene_gen != gen_start:
+                        return 1
+                    pending_set.add(key)
+                    if not self._add_image(
+                        tok,
+                        sprite_key,
+                        rx,
+                        ry,
+                        img_w,
+                        img_h,
+                        {"x": rx, "y": ry, "sprite": sprite_key, "is_image": True},
+                    ):
+                        self._add_shape(
+                            tok,
+                            shape_type,
+                            float(round(x, 1)),
+                            float(round(y, 1)),
+                            float(round(max(2.0, w), 1)),
+                            float(round(max(2.0, h), 1)),
+                            fill,
+                            stroke,
+                            stroke_width,
+                            {"x": float(round(x, 1)), "y": float(round(y, 1)), "is_image": False},
+                        )
+                    return 2
+                if (
+                    abs(rx - float(prev.get("x", -9999.0))) >= 1.0
+                    or abs(ry - float(prev.get("y", -9999.0))) >= 1.0
+                ):
+                    igs.service_call("Whiteboard", "moveTo", (eid, rx, ry), None)
+                    if self._scene_gen != gen_start:
+                        return 1
+                    prev["x"] = rx
+                    prev["y"] = ry
+                    self._rpc_updates_sent += 1
+                    return 1
+                return 0
+            return 0
+
         rx = float(round(x, 1))
         ry = float(round(y, 1))
         rw = float(round(max(2.0, w), 1))
@@ -985,12 +1107,33 @@ class CentralDisplay(metaclass=Singleton):
                 fill,
                 stroke,
                 stroke_width,
-                {"x": rx, "y": ry, "width": rw, "height": rh, "fill": fill, "stroke": stroke},
+                {"x": rx, "y": ry, "width": rw, "height": rh, "fill": fill, "stroke": stroke, "is_image": False},
             )
             return 1
         if key in ids_map:
             eid = ids_map[key]
             prev = self._last_rendered.setdefault(tok, {})
+            if prev.get("is_image"):
+                ids_map.pop(key, None)
+                self._last_rendered.pop(tok, None)
+                igs.service_call("Whiteboard", "remove", (eid,), None)
+                self._rpc_updates_sent += 1
+                if self._scene_gen != gen_start:
+                    return 1
+                pending_set.add(key)
+                self._add_shape(
+                    tok,
+                    shape_type,
+                    rx,
+                    ry,
+                    rw,
+                    rh,
+                    fill,
+                    stroke,
+                    stroke_width,
+                    {"x": rx, "y": ry, "width": rw, "height": rh, "fill": fill, "stroke": stroke, "is_image": False},
+                )
+                return 2
             ops = 0
             if (
                 abs(rx - float(prev.get("x", -9999.0))) >= 1.0
@@ -1034,13 +1177,57 @@ class CentralDisplay(metaclass=Singleton):
             return ops
         return 0
 
+    def _sync_dynamic_shape(
+        self,
+        ids_map: dict[str, int],
+        pending_set: set[str],
+        tok_prefix: str,
+        key: str,
+        shape_type: str,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        fill: str,
+        stroke: str,
+        stroke_width: float,
+        gen_start: int,
+    ) -> int:
+        return self._sync_dynamic_visual(
+            ids_map,
+            pending_set,
+            tok_prefix,
+            key,
+            shape_type,
+            x,
+            y,
+            w,
+            h,
+            fill,
+            stroke,
+            stroke_width,
+            gen_start,
+            sprite_key="",
+        )
+
+    @staticmethod
+    def _explosion_sprite_for_progress(t: float) -> str:
+        if t < 0.34:
+            return "fx_explosion_1"
+        if t < 0.68:
+            return "fx_explosion_2"
+        return "fx_explosion_3"
+
     def _compute_spell_visuals(
         self,
         sp: dict[str, Any],
         lane_left: float,
         lane_w: float,
         lane_y: float,
-    ) -> tuple[tuple[str, float, float, float, float, str, str, float], list[tuple[str, str, float, float, float, float, str, str, float]]]:
+    ) -> tuple[
+        tuple[str, float, float, float, float, str, str, float],
+        list[tuple[str, str, float, float, float, float, str, str, float, str]],
+    ]:
         sp_id = str(sp.get("id", ""))
         owner = int(sp.get("owner", 1))
         progress = max(0.0, min(1.0, float(sp.get("progress", 0.0))))
@@ -1048,12 +1235,12 @@ class CentralDisplay(metaclass=Singleton):
         target_xs = [max(0.0, min(1.0, float(v))) for v in raw_xs] if isinstance(raw_xs, list) else []
         owner_stroke = "#42A5F5" if owner == 1 else "#EF5350"
         sp_col = SPELL_COLORS.get(sp_id, "#FFD54F")
-        fx_list: list[tuple[str, str, float, float, float, float, str, str, float]] = []
+        fx_list: list[tuple[str, str, float, float, float, float, str, str, float, str]] = []
 
         if sp_id == "sort_guerison":
             center_norm = sum(target_xs) / len(target_xs) if target_xs else (0.15 if owner == 1 else 0.85)
             pulse = 0.5 + 0.5 * math.sin(progress * 4.0 * math.pi)
-            aura_w = max(175.0, lane_w * (0.32 + 0.08 * pulse))
+            aura_w = max(195.0, lane_w * (0.32 + 0.08 * pulse))
             aura_h = 56.0 + 18.0 * pulse
             cx = lane_left + center_norm * lane_w
             main_shape = (
@@ -1066,69 +1253,73 @@ class CentralDisplay(metaclass=Singleton):
                 "#E8F5E9",
                 3.5,
             )
-            for idx in range(5):
-                phase = (progress * 2.2 + idx * 0.20) % 1.0
-                px = cx + (idx - 2) * (aura_w * 0.19)
-                py = lane_y - 24.0 - phase * 130.0
-                sz = 22.0 - 8.0 * phase
-                fx_list.append((str(idx), "ellipse", px - sz * 0.5, py, sz, sz, "#B9F6CA", "#43B581", 2.0))
+            fx_list.append(("aura_sprite", "ellipse", cx - 95.0, lane_y - 104.0, 190.0, 112.0, "#66BB6A", "#E8F5E9", 2.0, "fx_heal_aura"))
+            for idx in range(4):
+                phase = (progress * 2.2 + idx * 0.24) % 1.0
+                px = cx + (idx - 1.5) * (aura_w * 0.24)
+                py = lane_y - 30.0 - phase * 125.0
+                sz = 20.0 - 7.0 * phase
+                fx_list.append((str(idx), "ellipse", px - sz * 0.5, py, sz, sz, "#B9F6CA", "#43B581", 2.0, ""))
             return main_shape, fx_list
 
         if sp_id == "sort_foudre":
             xs = target_xs[:3] if target_xs else ([0.65] if owner == 1 else [0.35])
-            bolt_w = max(20.0, 44.0 * (1.0 - 0.45 * progress))
+            bolt_w = max(24.0, 48.0 * (1.0 - 0.35 * progress))
             drop = min(1.0, progress * 2.4)
             first_x = lane_left + xs[0] * lane_w
-            cloud_y = lane_y - 255.0
+            cloud_y = lane_y - 265.0
             main_shape = (
                 "ellipse",
-                first_x - 70.0,
+                first_x - 74.0,
                 cloud_y,
-                140.0,
-                40.0,
+                148.0,
+                42.0,
                 "#29B6F6",
                 "#E1F5FE",
                 3.0,
             )
             for idx, x_norm in enumerate(xs):
                 bx = lane_left + x_norm * lane_w
-                bolt_h = max(26.0, (lane_y - (cloud_y + 24.0)) * drop)
+                bolt_h = max(72.0, (lane_y - (cloud_y + 20.0)) * drop)
                 fx_list.append(
                     (
                         str(idx),
                         "rectangle",
                         bx - bolt_w * 0.5,
-                        cloud_y + 24.0,
+                        cloud_y + 20.0,
                         bolt_w,
                         bolt_h,
                         "#E1F5FE" if progress < 0.45 else "#29B6F6",
                         "#81D4FA",
                         2.5,
+                        "fx_lightning_bolt",
                     )
                 )
-                ring_w = 48.0 + 36.0 * min(1.0, progress * 1.6)
+                ring_w = 56.0 + 40.0 * min(1.0, progress * 1.6)
+                exp_spr = self._explosion_sprite_for_progress(progress)
                 fx_list.append(
                     (
                         f"imp_{idx}",
                         "ellipse",
                         bx - ring_w * 0.5,
-                        lane_y - 16.0,
+                        lane_y - 44.0,
                         ring_w,
-                        24.0,
+                        56.0,
                         "#81D4FA",
                         "#FFFFFF",
                         2.5,
+                        exp_spr,
                     )
                 )
             return main_shape, fx_list
 
         if sp_id == "pluie_meteores":
             wave_x = lane_left + lane_w * progress if owner == 1 else lane_left + lane_w * (1.0 - progress)
-            wave_w = max(145.0, lane_w * 0.34)
+            wave_w = max(165.0, lane_w * 0.34)
             main_shape = (
                 "rectangle",
                 max(lane_left, min(lane_left + lane_w - wave_w, wave_x - wave_w * 0.5)),
-                lane_y - 225.0,
+                lane_y - 235.0,
                 wave_w,
                 24.0,
                 "#E53935",
@@ -1143,34 +1334,48 @@ class CentralDisplay(metaclass=Singleton):
                 mx = lane_left + x_norm * lane_w
                 if phase < 0.72:
                     t = phase / 0.72
-                    my = lane_y - 245.0 + t * 220.0
-                    fx_list.append((str(idx), "ellipse", mx - 21.0, my, 42.0, 42.0, "#FF7043", "#FFD54F", 3.0))
+                    my = lane_y - 255.0 + t * 215.0
+                    fx_list.append((str(idx), "ellipse", mx - 30.0, my, 60.0, 68.0, "#FF7043", "#FFD54F", 3.0, "fx_meteor"))
                 else:
                     t = (phase - 0.72) / 0.28
-                    rad = 52.0 + 60.0 * t
-                    fx_list.append((str(idx), "ellipse", mx - rad * 0.5, lane_y - 22.0, rad, 34.0 + 12.0 * t, "#E53935", "#FFAB40", 3.0))
+                    rad = 64.0 + 48.0 * t
+                    fx_list.append(
+                        (
+                            str(idx),
+                            "ellipse",
+                            mx - rad * 0.5,
+                            lane_y - 68.0,
+                            rad,
+                            74.0,
+                            "#E53935",
+                            "#FFAB40",
+                            3.0,
+                            self._explosion_sprite_for_progress(t),
+                        )
+                    )
             return main_shape, fx_list
 
-        sweep_w = max(120.0, lane_w * (0.24 + 0.76 * min(1.0, progress * 1.4)))
+        sweep_w = max(130.0, lane_w * (0.24 + 0.76 * min(1.0, progress * 1.4)))
         sweep_x = lane_left if owner == 1 else lane_left + lane_w - sweep_w
         main_shape = (
             "rectangle",
             sweep_x,
-            lane_y - 205.0,
+            lane_y - 215.0,
             sweep_w,
             18.0,
             sp_col,
             owner_stroke,
             3.0,
         )
+        arrow_spr = f"fx_arrow_p{owner}"
         salve_xs = (target_xs[:6] if target_xs else []) or ([0.15, 0.3, 0.45, 0.6, 0.75, 0.9] if owner == 1 else [0.85, 0.7, 0.55, 0.4, 0.25, 0.1])
         while len(salve_xs) < 6:
             salve_xs.append(salve_xs[-1])
         for idx, x_norm in enumerate(salve_xs[:6]):
             phase = (progress * 2.2 + idx * 0.17) % 1.0
             ax = lane_left + x_norm * lane_w
-            ay = lane_y - 210.0 + phase * 195.0
-            fx_list.append((str(idx), "rectangle", ax - 4.0, ay, 8.0, 36.0, "#FFD54F", "#FFF8E1", 2.0))
+            ay = lane_y - 215.0 + phase * 195.0
+            fx_list.append((str(idx), "rectangle", ax - 16.0, ay, 32.0, 26.0, "#FFD54F", "#FFF8E1", 2.0, arrow_spr))
         return main_shape, fx_list
 
     def _compute_attack_visuals(
@@ -1180,7 +1385,7 @@ class CentralDisplay(metaclass=Singleton):
         lane_w: float,
         lane_y: float,
         turret_positions: dict[str, tuple[str, float, float]],
-    ) -> list[tuple[str, str, float, float, float, float, str, str, float]]:
+    ) -> list[tuple[str, str, float, float, float, float, str, str, float, str]]:
         atk_id = str(atk.get("id", ""))
         atk_type = str(atk.get("type", "melee"))
         owner = int(atk.get("owner", 1))
@@ -1194,7 +1399,7 @@ class CentralDisplay(metaclass=Singleton):
         slot = atk.get("turret_slot")
 
         src_x = lane_left + src_norm * lane_w
-        src_y = lane_y - (145.0 if src_air else 38.0)
+        src_y = lane_y - (145.0 if src_air else 42.0)
         if atk_type.startswith("turret_") and slot is not None:
             t_key = f"p{owner}:{int(slot)}"
             if t_key in turret_positions:
@@ -1205,58 +1410,63 @@ class CentralDisplay(metaclass=Singleton):
                 src_y = lane_y - 140.0
 
         dst_x = lane_left + dst_norm * lane_w
-        dst_y = lane_y - (145.0 if dst_air else 34.0)
+        dst_y = lane_y - (145.0 if dst_air else 38.0)
 
         if atk_type == "melee":
             pulse = math.sin(progress * math.pi)
+            slash_spr = f"fx_slash_p{owner}"
             if style == "aoe_cleave":
-                diam = max(48.0, min(145.0, max(56.0, aoe_norm * lane_w * 2.0)) * (0.58 + 0.55 * pulse))
-                return [(atk_id, "ellipse", dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, "#FFAB40", "#FFF3E0", 3.5)]
-            diam = 28.0 + 32.0 * pulse
-            return [(atk_id, "ellipse", dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, "#FFD54F", "#FFFFFF", 3.0)]
+                diam = max(56.0, min(145.0, max(62.0, aoe_norm * lane_w * 2.0)) * (0.62 + 0.45 * pulse))
+                return [(atk_id, "ellipse", dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, "#FFAB40", "#FFF3E0", 3.5, slash_spr)]
+            diam = 40.0 + 26.0 * pulse
+            return [(atk_id, "ellipse", dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, "#FFD54F", "#FFFFFF", 3.0, slash_spr)]
 
         if atk_type == "turret_enfer":
             pulse = 0.5 + 0.5 * math.sin(progress * 4.0 * math.pi)
-            thick = 14.0 + 8.0 * pulse
-            segs: list[tuple[str, str, float, float, float, float, str, str, float]] = []
-            for seg_i, frac in enumerate((0.18, 0.38, 0.58, 0.78, 1.0)):
+            thick = 18.0 + 8.0 * pulse
+            segs: list[tuple[str, str, float, float, float, float, str, str, float, str]] = []
+            for seg_i, frac in enumerate((0.20, 0.42, 0.64, 0.84, 1.0)):
                 px = src_x + (dst_x - src_x) * frac
                 py = src_y + (dst_y - src_y) * frac
-                sz = thick + (14.0 if seg_i == 4 else 0.0)
-                col = "#FFF59D" if seg_i == 4 else ("#FF9800" if seg_i % 2 == 0 else "#FF5722")
-                segs.append((f"{atk_id}:{seg_i}", "ellipse", px - sz * 0.5, py - sz * 0.5, sz, sz, col, "#FFEB3B", 2.5))
+                is_tip = seg_i == 4
+                sz = 46.0 if is_tip else (thick + 10.0)
+                col = "#FFF59D" if is_tip else ("#FF9800" if seg_i % 2 == 0 else "#FF5722")
+                spr = "fx_explosion_1" if is_tip else "fx_inferno_beam"
+                segs.append((f"{atk_id}:{seg_i}", "ellipse", px - sz * 0.5, py - sz * 0.5, sz, sz, col, "#FFEB3B", 2.5, spr))
             return segs
 
         if atk_type == "turret_mortier":
             if progress < 0.78:
                 t = progress / 0.78
                 px = src_x + (dst_x - src_x) * t
-                py = src_y + (dst_y - src_y) * t - 155.0 * math.sin(math.pi * t)
-                return [(atk_id, "ellipse", px - 13.0, py - 13.0, 26.0, 26.0, "#FF7043", "#FFD54F", 3.0)]
+                py = src_y + (dst_y - src_y) * t - 165.0 * math.sin(math.pi * t)
+                return [(atk_id, "ellipse", px - 18.0, py - 18.0, 36.0, 36.0, "#FF7043", "#FFD54F", 3.0, "fx_mortar_shell")]
             t = (progress - 0.78) / 0.22
-            blast_d = max(56.0, min(170.0, max(84.0, aoe_norm * lane_w * 2.6)) * (0.45 + 0.65 * t))
-            return [(atk_id, "ellipse", dst_x - blast_d * 0.5, dst_y - blast_d * 0.35, blast_d, max(36.0, blast_d * 0.55), "#E53935", "#FFD54F", 3.5)]
+            blast_d = max(72.0, min(175.0, max(92.0, aoe_norm * lane_w * 2.6)) * (0.52 + 0.55 * t))
+            return [(atk_id, "ellipse", dst_x - blast_d * 0.5, dst_y - blast_d * 0.45, blast_d, max(58.0, blast_d * 0.72), "#E53935", "#FFD54F", 3.5, self._explosion_sprite_for_progress(t))]
 
         if atk_type == "turret_canon":
             if progress >= 0.85:
-                return [(atk_id, "ellipse", dst_x - 26.0, dst_y - 26.0, 52.0, 52.0, "#FF9800", "#FFF3E0", 3.5)]
+                t = (progress - 0.85) / 0.15
+                return [(atk_id, "ellipse", dst_x - 30.0, dst_y - 30.0, 60.0, 60.0, "#FF9800", "#FFF3E0", 3.5, self._explosion_sprite_for_progress(t))]
             t = progress / 0.85
             px = src_x + (dst_x - src_x) * t
             py = src_y + (dst_y - src_y) * t - 42.0 * math.sin(math.pi * t)
-            return [(atk_id, "ellipse", px - 11.0, py - 11.0, 22.0, 22.0, "#37474F", "#CFD8DC", 3.0)]
+            return [(atk_id, "ellipse", px - 16.0, py - 16.0, 32.0, 32.0, "#37474F", "#CFD8DC", 3.0, "fx_cannonball")]
 
         px = src_x + (dst_x - src_x) * progress
         py = src_y + (dst_y - src_y) * progress - 24.0 * math.sin(math.pi * progress)
         if style in ("fireball", "dragon_fire"):
             if progress >= 0.85:
-                return [(atk_id, "ellipse", dst_x - 27.0, dst_y - 27.0, 54.0, 54.0, "#FF7043", "#FFD54F", 3.5)]
-            return [(atk_id, "ellipse", px - 12.0, py - 12.0, 24.0, 24.0, "#FF8F00", "#FFF176", 3.0)]
+                t = (progress - 0.85) / 0.15
+                return [(atk_id, "ellipse", dst_x - 32.0, dst_y - 32.0, 64.0, 64.0, "#FF7043", "#FFD54F", 3.5, self._explosion_sprite_for_progress(t))]
+            return [(atk_id, "ellipse", px - 22.0, py - 15.0, 44.0, 30.0, "#FF8F00", "#FFF176", 3.0, f"fx_fireball_p{owner}")]
         if style == "arcane":
             if progress >= 0.85:
-                return [(atk_id, "ellipse", dst_x - 29.0, dst_y - 29.0, 58.0, 58.0, "#AB47BC", "#80DEEA", 3.5)]
-            return [(atk_id, "ellipse", px - 12.0, py - 12.0, 24.0, 24.0, "#CE93D8", "#80DEEA", 3.0)]
+                return [(atk_id, "ellipse", dst_x - 32.0, dst_y - 32.0, 64.0, 64.0, "#AB47BC", "#80DEEA", 3.5, "fx_explosion_2")]
+            return [(atk_id, "ellipse", px - 17.0, py - 17.0, 34.0, 34.0, "#CE93D8", "#80DEEA", 3.0, "fx_arcane_orb")]
 
-        return [(atk_id, "rectangle", px - 14.0, py - 3.5, 28.0, 7.0, "#FFD54F", "#FFF8E1", 2.0)]
+        return [(atk_id, "rectangle", px - 18.0, py - 8.0, 36.0, 16.0, "#FFD54F", "#FFF8E1", 2.0, f"fx_arrow_p{owner}")]
 
     def _ensure_decor_shape(
         self,
@@ -1314,10 +1524,10 @@ class CentralDisplay(metaclass=Singleton):
 
             wb_w = float(self._wb_width)
             wb_h = float(self._wb_height)
-            lane_left = wb_w * 0.16
-            lane_right = wb_w * 0.84
+            lane_left = wb_w * 0.145
+            lane_right = wb_w * 0.855
             lane_w = max(100.0, lane_right - lane_left)
-            lane_y = wb_h * 0.72
+            lane_y = wb_h * 0.70
 
             default_hp = int(self._ages_by_level.get(1, {}).get("hdv_max_hp", 1000))
             bases = self._world_state.get("bases", {})
@@ -1754,7 +1964,19 @@ class CentralDisplay(metaclass=Singleton):
                         self._rpc_updates_sent += 1
                         ops_this_tick += 1
 
-            # 2b-bis. Bâtiments de ressources visibles sur le Whiteboard (sans texte superflu)
+            # 2b-bis. Bâtiments de ressources visibles sur le Whiteboard + compteur "xN"
+            for f_key in list(self._farm_qty_ids.keys()):
+                if f_key not in active_farms:
+                    eid = self._farm_qty_ids.pop(f_key)
+                    self._last_rendered.pop(f"FARM_QTY:{f_key}", None)
+                    igs.service_call("Whiteboard", "remove", (eid,), None)
+                    self._rpc_updates_sent += 1
+                    ops_this_tick += 1
+
+            for f_key in list(self._pending_farm_qtys):
+                if f_key not in active_farms:
+                    self._orphaned_farm_qty_keys.add(f_key)
+
             for f_key in list(self._farm_ids.keys()):
                 if f_key not in active_farms:
                     eid = self._farm_ids.pop(f_key)
@@ -1767,19 +1989,19 @@ class CentralDisplay(metaclass=Singleton):
                 if f_key not in active_farms:
                     self._orphaned_farm_keys.add(f_key)
 
-            farm_target_h = round(max(50.0, min(72.0, wb_h * 0.11)), 1)
-            for f_key, (b_id, f_pid, _f_lvl, slot_i) in active_farms.items():
+            farm_target_h = round(max(50.0, min(72.0, wb_h * 0.10)), 1)
+            for f_key, (b_id, f_pid, f_lvl, slot_i) in active_farms.items():
                 f_sprite = f"farm_{b_id}_p{f_pid}"
                 f_img_w, f_img_h = self._sprite_aspect_size(f_sprite, farm_target_h)
                 col = slot_i % 3
                 row = slot_i // 3
-                step_x = max(54.0, wb_w * 0.048)
+                step_x = max(58.0, wb_w * 0.048)
                 if f_pid == 1:
-                    fx = round(10.0 + col * step_x, 1)
+                    fx = round(12.0 + col * step_x, 1)
                 else:
-                    fx = round(wb_w - 10.0 - col * step_x - f_img_w, 1)
-                fy = round(lane_y + 18.0 + row * (farm_target_h * 0.92), 1)
-                fy = min(fy, round(wb_h - f_img_h - 4.0, 1))
+                    fx = round(wb_w - 12.0 - col * step_x - f_img_w, 1)
+                fy = round(lane_y + 18.0 + row * (farm_target_h + 18.0), 1)
+                fy = min(fy, round(wb_h - f_img_h - 16.0, 1))
                 tok = f"FARM:{f_key}"
                 f_fill = FARM_FALLBACK_COLORS.get(b_id, "#FFB300")
                 f_stroke = "#42A5F5" if f_pid == 1 else "#EF5350"
@@ -1817,6 +2039,39 @@ class CentralDisplay(metaclass=Singleton):
                         self._rpc_updates_sent += 1
                         ops_this_tick += 1
 
+                qty_text = f"x{max(1, int(f_lvl))}"
+                qx = round(fx + f_img_w * 0.56, 1)
+                qy = round(fy + f_img_h - 6.0, 1)
+                qty_tok = f"FARM_QTY:{f_key}"
+                if f_key not in self._farm_qty_ids and f_key not in self._pending_farm_qtys:
+                    self._pending_farm_qtys.add(f_key)
+                    self._add_text(
+                        qty_tok,
+                        qty_text,
+                        qx,
+                        qy,
+                        "#FFD54F",
+                        {"text": qty_text, "x": qx, "y": qy},
+                    )
+                    ops_this_tick += 1
+                elif f_key in self._farm_qty_ids:
+                    qeid = self._farm_qty_ids[f_key]
+                    prev_q = self._last_rendered.setdefault(qty_tok, {})
+                    if (
+                        abs(qx - float(prev_q.get("x", -9999.0))) >= 1.0
+                        or abs(qy - float(prev_q.get("y", -9999.0))) >= 1.0
+                    ):
+                        igs.service_call("Whiteboard", "moveTo", (qeid, float(qx), float(qy)), None)
+                        prev_q["x"] = qx
+                        prev_q["y"] = qy
+                        self._rpc_updates_sent += 1
+                        ops_this_tick += 1
+                    if prev_q.get("text") != qty_text and f_key in self._farm_qty_ids:
+                        igs.service_call("Whiteboard", "setStringProperty", (qeid, "text", qty_text), None)
+                        prev_q["text"] = qty_text
+                        self._rpc_updates_sent += 1
+                        ops_this_tick += 1
+
             # 2c. Sorts ultimes actifs sur la ligne (animation progressive + FX)
             active_spells_map: dict[str, dict[str, Any]] = {}
             for sp in self._world_state.get("active_spells", []):
@@ -1836,7 +2091,7 @@ class CentralDisplay(metaclass=Singleton):
                 if s_key not in active_spells_map:
                     self._orphaned_spell_keys.add(s_key)
 
-            desired_spell_fx: dict[str, tuple[str, float, float, float, float, str, str, float]] = {}
+            desired_spell_fx: dict[str, tuple[str, float, float, float, float, str, str, float, str]] = {}
             for s_key, sp in active_spells_map.items():
                 main_shape, fx_items = self._compute_spell_visuals(sp, lane_left, lane_w, lane_y)
                 m_shape, mx, my, mw, mh, m_fill, m_stroke, m_sw = main_shape
@@ -1857,7 +2112,7 @@ class CentralDisplay(metaclass=Singleton):
                 )
                 if self._scene_gen != gen_start:
                     return
-                for fx_idx, f_shape, fx, fy, fw, fh, f_fill, f_stroke, f_sw in fx_items:
+                for fx_idx, f_shape, fx, fy, fw, fh, f_fill, f_stroke, f_sw, f_spr in fx_items:
                     desired_spell_fx[f"{s_key}:{fx_idx}"] = (
                         f_shape,
                         fx,
@@ -1867,6 +2122,7 @@ class CentralDisplay(metaclass=Singleton):
                         f_fill,
                         f_stroke,
                         f_sw,
+                        f_spr,
                     )
 
             for fx_key in list(self._spell_fx_ids.keys()):
@@ -1881,8 +2137,8 @@ class CentralDisplay(metaclass=Singleton):
                 if fx_key not in desired_spell_fx:
                     self._orphaned_spell_fx_keys.add(fx_key)
 
-            for fx_key, (f_shape, fx, fy, fw, fh, f_fill, f_stroke, f_sw) in desired_spell_fx.items():
-                ops_this_tick += self._sync_dynamic_shape(
+            for fx_key, (f_shape, fx, fy, fw, fh, f_fill, f_stroke, f_sw, f_spr) in desired_spell_fx.items():
+                ops_this_tick += self._sync_dynamic_visual(
                     self._spell_fx_ids,
                     self._pending_spell_fx,
                     "SPELL_FX",
@@ -1896,6 +2152,7 @@ class CentralDisplay(metaclass=Singleton):
                     f_stroke,
                     f_sw,
                     gen_start,
+                    sprite_key=f_spr,
                 )
                 if self._scene_gen != gen_start:
                     return
@@ -1934,7 +2191,7 @@ class CentralDisplay(metaclass=Singleton):
 
             # 4. Unités sur la ligne 1D (formes/tailles par rôle + élan mêlée + mini barre PV dirty-checked)
             melee_lunge_by_uid: dict[str, float] = {}
-            desired_attacks: dict[str, tuple[str, float, float, float, float, str, str, float]] = {}
+            desired_attacks: dict[str, tuple[str, float, float, float, float, str, str, float, str]] = {}
             for atk in self._world_state.get("attacks", []):
                 if not isinstance(atk, dict) or not atk.get("id"):
                     continue
@@ -1944,10 +2201,10 @@ class CentralDisplay(metaclass=Singleton):
                     melee_lunge_by_uid[str(atk["source_uid"])] = round(
                         dir_sign * math.sin(atk_prog * math.pi) * 12.0, 1
                     )
-                for a_key, a_shape, ax, ay, aw, ah, a_fill, a_stroke, a_sw in self._compute_attack_visuals(
+                for a_key, a_shape, ax, ay, aw, ah, a_fill, a_stroke, a_sw, a_spr in self._compute_attack_visuals(
                     atk, lane_left, lane_w, lane_y, active_turrets
                 ):
-                    desired_attacks[a_key] = (a_shape, ax, ay, aw, ah, a_fill, a_stroke, a_sw)
+                    desired_attacks[a_key] = (a_shape, ax, ay, aw, ah, a_fill, a_stroke, a_sw, a_spr)
 
             units = [
                 u for u in self._world_state.get("units", []) if isinstance(u, dict)
@@ -2151,8 +2408,8 @@ class CentralDisplay(metaclass=Singleton):
                 if a_key not in desired_attacks:
                     self._orphaned_attack_keys.add(a_key)
 
-            for a_key, (a_shape, ax, ay, aw, ah, a_fill, a_stroke, a_sw) in desired_attacks.items():
-                ops_this_tick += self._sync_dynamic_shape(
+            for a_key, (a_shape, ax, ay, aw, ah, a_fill, a_stroke, a_sw, a_spr) in desired_attacks.items():
+                ops_this_tick += self._sync_dynamic_visual(
                     self._attack_ids,
                     self._pending_attacks,
                     "ATK",
@@ -2166,6 +2423,7 @@ class CentralDisplay(metaclass=Singleton):
                     a_stroke,
                     a_sw,
                     gen_start,
+                    sprite_key=a_spr,
                 )
                 if self._scene_gen != gen_start:
                     return

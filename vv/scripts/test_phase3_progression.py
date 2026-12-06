@@ -372,6 +372,8 @@ def _wire_solo_vs_ai(
     bus.observe_input("kill_reward", lambda _t, _n, _vt, val, obj: obj.on_kill_reward(val), econ_p1)
     bus.input_create("reset_game", bus.IMPULSION_T, None)
     bus.observe_input("reset_game", lambda _t, _n, _vt, _v, obj: obj.on_reset_game(), econ_p1)
+    bus.input_create("world_state", bus.STRING_T, None)
+    bus.observe_input("world_state", lambda _t, _n, _vt, val, obj: obj.on_world_state(val), econ_p1)
     bus.output_create("resources_state", bus.STRING_T, None)
     bus.output_create("validated_action", bus.STRING_T, None)
     bus.timer_start(econ_p1.economy_tick_ms, 0, lambda _tid, obj: obj.timer_timeout(), econ_p1)
@@ -443,6 +445,7 @@ def _wire_solo_vs_ai(
     bus.mapping_add("action_request", "InputControllerAgent_P1", "action_request")
     bus.mapping_add("reset_game", "InputControllerAgent_P1", "reset_game")
     bus.mapping_add("kill_reward", "GameEngineAgent", "kill_reward_p1")
+    bus.mapping_add("world_state", "GameEngineAgent", "world_state")
 
     bus.agent_set_name("InputControllerAgent_P1")
     bus.mapping_add("resources_state", "ClickEconomyAgent_P1", "resources_state")
@@ -557,7 +560,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
         children_by_uuid = {c["uuid"]: c for c in view["children"]}
         classes_by_uuid = {c["uuid"]: c for c in data["library"]["classes"]}
         self.assertEqual(len(view["children"]), 8)
-        self.assertEqual(len(view["links"]["others"]), 43)
+        self.assertEqual(len(view["links"]["others"]), 45)
         self.assertIn("EnemyAIAgent", {c["name"] for c in view["children"]})
 
         for link in view["links"]["others"]:
