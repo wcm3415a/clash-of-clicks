@@ -1,0 +1,1937 @@
+#!/usr/bin/env python3
+# coding: utf-8
+
+"""
+Suite de tests V&V — Phase 4 (Intégration finale, Tolérance aux pannes & Livraison) — Clash of Clicks.
+
+Exécution par défaut (bus Ingescape simulé en mémoire + Whiteboard simulé + Pygame headless) :
+    python3 vv/scripts/test_phase4_robustness.py -v
+
+Exécution optionnelle contre de vrais agents Ingescape (redémarrage à chaud d'agents) :
+    python3 vv/scripts/test_phase4_robustness.py --live --device lo0 --port 5670
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import types
+import unittest
+from pathlib import Path
+from typing import Any, Callable
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+CONFIG_PATH = ROOT_DIR / "config" / "config.json"
+PLATFORM_PATH = ROOT_DIR / "platform" / "clash_of_clicks.igssystem"
+REQUIREMENTS_PATH = ROOT_DIR / "docs" / "REQUIREMENTS.md"
+TRACEABILITY_PATH = ROOT_DIR / "vv" / "traceability.md"
+SCRIPTS_DIR = ROOT_DIR / "scripts"
+
+CLICK_ECONOMY_DIR = ROOT_DIR / "agents" / "click_economy"
+INPUT_CONTROLLER_DIR = ROOT_DIR / "agents" / "input_controller"
+GAME_ENGINE_DIR = ROOT_DIR / "agents" / "game_engine"
+CENTRAL_DISPLAY_DIR = ROOT_DIR / "agents" / "central_display"
+ENEMY_AI_DIR = ROOT_DIR / "agents" / "enemy_ai"
+
+
+class MockWhiteboard:
+    """Simulateur du Whiteboard natif Ingescape avec gestion d'arrêt/redémarrage."""
+
+    def __init__(self, bus: "MockIngescapeBus") -> None:
+        self.bus = bus
+        self.name = "Whiteboard"
+        self.next_element_id = 1
+        self.elements: dict[int, dict[str, Any]] = {}
+        self.service_calls: list[tuple[str, tuple[Any, ...], str | None]] = []
+        self.native_inputs: dict[str, list[Any]] = {}
+        self.width = 1200
+        self.height = 600
+        self.online = True
+
+    def reset(self) -> None:
+        self.next_element_id = 1
+        self.elements.clear()
+        self.service_calls.clear()
+        self.native_inputs.clear()
+        self.online = True
+
+    def crash(self) -> None:
+        self.online = False
+        self.elements.clear()
+
+    def restart(self) -> None:
+        self.online = True
+        self.elements.clear()
+
+    def receive_native_input(self, input_name: str, value: Any) -> None:
+        if not self.online:
+            return
+        self.native_inputs.setdefault(input_name, []).append(value)
+        if input_name == "clear":
+            self.elements.clear()
+
+    def handle_service_call(
+        self,
+        caller_agent: str,
+        service_name: str,
+        arguments: tuple[Any, ...] | None,
+        token: str | None,
+    ) -> None:
+        args = tuple(arguments) if arguments is not None else ()
+        self.service_calls.append((service_name, args, token))
+        if not self.online:
+            return
+
+        if service_name == "clear":
+            self.elements.clear()
+            return
+        if service_name in ("hideLabels", "showLabels"):
+            return
+        if service_name == "getWhiteboardSize":
+            self.bus.deliver_service_reply(
+                self.name,
+                caller_agent,
+                "getWhiteboardSizeResult",
+                (self.width, self.height),
+                token,
+            )
+            return
+
+        if service_name in ("addShape", "addText", "addImage"):
+            eid = self.next_element_id
+            self.next_element_id += 1
+            self.elements[eid] = {
+                "service": service_name,
+                "args": list(args),
+                "token": token,
+            }
+            self.bus.deliver_service_reply(
+                self.name,
+                caller_agent,
+                "elementCreated",
+                (eid,),
+                token,
+            )
+            return
+
+        if service_name in ("moveTo", "setStringProperty", "setDoubleProperty", "remove"):
+            eid = int(args[0])
+            succeeded = eid in self.elements
+            if succeeded and service_name == "remove":
+                self.elements.pop(eid, None)
+            elif succeeded and service_name in ("setStringProperty", "setDoubleProperty"):
+                self.elements[eid].setdefault("props", {})[str(args[1])] = args[2]
+            self.bus.deliver_service_reply(
+                self.name,
+                caller_agent,
+                "actionResult",
+                (succeeded,),
+                token,
+            )
+
+
+class MockIngescapeBus(types.ModuleType):
+    """Simulateur du bus Ingescape (PUB/SUB, timers, RPC, déconnexion d'agents)."""
+
+    INTEGER_T = 1
+    DOUBLE_T = 2
+    BOOL_T = 3
+    STRING_T = 4
+    IMPULSION_T = 5
+    DATA_T = 6
+
+    INPUT_T = 1
+    OUTPUT_T = 2
+
+    PEER_ENTERED = 1
+    PEER_EXITED = 2
+    AGENT_ENTERED = 3
+    AGENT_UPDATED_DEFINITION = 4
+    AGENT_KNOWS_US = 5
+    AGENT_EXITED = 6
+    AGENT_UPDATED_MAPPING = 7
+    AGENT_WON_ELECTION = 8
+    AGENT_LOST_ELECTION = 9
+
+    def __init__(self) -> None:
+        super().__init__("ingescape")
+        self.whiteboard = MockWhiteboard(self)
+        self.reset()
+
+    def reset(self) -> None:
+        self.active_agent = "DefaultAgent"
+        self.started = False
+        self.agent_classes: dict[str, str] = {}
+        self.inputs: dict[str, dict[str, int]] = {}
+        self.outputs: dict[str, dict[str, int]] = {}
+        self.observers: dict[tuple[str, str], tuple[Callable[..., Any], Any]] = {}
+        self.agent_event_observers: dict[str, tuple[Callable[..., Any], Any]] = {}
+        self.services: dict[tuple[str, str], tuple[Callable[..., Any], Any]] = {}
+        self.service_args: dict[tuple[str, str], list[tuple[str, int]]] = {}
+        self.mappings: list[tuple[str, str, str, str]] = []
+        self.timers: dict[int, tuple[int, int, Callable[..., Any], Any]] = {}
+        self.next_timer_id = 1
+        self.events_log: list[tuple[str, str, Any]] = []
+        self.logs: list[tuple[str, str]] = []
+        self.offline_agents: set[str] = set()
+        self.whiteboard.reset()
+
+    def set_active_agent(self, name: str) -> None:
+        self.active_agent = name
+
+    def mark_agent_offline(self, name: str) -> None:
+        self.offline_agents.add(name)
+
+    def mark_agent_online(self, name: str) -> None:
+        self.offline_agents.discard(name)
+
+    def version(self) -> str:
+        return "4.0.0-mock"
+
+    def protocol(self) -> int:
+        return 5
+
+    def agent_set_name(self, name: str) -> None:
+        self.active_agent = name
+        self.inputs.setdefault(name, {})
+        self.outputs.setdefault(name, {})
+
+    def definition_set_class(self, class_name: str) -> None:
+        self.agent_classes[self.active_agent] = class_name
+
+    def log_set_console(self, enabled: bool) -> None:
+        del enabled
+
+    def log_set_file(self, enabled: bool, path: Any) -> None:
+        del enabled, path
+
+    def log_set_stream(self, enabled: bool) -> None:
+        del enabled
+
+    def set_command_line(self, cmd: str) -> None:
+        del cmd
+
+    def debug(self, msg: str) -> None:
+        self.logs.append(("DEBUG", str(msg)))
+
+    def info(self, msg: str) -> None:
+        self.logs.append(("INFO", str(msg)))
+
+    def warn(self, msg: str) -> None:
+        self.logs.append(("WARN", str(msg)))
+
+    def error(self, msg: str) -> None:
+        self.logs.append(("ERROR", str(msg)))
+
+    def net_devices_list(self) -> list[str]:
+        return ["lo0"]
+
+    def net_addresses_list(self) -> list[str]:
+        return ["127.0.0.1"]
+
+    def start_with_device(self, device: str, port: int) -> None:
+        del device, port
+        self.started = True
+
+    def is_started(self) -> bool:
+        return self.started
+
+    def stop(self) -> None:
+        self.started = False
+
+    def input_create(self, name: str, value_type: int, initial_value: Any) -> None:
+        del initial_value
+        self.inputs.setdefault(self.active_agent, {})[name] = value_type
+
+    def output_create(self, name: str, value_type: int, initial_value: Any) -> None:
+        del initial_value
+        self.outputs.setdefault(self.active_agent, {})[name] = value_type
+
+    def observe_input(self, name: str, callback: Callable[..., Any], my_data: Any) -> None:
+        self.observers[(self.active_agent, name)] = (callback, my_data)
+
+    def observe_agent_events(self, callback: Callable[..., Any], my_data: Any) -> None:
+        self.agent_event_observers[self.active_agent] = (callback, my_data)
+
+    def mapping_add(self, input_name: str, source_agent: str, source_output: str) -> None:
+        entry = (self.active_agent, input_name, source_agent, source_output)
+        if entry not in self.mappings:
+            self.mappings.append(entry)
+
+    def _dispatch_output(self, output_name: str, value_type: int, value: Any) -> None:
+        source_agent = self.active_agent
+        self.events_log.append((source_agent, output_name, value))
+
+        for dest_agent, dest_input, src_agent, src_output in list(self.mappings):
+            if src_agent == source_agent and src_output == output_name:
+                if dest_agent in self.offline_agents:
+                    continue
+                if dest_agent == "Whiteboard":
+                    self.whiteboard.receive_native_input(dest_input, value)
+                    continue
+                obs = self.observers.get((dest_agent, dest_input))
+                if obs is not None:
+                    callback, my_data = obs
+                    prev = self.active_agent
+                    self.active_agent = dest_agent
+                    try:
+                        callback(self.INPUT_T, dest_input, value_type, value, my_data)
+                    finally:
+                        self.active_agent = prev
+
+    def output_set_string(self, name: str, value: str) -> None:
+        self._dispatch_output(name, self.STRING_T, value)
+
+    def output_set_impulsion(self, name: str) -> None:
+        self._dispatch_output(name, self.IMPULSION_T, None)
+
+    def output_set_bool(self, name: str, value: bool) -> None:
+        self._dispatch_output(name, self.BOOL_T, bool(value))
+
+    def output_set_int(self, name: str, value: int) -> None:
+        self._dispatch_output(name, self.INTEGER_T, int(value))
+
+    def service_init(self, name: str, callback: Callable[..., Any], my_data: Any) -> None:
+        self.services[(self.active_agent, name)] = (callback, my_data)
+
+    def service_arg_add(self, service_name: str, arg_name: str, value_type: int) -> None:
+        self.service_args.setdefault((self.active_agent, service_name), []).append(
+            (arg_name, value_type)
+        )
+
+    def service_call(
+        self,
+        agent_name: str,
+        service_name: str,
+        arguments: tuple[Any, ...] | None,
+        token: str | None,
+    ) -> None:
+        caller = self.active_agent
+        if agent_name == "Whiteboard":
+            self.whiteboard.handle_service_call(caller, service_name, arguments, token)
+
+    def deliver_service_reply(
+        self,
+        sender_name: str,
+        target_agent: str,
+        service_name: str,
+        tuple_args: tuple[Any, ...],
+        token: str | None,
+    ) -> None:
+        entry = self.services.get((target_agent, service_name))
+        if entry is None:
+            return
+        cb, my_data = entry
+        prev = self.active_agent
+        self.active_agent = target_agent
+        try:
+            cb(sender_name, f"uuid-{sender_name}", service_name, tuple_args, token or "", my_data)
+        finally:
+            self.active_agent = prev
+
+    def trigger_agent_event(self, target_agent: str, event: int, peer_name: str) -> None:
+        obs = self.agent_event_observers.get(target_agent)
+        if obs is None:
+            return
+        cb, my_data = obs
+        prev = self.active_agent
+        self.active_agent = target_agent
+        try:
+            cb(event, f"uuid-{peer_name}", peer_name, None, my_data)
+        finally:
+            self.active_agent = prev
+
+    def timer_start(
+        self, delay_ms: int, repeat_count: int, callback: Callable[..., Any], my_data: Any
+    ) -> int:
+        tid = self.next_timer_id
+        self.next_timer_id += 1
+        self.timers[tid] = (delay_ms, repeat_count, callback, my_data)
+        return tid
+
+    def timer_stop(self, timer_id: int) -> None:
+        self.timers.pop(timer_id, None)
+
+    def fire_timer(self, agent_instance: Any) -> None:
+        for tid, (_, _, cb, my_data) in list(self.timers.items()):
+            if my_data is agent_instance:
+                cb(tid, my_data)
+
+
+MOCK_BUS = MockIngescapeBus()
+if "--live" not in sys.argv:
+    sys.modules["ingescape"] = MOCK_BUS
+
+sys.path.insert(0, str(CLICK_ECONOMY_DIR))
+sys.path.insert(0, str(INPUT_CONTROLLER_DIR))
+sys.path.insert(0, str(GAME_ENGINE_DIR))
+sys.path.insert(0, str(CENTRAL_DISPLAY_DIR))
+sys.path.insert(0, str(ENEMY_AI_DIR))
+
+from ClickEconomy import ClickEconomy  # noqa: E402
+from InputController import InputController  # noqa: E402
+from GameEngine import GameEngine  # noqa: E402
+from CentralDisplay import CentralDisplay  # noqa: E402
+from EnemyAI import EnemyAI  # noqa: E402
+from ui import ClickerUI  # noqa: E402
+
+
+def _register_click_economy(bus: MockIngescapeBus, player_id: int) -> ClickEconomy:
+    name = f"ClickEconomyAgent_P{player_id}"
+    bus.agent_set_name(name)
+    bus.definition_set_class("ClickEconomy")
+    ClickEconomy._instances.clear()
+    econ = ClickEconomy(player_id=player_id, config_path=CONFIG_PATH)
+    bus.input_create("click_farm", bus.IMPULSION_T, None)
+    bus.observe_input("click_farm", lambda _t, _n, _vt, _v, obj: obj.on_click_farm(), econ)
+    bus.input_create("action_request", bus.STRING_T, None)
+    bus.observe_input("action_request", lambda _t, _n, _vt, val, obj: obj.on_action_request(val), econ)
+    bus.input_create("kill_reward", bus.STRING_T, None)
+    bus.observe_input("kill_reward", lambda _t, _n, _vt, val, obj: obj.on_kill_reward(val), econ)
+    bus.input_create("reset_game", bus.IMPULSION_T, None)
+    bus.observe_input("reset_game", lambda _t, _n, _vt, _v, obj: obj.on_reset_game(), econ)
+    bus.input_create("game_paused", bus.BOOL_T, False)
+    bus.observe_input("game_paused", lambda _t, _n, _vt, val, obj: obj.on_game_paused(val), econ)
+    bus.input_create("world_state", bus.STRING_T, None)
+    bus.observe_input("world_state", lambda _t, _n, _vt, val, obj: obj.on_world_state(val), econ)
+    bus.output_create("resources_state", bus.STRING_T, None)
+    bus.output_create("validated_action", bus.STRING_T, None)
+    bus.observe_agent_events(
+        lambda ev, _u, _n, _d, obj: obj.publish_resources_state() if ev == bus.AGENT_KNOWS_US else None,
+        econ,
+    )
+    bus.timer_start(econ.economy_tick_ms, 0, lambda _tid, obj: obj.timer_timeout(), econ)
+    return econ
+
+
+def _register_input_controller(bus: MockIngescapeBus, player_id: int) -> InputController:
+    name = f"InputControllerAgent_P{player_id}"
+    bus.agent_set_name(name)
+    bus.definition_set_class("InputController")
+    InputController._instances.clear()
+    ctrl = InputController(player_id=player_id, config_path=CONFIG_PATH)
+    bus.input_create("resources_state", bus.STRING_T, None)
+    bus.observe_input("resources_state", lambda _t, _n, _vt, val, obj: obj.on_resources_state(val), ctrl)
+    bus.input_create("world_state", bus.STRING_T, None)
+    bus.observe_input("world_state", lambda _t, _n, _vt, val, obj: obj.on_world_state(val), ctrl)
+    bus.output_create("click_farm", bus.IMPULSION_T, None)
+    bus.output_create("action_request", bus.STRING_T, None)
+    bus.output_create("reset_game", bus.IMPULSION_T, None)
+    bus.output_create("game_paused", bus.BOOL_T, False)
+    bus.output_create("player_chat", bus.STRING_T, None)
+    bus.observe_agent_events(lambda ev, _u, pname, _d, obj: obj.on_agent_event(ev, pname), ctrl)
+    return ctrl
+
+
+def _register_enemy_ai(bus: MockIngescapeBus, difficulty: str = "medium") -> EnemyAI:
+    bus.agent_set_name("EnemyAIAgent")
+    bus.definition_set_class("EnemyAI")
+    EnemyAI._instances.clear()
+    ai = EnemyAI(difficulty=difficulty, config_path=CONFIG_PATH)
+    bus.input_create("world_state", bus.STRING_T, None)
+    bus.observe_input("world_state", lambda _t, _n, _vt, val, obj: obj.on_world_state(val), ai)
+    bus.input_create("kill_reward", bus.STRING_T, None)
+    bus.observe_input("kill_reward", lambda _t, _n, _vt, val, obj: obj.on_kill_reward(val), ai)
+    bus.input_create("reset_game", bus.IMPULSION_T, None)
+    bus.observe_input("reset_game", lambda _t, _n, _vt, _v, obj: obj.on_reset_game(), ai)
+    bus.input_create("game_paused", bus.BOOL_T, False)
+    bus.observe_input("game_paused", lambda _t, _n, _vt, val, obj: obj.on_game_paused(val), ai)
+    bus.output_create("validated_action", bus.STRING_T, None)
+    bus.output_create("resources_state", bus.STRING_T, None)
+    bus.observe_agent_events(
+        lambda ev, _u, _n, _d, obj: obj.publish_resources_state() if ev == bus.AGENT_KNOWS_US else None,
+        ai,
+    )
+    bus.timer_start(ai.ai_tick_ms, 0, lambda _tid, obj: obj.timer_timeout(), ai)
+    return ai
+
+
+def _wire_solo_system(bus: MockIngescapeBus, difficulty: str = "medium") -> dict[str, Any]:
+    econ_p1 = _register_click_economy(bus, player_id=1)
+    ctrl_p1 = _register_input_controller(bus, player_id=1)
+    ai = _register_enemy_ai(bus, difficulty=difficulty)
+
+    bus.agent_set_name("GameEngineAgent")
+    bus.definition_set_class("GameEngine")
+    engine = GameEngine(config_path=CONFIG_PATH)
+    bus.input_create("validated_action_p1", bus.STRING_T, None)
+    bus.observe_input("validated_action_p1", lambda _t, _n, _vt, val, obj: obj.on_validated_action(1, val), engine)
+    bus.input_create("validated_action_p2", bus.STRING_T, None)
+    bus.observe_input("validated_action_p2", lambda _t, _n, _vt, val, obj: obj.on_validated_action(2, val), engine)
+    bus.input_create("reset_game", bus.IMPULSION_T, None)
+    bus.observe_input("reset_game", lambda _t, _n, _vt, _v, obj: obj.on_reset_game(), engine)
+    bus.input_create("game_paused", bus.BOOL_T, False)
+    bus.observe_input("game_paused", lambda _t, _n, _vt, val, obj: obj.on_game_paused(val), engine)
+    bus.output_create("world_state", bus.STRING_T, None)
+    bus.output_create("kill_reward_p1", bus.STRING_T, None)
+    bus.output_create("kill_reward_p2", bus.STRING_T, None)
+    bus.observe_agent_events(
+        lambda ev, _u, _n, _d, obj: obj.publish_world_state() if ev == bus.AGENT_KNOWS_US else None,
+        engine,
+    )
+    bus.timer_start(engine.engine_tick_ms, 0, lambda _tid, obj: obj.timer_timeout(), engine)
+
+    bus.agent_set_name("CentralDisplayAgent")
+    bus.definition_set_class("CentralDisplay")
+    display = CentralDisplay(config_path=CONFIG_PATH)
+    bus.input_create("world_state", bus.STRING_T, None)
+    bus.observe_input("world_state", lambda _t, _n, _vt, val, obj: obj.on_world_state(val), display)
+    bus.input_create("reset_game", bus.IMPULSION_T, None)
+    bus.observe_input("reset_game", lambda _t, _n, _vt, _v, obj: obj.on_reset_game(), display)
+    bus.input_create("whiteboardWidth", bus.INTEGER_T, None)
+    bus.observe_input("whiteboardWidth", lambda _t, _n, _vt, val, obj: obj.on_whiteboard_width(val), display)
+    bus.input_create("whiteboardHeight", bus.INTEGER_T, None)
+    bus.observe_input("whiteboardHeight", lambda _t, _n, _vt, val, obj: obj.on_whiteboard_height(val), display)
+    bus.input_create("lastAction", bus.STRING_T, None)
+    bus.observe_input("lastAction", lambda _t, _n, _vt, val, obj: obj.on_last_action(val), display)
+    bus.input_create("ui_error", bus.STRING_T, None)
+    bus.observe_input("ui_error", lambda _t, _n, _vt, val, obj: obj.on_ui_error(val), display)
+    bus.input_create("player_chat", bus.STRING_T, None)
+    bus.observe_input("player_chat", lambda _t, _n, _vt, val, obj: obj.on_player_chat(val), display)
+    bus.output_create("title", bus.STRING_T, None)
+    bus.output_create("backgroundColor", bus.STRING_T, None)
+    bus.output_create("chatMessage", bus.STRING_T, None)
+    bus.output_create("labelsVisible", bus.BOOL_T, None)
+    bus.output_create("clear", bus.IMPULSION_T, None)
+    bus.service_init("elementCreated", lambda _sn, _su, _s, args, tok, obj: obj.element_created(args[0], tok), display)
+    bus.service_arg_add("elementCreated", "elementId", bus.INTEGER_T)
+    bus.service_init("actionResult", lambda _sn, _su, _s, args, tok, obj: obj.on_action_result(bool(args[0]), tok), display)
+    bus.service_arg_add("actionResult", "succeeded", bus.BOOL_T)
+    bus.service_init("getWhiteboardSizeResult", lambda _sn, _su, _s, args, _tok, obj: obj.on_whiteboard_size_result(args[0], args[1]), display)
+    bus.service_arg_add("getWhiteboardSizeResult", "width", bus.INTEGER_T)
+    bus.service_arg_add("getWhiteboardSizeResult", "height", bus.INTEGER_T)
+    bus.observe_agent_events(lambda ev, _u, pname, _d, obj: obj.on_agent_event(ev, pname), display)
+    bus.timer_start(display.render_tick_ms, 0, lambda _tid, obj: obj.timer_timeout(), display)
+
+    # Mappings Solo
+    bus.agent_set_name("ClickEconomyAgent_P1")
+    bus.mapping_add("click_farm", "InputControllerAgent_P1", "click_farm")
+    bus.mapping_add("action_request", "InputControllerAgent_P1", "action_request")
+    bus.mapping_add("reset_game", "InputControllerAgent_P1", "reset_game")
+    bus.mapping_add("game_paused", "InputControllerAgent_P1", "game_paused")
+    bus.mapping_add("kill_reward", "GameEngineAgent", "kill_reward_p1")
+    bus.mapping_add("world_state", "GameEngineAgent", "world_state")
+
+    bus.agent_set_name("InputControllerAgent_P1")
+    bus.mapping_add("resources_state", "ClickEconomyAgent_P1", "resources_state")
+    bus.mapping_add("world_state", "GameEngineAgent", "world_state")
+
+    bus.agent_set_name("EnemyAIAgent")
+    bus.mapping_add("world_state", "GameEngineAgent", "world_state")
+    bus.mapping_add("kill_reward", "GameEngineAgent", "kill_reward_p2")
+    bus.mapping_add("reset_game", "InputControllerAgent_P1", "reset_game")
+    bus.mapping_add("game_paused", "InputControllerAgent_P1", "game_paused")
+
+    bus.agent_set_name("GameEngineAgent")
+    bus.mapping_add("validated_action_p1", "ClickEconomyAgent_P1", "validated_action")
+    bus.mapping_add("validated_action_p2", "EnemyAIAgent", "validated_action")
+    bus.mapping_add("reset_game", "InputControllerAgent_P1", "reset_game")
+    bus.mapping_add("game_paused", "InputControllerAgent_P1", "game_paused")
+
+    bus.agent_set_name("CentralDisplayAgent")
+    bus.mapping_add("world_state", "GameEngineAgent", "world_state")
+    bus.mapping_add("reset_game", "InputControllerAgent_P1", "reset_game")
+    bus.mapping_add("whiteboardWidth", "Whiteboard", "whiteboardWidth")
+    bus.mapping_add("whiteboardHeight", "Whiteboard", "whiteboardHeight")
+    bus.mapping_add("lastAction", "Whiteboard", "lastAction")
+    bus.mapping_add("ui_error", "Whiteboard", "ui_error")
+    bus.mapping_add("player_chat", "InputControllerAgent_P1", "player_chat")
+    bus.mapping_add("player_chat", "InputControllerAgent_P2", "player_chat")
+
+    bus.agent_set_name("Whiteboard")
+    bus.mapping_add("title", "CentralDisplayAgent", "title")
+    bus.mapping_add("backgroundColor", "CentralDisplayAgent", "backgroundColor")
+    bus.mapping_add("chatMessage", "CentralDisplayAgent", "chatMessage")
+    bus.mapping_add("labelsVisible", "CentralDisplayAgent", "labelsVisible")
+    bus.mapping_add("clear", "CentralDisplayAgent", "clear")
+
+    # Initialisations & connexion Whiteboard
+    bus.set_active_agent("ClickEconomyAgent_P1")
+    econ_p1.publish_resources_state()
+    bus.set_active_agent("EnemyAIAgent")
+    ai.publish_resources_state()
+    bus.set_active_agent("GameEngineAgent")
+    engine.publish_world_state()
+    bus.trigger_agent_event("CentralDisplayAgent", bus.AGENT_KNOWS_US, "Whiteboard")
+
+    return {
+        "econ_p1": econ_p1,
+        "ctrl_p1": ctrl_p1,
+        "ai": ai,
+        "engine": engine,
+        "display": display,
+    }
+
+
+class TestPhase4RobustnessVV(unittest.TestCase):
+    """Tests V&V Phase 4 : fin de partie, tolérance aux pannes, scripts et traçabilité."""
+
+    def setUp(self) -> None:
+        MOCK_BUS.reset()
+        ClickEconomy._instances.clear()
+        InputController._instances.clear()
+        GameEngine._instances.clear()
+        CentralDisplay._instances.clear()
+        EnemyAI._instances.clear()
+        with CONFIG_PATH.open("r", encoding="utf-8") as handle:
+            self.cfg = json.load(handle)
+
+    def tearDown(self) -> None:
+        ClickEconomy._instances.clear()
+        InputController._instances.clear()
+        GameEngine._instances.clear()
+        CentralDisplay._instances.clear()
+        EnemyAI._instances.clear()
+
+    def test_req01_zero_cross_imports_and_launch_scripts(self) -> None:
+        """REQ-01: Zéro import croisé et validité des scripts launch_solo.sh / launch_1v1.sh."""
+        all_agent_pkgs = {
+            "agents",
+            "click_economy",
+            "ClickEconomy",
+            "input_controller",
+            "InputController",
+            "game_engine",
+            "GameEngine",
+            "central_display",
+            "CentralDisplay",
+            "enemy_ai",
+            "EnemyAI",
+        }
+        folders = [
+            (CLICK_ECONOMY_DIR, all_agent_pkgs - {"click_economy", "ClickEconomy"}),
+            (INPUT_CONTROLLER_DIR, all_agent_pkgs - {"input_controller", "InputController"}),
+            (GAME_ENGINE_DIR, all_agent_pkgs - {"game_engine", "GameEngine"}),
+            (CENTRAL_DISPLAY_DIR, all_agent_pkgs - {"central_display", "CentralDisplay"}),
+            (ENEMY_AI_DIR, all_agent_pkgs - {"enemy_ai", "EnemyAI"}),
+        ]
+        for folder, forbidden in folders:
+            for py_file in folder.glob("*.py"):
+                tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import):
+                        for alias in node.names:
+                            self.assertNotIn(alias.name.split(".")[0], forbidden)
+                    elif isinstance(node, ast.ImportFrom) and node.module:
+                        self.assertNotIn(node.module.split(".")[0], forbidden)
+
+        for script_name in ("launch_solo.sh", "launch_1v1.sh", "launch_p2_remote.sh"):
+            script_path = SCRIPTS_DIR / script_name
+            self.assertTrue(script_path.exists(), f"{script_name} manquant")
+            self.assertTrue(os.access(script_path, os.X_OK), f"{script_name} non exécutable")
+            src = script_path.read_text(encoding="utf-8")
+            self.assertIn('DEVICE="en0"', src)
+            self.assertIn('PORT="5670"', src)
+            self.assertIn("--device", src)
+            self.assertIn("--port", src)
+            self.assertIn("SIGINT", src)
+            self.assertIn("trap ", src)
+            if script_name == "launch_p2_remote.sh":
+                self.assertIn("click_economy/main.py", src)
+                self.assertIn("input_controller/main.py", src)
+                self.assertIn("--player 2", src)
+                self.assertNotIn("game_engine/main.py", src)
+                self.assertNotIn("central_display/main.py", src)
+                self.assertNotIn("enemy_ai/main.py", src)
+
+            res = subprocess.run(
+                ["bash", "-n", str(script_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, f"bash -n échoué sur {script_name}: {res.stderr}")
+
+    def test_req08_full_match_victory_stats_reset_and_replay(self) -> None:
+        """REQ-08: Boucle complète jusqu'à victoire, stats de match, reset_game sans fuite et rejeu."""
+        agents = _wire_solo_system(MOCK_BUS, difficulty="easy")
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        ai: EnemyAI = agents["ai"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        ui = ClickerUI(ctrl_p1)
+        try:
+            # 1. Récolte active + combat initial + passage Âge 2
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(10):
+                ui.handle_click(ui.chest_rect.center)
+            self.assertEqual(ctrl_p1.total_clicks, 10)
+
+            # Simuler primes de combat pour accélérer le passage d'âge et l'assaut final
+            MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+            econ_p1.on_kill_reward(json.dumps({"gold_bonus": 2500, "xp_bonus": 200}))
+
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            self.assertEqual(ui.handle_click(ui.age_upgrade_rect.center), "age:age_2")
+            for _ in range(4):
+                ctrl_p1.emit_action_request("troop", "geant")
+            for _ in range(3):
+                ctrl_p1.emit_action_request("troop", "sorcier")
+
+            # Faire tourner la simulation complète (GameEngine + EnemyAI + CentralDisplay) jusqu'à p1_win
+            for step_idx in range(2200):
+                if step_idx % 10 == 0:
+                    MOCK_BUS.set_active_agent("EnemyAIAgent")
+                    MOCK_BUS.fire_timer(ai)
+                MOCK_BUS.set_active_agent("GameEngineAgent")
+                MOCK_BUS.fire_timer(engine)
+                if step_idx % 2 == 0:
+                    MOCK_BUS.set_active_agent("CentralDisplayAgent")
+                    MOCK_BUS.fire_timer(display)
+                if engine.match_status == "p1_win":
+                    break
+
+            self.assertEqual(engine.match_status, "p1_win")
+
+            # Tick final d'affichage pour poser le panneau de statistiques SUMMARY:*
+            MOCK_BUS.set_active_agent("CentralDisplayAgent")
+            MOCK_BUS.fire_timer(display)
+            self.assertEqual(len(display.summary_element_ids), 4)
+
+            # Dirty checking sur le panneau de fin de match
+            before_rpc = display.rpc_updates_sent
+            MOCK_BUS.fire_timer(display)
+            self.assertEqual(display.rpc_updates_sent, before_rpc)
+
+            # Vérifier les 4 statistiques de match (temps, clics, troupes, âge atteint)
+            ws_end = engine.get_world_state_dict()
+            stats = ws_end["match_stats"]
+            self.assertGreater(stats["elapsed_sec"], 0)
+            self.assertGreaterEqual(stats["p1"]["clicks"], 10)
+            self.assertGreaterEqual(stats["p1"]["troops_deployed"], 7)
+            self.assertEqual(stats["p1"]["age_reached"], 2)
+
+            summary = ctrl_p1.get_match_summary()
+            self.assertTrue(summary["is_finished"])
+            self.assertTrue(summary["is_victory"])
+            self.assertEqual(summary["winner"], 1)
+            self.assertGreater(summary["elapsed_sec"], 0)
+            self.assertGreaterEqual(summary["total_clicks"], 10)
+            self.assertGreaterEqual(summary["troops_deployed"], 7)
+            self.assertEqual(summary["age_reached"], 2)
+
+            chat_msgs = wb.native_inputs.get("chatMessage", [])
+            self.assertTrue(
+                any("FIN DE MATCH" in m and "clics" in m and "troupes" in m and "Âge 2" in m for m in chat_msgs)
+            )
+
+            # Rendu Pygame de l'overlay de victoire sans erreur
+            ui.update(0.016)
+            ui.render()
+
+            # 2. Reset via le bouton "Rejouer (Reset)" de l'overlay de fin de partie
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            self.assertEqual(ui.handle_click(ui.play_again_rect.center), "reset_game")
+
+            # Tous les 5 agents doivent être réinitialisés proprement
+            self.assertEqual(econ_p1.get_state_dict()["gold"], int(self.cfg["simulation"]["starting_gold"]))
+            self.assertEqual(econ_p1.get_state_dict()["xp"], 0)
+            self.assertEqual(econ_p1.get_state_dict()["age"], 1)
+            self.assertEqual(econ_p1.get_state_dict()["total_clicks"], 0)
+            self.assertEqual(econ_p1.get_state_dict()["troops_deployed"], 0)
+
+            self.assertEqual(ai.get_state_dict()["gold"], int(self.cfg["simulation"]["starting_gold"]))
+            self.assertEqual(ai.get_state_dict()["age"], 1)
+            self.assertEqual(ai.get_state_dict()["total_clicks"], 0)
+            self.assertEqual(ai.get_state_dict()["troops_deployed"], 0)
+
+            ws_reset = engine.get_world_state_dict()
+            self.assertEqual(ws_reset["match_status"], "waiting")
+            self.assertEqual(ws_reset["elapsed_sec"], 0)
+            self.assertEqual(ws_reset["units"], [])
+            self.assertEqual(ws_reset["bases"]["p1"]["age"], 1)
+            self.assertEqual(ws_reset["bases"]["p2"]["age"], 1)
+            self.assertEqual(ws_reset["match_stats"]["p1"]["clicks"], 0)
+            self.assertEqual(ws_reset["match_stats"]["p1"]["troops_deployed"], 0)
+
+            self.assertEqual(ctrl_p1.total_clicks, 0)
+            self.assertEqual(ctrl_p1.troops_deployed, 0)
+            self.assertFalse(ctrl_p1.get_match_summary()["is_finished"])
+
+            # Zéro fuite sur le Whiteboard après reset_game
+            self.assertEqual(display.total_tracked_elements, 0)
+            self.assertEqual(display.summary_element_ids, {})
+            self.assertEqual(wb.elements, {})
+
+            # Callback tardif post-reset -> doit être supprimé immédiatement (anti-fuite)
+            display.element_created(9999, "UNIT:u-stale")
+            display.element_created(10000, "SUMMARY:BG")
+            self.assertEqual(display.total_tracked_elements, 0)
+
+            # Reconstruction propre au tick suivant (12 décor + 10 statiques + 2 badges d'âge = 24)
+            MOCK_BUS.set_active_agent("CentralDisplayAgent")
+            MOCK_BUS.fire_timer(display)
+            self.assertEqual(len(display.decor_element_ids), 12)
+            self.assertEqual(len(display.static_element_ids), 10)
+            self.assertEqual(len(display.age_badge_element_ids), 2)
+            self.assertEqual(display.summary_element_ids, {})
+            self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+            # 3. Rejouabilité : démarrer une 2e partie immédiatement
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            ctrl_p1.emit_click_farm()
+            ctrl_p1.emit_action_request("troop", "barbare")
+            self.assertEqual(engine.match_status, "running")
+            self.assertEqual(len(engine.get_world_state_dict()["units"]), 1)
+        finally:
+            ui.close()
+
+    def test_req11_whiteboard_hot_disconnect_and_reconnect(self) -> None:
+        """REQ-11: Coupure à chaud du Whiteboard (AGENT_EXITED -> clean_ids -> AGENT_KNOWS_US)."""
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        # Mettre en place une scène riche (Âge 2, tourelle, sort, unités)
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 2000, "xp_bonus": 300}))
+        for _ in range(35):
+            MOCK_BUS.fire_timer(econ_p1)
+
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_upgrade_age()
+        ctrl_p1.emit_buy_turret("canon", slot=0)
+        ctrl_p1.emit_cast_spell()
+        ctrl_p1.emit_action_request("troop", "geant")
+        ctrl_p1.emit_action_request("troop", "sorcier")
+
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(len(display.static_element_ids), 10)
+        self.assertEqual(len(display.turret_element_ids), 1)
+        self.assertEqual(len(display.spell_element_ids), 1)
+        self.assertEqual(len(display.unit_element_ids), 2)
+
+        # Coupure brutale du Whiteboard (arrêt processus)
+        wb.crash()
+        MOCK_BUS.trigger_agent_event("CentralDisplayAgent", MOCK_BUS.AGENT_EXITED, "Whiteboard")
+        self.assertFalse(display.whiteboard_connected)
+        self.assertEqual(display.total_tracked_elements, 0)
+
+        # La simulation continue sans bloquer pendant l'absence du Whiteboard
+        for _ in range(10):
+            MOCK_BUS.set_active_agent("GameEngineAgent")
+            MOCK_BUS.fire_timer(engine)
+            MOCK_BUS.set_active_agent("CentralDisplayAgent")
+            MOCK_BUS.fire_timer(display)
+        self.assertEqual(engine.match_status, "running")
+        self.assertEqual(display.total_tracked_elements, 0)
+
+        # Redémarrage à chaud du Whiteboard
+        wb.restart()
+        MOCK_BUS.trigger_agent_event("CentralDisplayAgent", MOCK_BUS.AGENT_KNOWS_US, "Whiteboard")
+        self.assertTrue(display.whiteboard_connected)
+
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(len(display.static_element_ids), 10)
+        self.assertEqual(len(display.age_badge_element_ids), 2)
+        self.assertEqual(len(display.turret_element_ids), 1)
+        self.assertEqual(len(display.unit_element_ids), 2)
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        # Vérifier que le dirty checking reste efficace juste après reconstruction
+        before_rpc = display.rpc_updates_sent
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(display.rpc_updates_sent, before_rpc)
+
+    def test_req11_enemy_ai_stop_and_restart_mid_game(self) -> None:
+        """REQ-11: Arrêt et relance de EnemyAIAgent en pleine partie sans bloquer GameEngine."""
+        agents = _wire_solo_system(MOCK_BUS, difficulty="hard")
+        ai: EnemyAI = agents["ai"]
+        engine: GameEngine = agents["engine"]
+
+        # Démarrer le match : l'IA accumule de l'or et agit
+        MOCK_BUS.set_active_agent("EnemyAIAgent")
+        for _ in range(15):
+            MOCK_BUS.fire_timer(ai)
+        self.assertGreater(ai.actions_emitted, 0)
+        self.assertEqual(engine.match_status, "running")
+
+        # Simuler une avancée de P2 (Âge 2 + tourelle) avant coupure de EnemyAIAgent
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "age", "item_id": "age_2"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "turret", "item_id": "canon", "slot": 0}))
+
+        # Arrêt brutal de EnemyAIAgent
+        MOCK_BUS.mark_agent_offline("EnemyAIAgent")
+        MOCK_BUS.trigger_agent_event("GameEngineAgent", MOCK_BUS.AGENT_EXITED, "EnemyAIAgent")
+
+        # GameEngine continue sa boucle 50 ms sans blocage pendant 40 ticks (2s)
+        elapsed_before = engine.get_world_state_dict()["elapsed_sec"]
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        for _ in range(40):
+            MOCK_BUS.fire_timer(engine)
+        elapsed_after = engine.get_world_state_dict()["elapsed_sec"]
+        self.assertGreater(elapsed_after, elapsed_before)
+
+        # Relance d'une nouvelle instance EnemyAIAgent en pleine partie
+        MOCK_BUS.mark_agent_online("EnemyAIAgent")
+        new_ai = _register_enemy_ai(MOCK_BUS, difficulty="hard")
+        MOCK_BUS.trigger_agent_event("GameEngineAgent", MOCK_BUS.AGENT_KNOWS_US, "EnemyAIAgent")
+        MOCK_BUS.trigger_agent_event("EnemyAIAgent", MOCK_BUS.AGENT_KNOWS_US, "GameEngineAgent")
+
+        # Vérifier resynchronisation de l'âge et des tourelles P2 sur la nouvelle instance
+        self.assertEqual(new_ai.get_state_dict()["age"], 2)
+        self.assertEqual(new_ai.get_state_dict()["turrets"], ["canon", ""])
+
+        # La nouvelle IA reprend ses déploiements normalement
+        for _ in range(15):
+            MOCK_BUS.set_active_agent("EnemyAIAgent")
+            MOCK_BUS.fire_timer(new_ai)
+        self.assertGreater(new_ai.actions_emitted, 0)
+
+    def test_req11_input_controller_stop_and_restart_mid_game(self) -> None:
+        """REQ-11: Arrêt et relance d'un InputController en pleine partie sans blocage."""
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        for _ in range(25):
+            ctrl_p1.emit_click_farm()
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        ctrl_p1.emit_action_request("troop", "barbare")
+        self.assertEqual(engine.match_status, "running")
+
+        # Coupure de InputControllerAgent_P1
+        MOCK_BUS.mark_agent_offline("InputControllerAgent_P1")
+        MOCK_BUS.trigger_agent_event("ClickEconomyAgent_P1", MOCK_BUS.AGENT_EXITED, "InputControllerAgent_P1")
+        MOCK_BUS.trigger_agent_event("GameEngineAgent", MOCK_BUS.AGENT_EXITED, "InputControllerAgent_P1")
+
+        # ClickEconomy (récolte passive) et GameEngine (combat 1D) continuent normalement
+        for _ in range(5):
+            MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+            MOCK_BUS.fire_timer(econ_p1)
+        for _ in range(20):
+            MOCK_BUS.set_active_agent("GameEngineAgent")
+            MOCK_BUS.fire_timer(engine)
+
+        expected_gold = econ_p1.get_state_dict()["gold"]
+        self.assertGreater(expected_gold, 5)
+
+        # Relance de InputControllerAgent_P1
+        MOCK_BUS.mark_agent_online("InputControllerAgent_P1")
+        new_ctrl = _register_input_controller(MOCK_BUS, player_id=1)
+        MOCK_BUS.trigger_agent_event("ClickEconomyAgent_P1", MOCK_BUS.AGENT_KNOWS_US, "InputControllerAgent_P1")
+        MOCK_BUS.trigger_agent_event("GameEngineAgent", MOCK_BUS.AGENT_KNOWS_US, "InputControllerAgent_P1")
+        MOCK_BUS.trigger_agent_event("InputControllerAgent_P1", MOCK_BUS.AGENT_KNOWS_US, "ClickEconomyAgent_P1")
+        MOCK_BUS.trigger_agent_event("InputControllerAgent_P1", MOCK_BUS.AGENT_KNOWS_US, "GameEngineAgent")
+
+        # Resynchronisation complète et reprise des clics
+        self.assertTrue(new_ctrl.has_synced)
+        self.assertEqual(new_ctrl.get_resources_state()["gold"], expected_gold)
+        self.assertEqual(new_ctrl.total_clicks, 25)
+        self.assertEqual(new_ctrl.troops_deployed, 1)
+        self.assertEqual(new_ctrl.get_world_state()["match_status"], "running")
+
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        new_ctrl.emit_click_farm()
+        self.assertEqual(econ_p1.get_state_dict()["gold"], expected_gold + 1)
+
+    def test_req02_traceability_100_percent_and_repo_size(self) -> None:
+        """REQ-02 & Livraison: 100 % des exigences tracées/validées et taille dépôt < 250 Mo."""
+        req_text = REQUIREMENTS_PATH.read_text(encoding="utf-8")
+        req_ids = sorted(set(re.findall(r"REQ-\d+", req_text)))
+        self.assertEqual(len(req_ids), 12)
+
+        trace_text = TRACEABILITY_PATH.read_text(encoding="utf-8")
+        for req_id in req_ids:
+            pattern = rf"^\|\s*`{req_id}`\s*\|.*\|\s*Validé"
+            self.assertRegex(
+                trace_text,
+                re.compile(pattern, re.MULTILINE),
+                f"{req_id} non tracée comme Validé dans vv/traceability.md",
+            )
+
+        self.assertIn("test_phase4_robustness.py", trace_text)
+
+        # Vérification plateforme .igssystem intacte
+        igssystem = json.loads(PLATFORM_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(len(igssystem["library"]["classes"]), 6)
+        self.assertEqual(len(igssystem["systemViews"][0]["children"]), 8)
+        self.assertEqual(len(igssystem["systemViews"][0]["links"]["others"]), 45)
+
+        # Vérification taille dépôt < 250 Mo
+        total_bytes = sum(
+            p.stat().st_size
+            for p in ROOT_DIR.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts
+        )
+        self.assertLess(total_bytes, 250 * 1024 * 1024)
+
+    def test_polish_village_menu_audio_and_whiteboard(self) -> None:
+        """Polish UX/Gameplay: musique procédurale [M], menu 1J/2J LAN, Mon Village et Whiteboard."""
+        import io
+        import wave
+        from audio import generate_epic_loop_wav
+
+        wav_bytes = generate_epic_loop_wav()
+        self.assertTrue(wav_bytes.startswith(b"RIFF"))
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            self.assertEqual(wf.getnchannels(), 1)
+            self.assertEqual(wf.getsampwidth(), 2)
+            duration_s = wf.getnframes() / float(wf.getframerate())
+            self.assertGreater(duration_s, 10.0)
+            frames = wf.readframes(min(4096, wf.getnframes()))
+            self.assertTrue(any(b != 0 for b in frames))
+
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        ui = ClickerUI(ctrl_p1, show_menu=True, port=5670, device="en0", enable_audio=False)
+        try:
+            self.assertTrue(ui.show_menu)
+            ui.render()
+
+            # Sélection difficulté & lancement Solo
+            hard_rect = next(r for r, d in ui.menu_difficulty_buttons if d == "hard")
+            self.assertEqual(ui.handle_click(hard_rect.center), "menu:difficulty:hard")
+            self.assertEqual(ui.selected_difficulty, "hard")
+            self.assertEqual(ui.handle_click(ui.menu_solo_btn_rect.center), "menu:start_solo:hard")
+            self.assertFalse(ui.show_menu)
+            self.assertEqual(ui.selected_mode, "solo")
+
+            # Bouton Mute [M]
+            self.assertFalse(ui.is_muted)
+            self.assertEqual(ui.handle_click(ui.mute_rect.center), "toggle_mute")
+            self.assertTrue(ui.is_muted)
+            self.assertEqual(ui.handle_click(ui.mute_rect.center), "toggle_mute")
+            self.assertFalse(ui.is_muted)
+
+            # Réouvrir le menu et passer en mode 2J LAN
+            self.assertEqual(ui.handle_click(ui.menu_btn_rect.center), "open_menu")
+            self.assertTrue(ui.show_menu)
+            self.assertEqual(ui.handle_click(ui.menu_lan_btn_rect.center), "menu:start_lan")
+            self.assertFalse(ui.show_menu)
+            self.assertEqual(ui.selected_mode, "lan")
+
+            # Achat de bâtiments de farm + passage d'âges pour tester le rendu Mon Village
+            MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+            econ_p1.on_kill_reward(json.dumps({"gold_bonus": 50000, "xp_bonus": 5000}))
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(3):
+                ctrl_p1.emit_upgrade_age()
+            for b_cfg in self.cfg["farm_buildings"]:
+                for _ in range(3):
+                    ctrl_p1.emit_action_request("building", b_cfg["id"])
+
+            ui.update(0.25)
+            ui.render()
+
+            # Whiteboard : unités distinctes + mini-barres PV + dirty checking
+            ctrl_p1.emit_action_request("troop", "chevalier")
+            ctrl_p1.emit_action_request("troop", "archimage")
+            MOCK_BUS.set_active_agent("CentralDisplayAgent")
+            MOCK_BUS.fire_timer(display)
+            self.assertEqual(len(display.decor_element_ids), 12)
+            self.assertEqual(len(display.unit_element_ids), 2)
+            self.assertEqual(len(display.unit_hp_element_ids), 2)
+            self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+            before_rpc = display.rpc_updates_sent
+            MOCK_BUS.fire_timer(display)
+            self.assertEqual(display.rpc_updates_sent, before_rpc)
+
+            # Reset nettoie tout sans fuite
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            ctrl_p1.emit_reset_game()
+            self.assertEqual(display.total_tracked_elements, 0)
+            self.assertEqual(wb.elements, {})
+        finally:
+            ui.close()
+
+    def test_polish_25d_sprites_and_whiteboard_fallback(self) -> None:
+        """Sprites 2.5D PNG, rendu addImage sur Whiteboard avec dirty checking et repli addShape."""
+        sprites_dir = ROOT_DIR / "assets" / "sprites"
+        png_files = list(sprites_dir.glob("*.png"))
+        self.assertEqual(len(png_files), 68)
+        for p in png_files:
+            self.assertTrue(p.read_bytes().startswith(b"\x89PNG"))
+
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        self.assertTrue(display.using_sprites)
+        self.assertEqual(display.loaded_sprite_count, 68)
+
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_buy_turret("tour_archers", slot=0)
+        ctrl_p1.emit_action_request("troop", "barbare")
+
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        add_image_calls = [c for c in wb.service_calls if c[0] == "addImage"]
+        # 2 HDV + 1 tourelle + 1 barbare = 4 appels addImage
+        self.assertEqual(len(add_image_calls), 4)
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        # Dirty checking strict en mode sprite
+        before = display.rpc_updates_sent
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(display.rpc_updates_sent, before)
+
+        # Passage d'âge met à jour le sprite de l'HDV via remove + addImage
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_upgrade_age()
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertGreater(len([c for c in wb.service_calls if c[0] == "addImage"]), 4)
+
+        # Erreur image Whiteboard -> repli automatique sur formes géométriques (addShape)
+        wb.service_calls.clear()
+        MOCK_BUS.set_active_agent("Whiteboard")
+        MOCK_BUS._dispatch_output("ui_error", MOCK_BUS.STRING_T, "addImage base64 failed")
+        self.assertFalse(display.using_sprites)
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual([c for c in wb.service_calls if c[0] == "addImage"], [])
+        self.assertGreater(len([c for c in wb.service_calls if c[0] == "addShape"]), 0)
+
+    def test_polish_auto_pause_on_menu(self) -> None:
+        """Pause automatique sur le menu d'accueil et reprise au lancement / réouverture."""
+        agents = _wire_solo_system(MOCK_BUS, difficulty="hard")
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        ai: EnemyAI = agents["ai"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+
+        # Préparer un bâtiment passif et une unité pour vérifier le gel complet
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 500, "xp_bonus": 0}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        ctrl_p1.emit_action_request("troop", "barbare")
+        self.assertFalse(engine.paused)
+
+        # Ouverture avec show_menu=True -> pause automatique
+        ui = ClickerUI(ctrl_p1, show_menu=True, port=5670, device="en0", enable_audio=False)
+        try:
+            self.assertTrue(ui.show_menu)
+            self.assertTrue(engine.paused)
+            self.assertTrue(econ_p1.paused)
+            self.assertTrue(ai.paused)
+
+            gold_frozen = econ_p1.get_state_dict()["gold"]
+            unit_x_frozen = engine.get_world_state_dict()["units"][0]["x"]
+            ai_actions_frozen = ai.actions_emitted
+
+            for _ in range(10):
+                MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+                MOCK_BUS.fire_timer(econ_p1)
+                MOCK_BUS.set_active_agent("EnemyAIAgent")
+                MOCK_BUS.fire_timer(ai)
+                MOCK_BUS.set_active_agent("GameEngineAgent")
+                MOCK_BUS.fire_timer(engine)
+
+            self.assertEqual(econ_p1.get_state_dict()["gold"], gold_frozen)
+            self.assertEqual(engine.get_world_state_dict()["units"][0]["x"], unit_x_frozen)
+            self.assertEqual(ai.actions_emitted, ai_actions_frozen)
+            self.assertEqual(engine.get_world_state_dict()["elapsed_sec"], 0)
+
+            MOCK_BUS.set_active_agent("CentralDisplayAgent")
+            MOCK_BUS.fire_timer(display)
+
+            # Lancement 1J depuis le menu -> reprise normale
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            ui.handle_click(ui.menu_solo_btn_rect.center)
+            self.assertFalse(ui.show_menu)
+            self.assertFalse(engine.paused)
+            self.assertFalse(econ_p1.paused)
+            self.assertFalse(ai.paused)
+
+            for _ in range(25):
+                MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+                MOCK_BUS.fire_timer(econ_p1)
+                MOCK_BUS.set_active_agent("GameEngineAgent")
+                MOCK_BUS.fire_timer(engine)
+
+            self.assertGreater(econ_p1.get_state_dict()["gold"], gold_frozen)
+            self.assertGreater(engine.get_world_state_dict()["units"][0]["x"], unit_x_frozen)
+
+            # Réouverture du menu en cours de partie -> remise en pause
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            ui.handle_click(ui.menu_btn_rect.center)
+            self.assertTrue(ui.show_menu)
+            self.assertTrue(engine.paused)
+
+            # Lancement 2J LAN -> reprise
+            ui.handle_click(ui.menu_lan_btn_rect.center)
+            self.assertFalse(ui.show_menu)
+            self.assertFalse(engine.paused)
+        finally:
+            ui.close()
+
+    def test_polish_procedural_sfx_and_mute_sync(self) -> None:
+        """Effets sonores procéduraux (8 SFX) et synchronisation avec le bouton Mute [M]."""
+        import io
+        import wave
+        from audio import SFX_NAMES, generate_sfx_wav
+
+        for name in SFX_NAMES:
+            raw = generate_sfx_wav(name)
+            self.assertTrue(raw.startswith(b"RIFF"), f"WAV invalide pour {name}")
+            with wave.open(io.BytesIO(raw), "rb") as wf:
+                self.assertGreater(wf.getnframes(), 100)
+                self.assertTrue(any(b != 0 for b in wf.readframes(wf.getnframes())))
+
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+
+        ui = ClickerUI(ctrl_p1, show_menu=False, port=5670, device="en0", enable_audio=False)
+        try:
+            # Initialiser le snapshot audio
+            ui.update(0.016)
+
+            # 1. Clic coffre & achat troupe
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            ui.handle_click(ui.chest_rect.center)
+            ui.handle_click(ui.troop_buttons[0][0].center)
+            self.assertIn("click", ui.sfx_history)
+            self.assertIn("buy", ui.sfx_history)
+
+            # 2. Déploiement ennemi + dégâts subis sur notre unité/HDV
+            MOCK_BUS.set_active_agent("GameEngineAgent")
+            engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
+            ui.update(0.05)
+            self.assertIn("enemy_deploy", ui.sfx_history)
+
+            engine._bases[1].hp -= 50.0
+            engine.publish_world_state()
+            ui.update(0.05)
+            self.assertIn("damage_taken", ui.sfx_history)
+
+            # 3. Passage d'âge
+            MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+            econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            ui.handle_click(ui.age_upgrade_rect.center)
+            ui.update(0.05)
+            self.assertIn("age_up", ui.sfx_history)
+
+            # 4. Victoire
+            MOCK_BUS.set_active_agent("GameEngineAgent")
+            engine._bases[2].hp = 0.0
+            engine.step(0.05)
+            ui.update(0.05)
+            self.assertIn("victory", ui.sfx_history)
+
+            # 5. Mute [M] bloque les nouveaux SFX
+            count_before = len(ui.sfx_history)
+            ui.handle_click(ui.mute_rect.center)
+            self.assertTrue(ui.is_muted)
+            ui.handle_click(ui.chest_rect.center)
+            self.assertEqual(len(ui.sfx_history), count_before)
+        finally:
+            ui.close()
+
+    def test_v2_sprites_high_res_and_aspect_ratio(self) -> None:
+        """Amélioration 1 : 68 sprites haute résolution et ratio exact sans déformation dans addImage."""
+        import struct
+
+        sprites_dir = ROOT_DIR / "assets" / "sprites"
+        png_files = sorted(sprites_dir.glob("*.png"))
+        self.assertEqual(len(png_files), 68)
+
+        natural_sizes: dict[str, tuple[int, int]] = {}
+        for p in png_files:
+            raw = p.read_bytes()
+            self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
+            nat_w, nat_h = struct.unpack(">II", raw[16:24])
+            natural_sizes[p.stem] = (nat_w, nat_h)
+            if p.stem.startswith("hdv_"):
+                self.assertEqual((nat_w, nat_h), (256, 304))
+            elif p.stem.startswith("turret_"):
+                self.assertEqual((nat_w, nat_h), (160, 160))
+            elif p.stem.startswith("unit_"):
+                self.assertEqual((nat_w, nat_h), (192, 224))
+            elif p.stem.startswith("farm_"):
+                self.assertEqual((nat_w, nat_h), (144, 144))
+            elif p.stem.startswith("fx_"):
+                self.assertGreaterEqual(nat_w, 48)
+                self.assertGreaterEqual(nat_h, 48)
+
+        agents = _wire_solo_system(MOCK_BUS)
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_upgrade_age()
+        ctrl_p1.emit_buy_turret("canon", slot=0)
+        ctrl_p1.emit_action_request("troop", "chevalier")
+
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+
+        add_imgs = [c for c in wb.service_calls if c[0] == "addImage"]
+        self.assertEqual(len(add_imgs), 4)
+        for _srv, args, tok in add_imgs:
+            w_arg, h_arg = float(args[3]), float(args[4])
+            if tok == "BASE_P1":
+                nat_w, nat_h = natural_sizes["hdv_age_2_p1"]
+            elif tok == "BASE_P2":
+                nat_w, nat_h = natural_sizes["hdv_age_1_p2"]
+            elif tok and tok.startswith("TURRET:"):
+                nat_w, nat_h = natural_sizes["turret_canon_p1"]
+            else:
+                nat_w, nat_h = natural_sizes["unit_chevalier_p1"]
+            self.assertAlmostEqual(w_arg / h_arg, nat_w / nat_h, places=2)
+
+    def test_v2_attacks_exposure_and_whiteboard_animations(self) -> None:
+        """Amélioration 2 : Attaques actives (melee/ranged/4 tourelles), animations Whiteboard et nettoyage."""
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 30000, "xp_bonus": 5000}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        for _ in range(3):
+            ctrl_p1.emit_upgrade_age()  # Âge 4 -> 3 slots
+
+        # Tester les 4 types de tourelles (3 en slot + 1 via revente/remplacement)
+        ctrl_p1.emit_buy_turret("tour_archers", slot=0)
+        ctrl_p1.emit_buy_turret("canon", slot=1)
+        ctrl_p1.emit_buy_turret("mortier", slot=2)
+
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "barbare"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "archer"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "geant"}))
+        engine._units[0].x = 200.0
+        engine._units[1].x = 120.0
+        engine._units[2].x = 215.0  # à portée des 3 tourelles P1, du barbare melee et de l'archer ranged
+        engine.step(0.05)
+
+        ws = engine.get_world_state_dict()
+        atk_types = {a["type"] for a in ws["attacks"]}
+        self.assertTrue(
+            {"melee", "ranged", "turret_archer", "turret_canon", "turret_mortier"}.issubset(atk_types)
+        )
+
+        # Remplacer slot 0 par tour_enfer et vérifier turret_enfer
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_sell_turret(0)
+        ctrl_p1.emit_buy_turret("tour_enfer", slot=0)
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        engine.step(0.05)
+        ws2 = engine.get_world_state_dict()
+        self.assertIn("turret_enfer", {a["type"] for a in ws2["attacks"]})
+
+        # Rendu Whiteboard des attaques + dirty checking strict + nettoyage à expiration
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertGreater(len(display.attack_element_ids), 0)
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        before = display.rpc_updates_sent
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(display.rpc_updates_sent, before)
+
+        # Purger les unités et avancer suffisamment pour que toutes les attaques expirent
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        engine._units.clear()
+        engine.step(1.0)
+        self.assertEqual(engine.get_world_state_dict()["attacks"], [])
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(display.attack_element_ids, {})
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+    def test_v2_spells_audit_and_progressive_animations(self) -> None:
+        """Amélioration 3 : Audit des 4 sorts (J1 & J2, lane vide incluse) et animations progressives."""
+        agents = _wire_solo_system(MOCK_BUS)
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        engine.start_match()
+        engine._bases[1].hp = 500.0
+        engine._bases[2].hp = 500.0
+
+        # 1. Lane vide : chaque sort J1/J2 doit avoir un effet réel (soin HDV ou dégâts HDV)
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "sort_guerison"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "sort_foudre"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "spell", "item_id": "pluie_fleches"}))
+        engine.step(0.1)
+
+        ws = engine.get_world_state_dict()
+        self.assertEqual(len(ws["active_spells"]), 3)
+        for sp in ws["active_spells"]:
+            self.assertGreater(sp["progress"], 0.0)
+            self.assertGreater(len(sp["target_xs"]), 0)
+        # J1 HDV soigné par sort_guerison (malgré un petit tic pluie_fleches P2) et J2 HDV foudroyé
+        self.assertLess(engine._bases[2].hp, 400.0)
+
+        # Animations progressives sur Whiteboard (SPELL:* + SPELL_FX:*)
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(len(display.spell_element_ids), 3)
+        self.assertGreater(len(display.spell_fx_element_ids), 0)
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        # Expiration complète -> suppression propre sans fuite
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        for _ in range(90):
+            engine.step(0.05)
+        self.assertEqual(engine.get_world_state_dict()["active_spells"], [])
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(display.spell_element_ids, {})
+        self.assertEqual(display.spell_fx_element_ids, {})
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+    def test_v2_chat_upgrade_notifications_and_player_dialogue(self) -> None:
+        """Amélioration 4 : Notifications d'upgrades (J1 & IA/J2) et dialogue Pygame -> player_chat -> Whiteboard."""
+        agents = _wire_solo_system(MOCK_BUS, difficulty="hard")
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        ai: EnemyAI = agents["ai"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        # 1. Upgrades P1 (click_upgrade + farm_building + turret + age) -> chatMessage
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_action_request("click_upgrade", "pioche_bois")
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        ctrl_p1.emit_buy_turret("tour_archers", slot=0)
+        ctrl_p1.emit_upgrade_age()
+
+        # 2. Upgrades IA (J2) -> chatMessage
+        MOCK_BUS.set_active_agent("EnemyAIAgent")
+        ai._gold = 2000.0
+        self.assertTrue(ai._try_buy_economy())
+
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        msgs = wb.native_inputs.get("chatMessage", [])
+        self.assertTrue(any("[J1] a amélioré : Pioche en bois (niv. 1)" in m for m in msgs))
+        self.assertTrue(any("[J1] a amélioré : Mine d'Or niv. 1 (niv. 1)" in m for m in msgs))
+        self.assertTrue(any("[J1] a construit : Tour d'Archers" in m for m in msgs))
+        self.assertTrue(any("[J1] passe à l'Âge 2" in m for m in msgs))
+        self.assertTrue(any("[J2] a amélioré :" in m for m in msgs))
+
+        # 3. Dialogue joueur depuis UI Pygame (message rapide + saisie clavier + Entrée)
+        ui = ClickerUI(ctrl_p1, show_menu=False, port=5670, device="en0", enable_audio=False)
+        try:
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            q_rect, q_lbl = ui.quick_chat_buttons[0]
+            self.assertEqual(ui.handle_click(q_rect.center), f"chat:quick:{q_lbl}")
+
+            # Saisie clavier après focus sur la zone de chat
+            self.assertEqual(ui.handle_click(ui.chat_input_rect.center), "chat:focus")
+            self.assertTrue(ui.chat_focused)
+            for ch in "Salut J2!":
+                pygame_ev = __import__("pygame").event.Event(
+                    __import__("pygame").KEYDOWN, key=ord(ch.lower()), unicode=ch
+                )
+                __import__("pygame").event.post(pygame_ev)
+            ret_ev = __import__("pygame").event.Event(
+                __import__("pygame").KEYDOWN, key=__import__("pygame").K_RETURN, unicode="\r"
+            )
+            __import__("pygame").event.post(ret_ev)
+            ui.process_events()
+            ui.render()
+
+            msgs = wb.native_inputs.get("chatMessage", [])
+            self.assertIn(f"[J1] {q_lbl}", msgs)
+            self.assertIn("[J1] Salut J2!", msgs)
+        finally:
+            ui.close()
+
+    def test_v2_audio_menu_settings_and_realtime_controls(self) -> None:
+        """Amélioration 5 : Contrôles audio indépendants (Musique/SFX ON/OFF, volumes 0-100%, Mute [M])."""
+        from audio import SFX_NAMES, generate_sfx_wav
+
+        self.assertIn("attack", SFX_NAMES)
+        self.assertTrue(generate_sfx_wav("attack").startswith(b"RIFF"))
+
+        agents = _wire_solo_system(MOCK_BUS)
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        ui = ClickerUI(ctrl_p1, show_menu=True, port=5670, device="en0", enable_audio=False)
+        try:
+            self.assertTrue(ui.show_menu)
+            self.assertTrue(ui.music_enabled)
+            self.assertTrue(ui.sfx_enabled)
+            ui.render()
+
+            # 1. Couper uniquement la musique, les SFX restent actifs
+            self.assertEqual(ui.handle_click(ui.menu_music_toggle_rect.center), "menu:audio:music_toggle")
+            self.assertFalse(ui.music_enabled)
+            self.assertTrue(ui.sfx_enabled)
+            count_sfx = len(ui.sfx_history)
+            time.sleep(0.07)
+            self.assertEqual(ui.handle_click(ui.menu_music_vol_up_rect.center), "menu:audio:music_vol_up")
+            self.assertGreater(len(ui.sfx_history), count_sfx)
+
+            # 2. Réglage volume Musique & SFX (- / + / slider)
+            vol_before = ui.music_volume
+            ui.handle_click(ui.menu_music_vol_down_rect.center)
+            self.assertAlmostEqual(ui.music_volume, max(0.0, vol_before - 0.1), places=2)
+
+            slider_mid_x = ui.menu_sfx_slider_rect.x + ui.menu_sfx_slider_rect.w // 2
+            self.assertEqual(
+                ui.handle_click((slider_mid_x, ui.menu_sfx_slider_rect.centery)),
+                "menu:audio:sfx_slider",
+            )
+            self.assertAlmostEqual(ui.sfx_volume, 0.5, delta=0.05)
+
+            # 3. Couper uniquement les SFX -> bloque play_sfx
+            self.assertEqual(ui.handle_click(ui.menu_sfx_toggle_rect.center), "menu:audio:sfx_toggle")
+            self.assertFalse(ui.sfx_enabled)
+            count_blocked = len(ui.sfx_history)
+            ui.handle_click(ui.menu_music_toggle_rect.center)  # click ne doit pas ajouter de SFX
+            self.assertEqual(len(ui.sfx_history), count_blocked)
+            self.assertTrue(ui.music_enabled)
+
+            # 4. Mute global [M] fonctionne toujours indépendamment
+            ui.handle_click(ui.mute_rect.center)
+            self.assertTrue(ui.is_muted)
+            ui.handle_click(ui.mute_rect.center)
+            self.assertFalse(ui.is_muted)
+            ui.render()
+        finally:
+            ui.close()
+
+    def test_v3_whiteboard_enlarged_scale_farm_buildings_and_clean_text(self) -> None:
+        """Passe v3 : Échelle agrandie, bâtiments de ressources sur Whiteboard et texte épuré."""
+        agents = _wire_solo_system(MOCK_BUS, difficulty="hard")
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        ai: EnemyAI = agents["ai"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 8000, "xp_bonus": 1000}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_upgrade_age()
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        ctrl_p1.emit_action_request("building", "ferme_clics")
+        ctrl_p1.emit_buy_turret("canon", slot=0)
+        ctrl_p1.emit_action_request("troop", "barbare")
+
+        # L'IA achète aussi des bâtiments de ressources côté J2
+        MOCK_BUS.set_active_agent("EnemyAIAgent")
+        for _ in range(8):
+            ai._gold = 2000.0
+            self.assertTrue(ai._try_buy_economy())
+
+        ws = engine.get_world_state_dict()
+        self.assertEqual(ws["bases"]["p1"]["buildings"].get("mine_or_1"), 1)
+        self.assertEqual(ws["bases"]["p1"]["buildings"].get("ferme_clics"), 1)
+        self.assertGreater(len(ws["bases"]["p2"]["buildings"]), 0)
+
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertGreaterEqual(len(display.farm_element_ids), 3)
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        # Vérifier l'agrandissement effectif des éléments addImage
+        add_imgs_by_tok = {c[2]: c[1] for c in wb.service_calls if c[0] == "addImage" and c[2]}
+        self.assertGreaterEqual(float(add_imgs_by_tok["BASE_P1"][4]), 175.0)
+        self.assertGreaterEqual(float(add_imgs_by_tok["TURRET:p1:0"][4]), 56.0)
+        unit_img = next(v for k, v in add_imgs_by_tok.items() if k.startswith("UNIT:"))
+        self.assertGreaterEqual(float(unit_img[4]), 68.0)
+        farm_img = add_imgs_by_tok["FARM:p1:mine_or_1"]
+        self.assertGreaterEqual(float(farm_img[4]), 50.0)
+
+        # Vérifier texte épuré (aucun nom d'âge verbeux ni "COMBAT EN COURS" surchargé)
+        hp_txt_eid = display.static_element_ids["HP_TXT_P1"]
+        hp_txt_val = str(wb.elements[hp_txt_eid]["args"][0])
+        self.assertNotIn("Campement", hp_txt_val)
+        self.assertNotIn("Village", hp_txt_val)
+        banner_eid = display.static_element_ids["BANNER"]
+        banner_val = str(wb.elements[banner_eid]["args"][0])
+        self.assertLessEqual(len(banner_val), 12)
+
+        # Dirty checking strict avec bâtiments de farm affichés
+        before = display.rpc_updates_sent
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(display.rpc_updates_sent, before)
+
+        # Reset supprime proprement les bâtiments de farm sans fuite
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_reset_game()
+        self.assertEqual(display.farm_element_ids, {})
+        self.assertEqual(display.total_tracked_elements, 0)
+        self.assertEqual(wb.elements, {})
+
+    def test_v3_village_sprites_and_audio_playlist_variants(self) -> None:
+        """Passe v3 : Sprites HD dans Mon Village, playlist 3 thèmes doux et 3 variantes par SFX."""
+        import io
+        import wave
+        from audio import (
+            MUSIC_THEMES,
+            SFX_NAMES,
+            SFX_VARIANTS_COUNT,
+            generate_sfx_wav,
+            generate_theme_wav,
+        )
+
+        # 1. Playlist de 3 thèmes distincts > 10s
+        self.assertEqual(len(MUSIC_THEMES), 3)
+        theme_wavs: list[bytes] = []
+        for idx in range(len(MUSIC_THEMES)):
+            raw = generate_theme_wav(idx)
+            self.assertTrue(raw.startswith(b"RIFF"))
+            with wave.open(io.BytesIO(raw), "rb") as wf:
+                self.assertEqual(wf.getnchannels(), 1)
+                self.assertGreater(wf.getnframes() / float(wf.getframerate()), 10.0)
+            theme_wavs.append(raw)
+        self.assertEqual(len(set(theme_wavs)), 3)
+
+        # 2. Variantes distinctes pour chaque SFX
+        self.assertEqual(SFX_VARIANTS_COUNT, 3)
+        for name in SFX_NAMES:
+            variants = [generate_sfx_wav(name, variant=v) for v in range(SFX_VARIANTS_COUNT)]
+            self.assertEqual(len(set(variants)), SFX_VARIANTS_COUNT)
+
+        # 3. Mon Village UI charge les sprites HD et dessine tous les paliers sans erreur
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        ui = ClickerUI(ctrl_p1, show_menu=False, port=5670, device="en0", enable_audio=False)
+        try:
+            self.assertGreaterEqual(ui.loaded_village_sprites_count, 12)
+            ui.render()
+            MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+            econ_p1.on_kill_reward(json.dumps({"gold_bonus": 40000, "xp_bonus": 4000}))
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(3):
+                ctrl_p1.emit_upgrade_age()
+            for idx, b_cfg in enumerate(self.cfg["farm_buildings"]):
+                for _ in range(1 + idx):
+                    ctrl_p1.emit_action_request("building", b_cfg["id"])
+            ui.update(0.35)
+            ui.render()
+        finally:
+            ui.close()
+
+    def test_v3_unit_cap_no_gold_loss_and_ui_guard(self) -> None:
+        """v3 Amélioration 1 : Plafond d'unités bloqué en amont & remboursé sans perte d'or + garde UI."""
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+
+        max_u = int(self.cfg["simulation"]["max_units_per_player"])
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 10000, "xp_bonus": 0}))
+
+        ui = ClickerUI(ctrl_p1, show_menu=False, port=5670, device="en0", enable_audio=False)
+        try:
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(max_u):
+                ctrl_p1.emit_action_request("troop", "barbare")
+
+            self.assertEqual(len(engine.get_world_state_dict()["units"]), max_u)
+            self.assertEqual(ctrl_p1.get_army_status(), (max_u, max_u))
+            gold_at_cap = float(ctrl_p1.get_resources_state()["gold"])
+
+            # 1. Garde UI bloque clic et raccourci quand l'armée est pleine
+            res_click = ui.handle_click(ui.troop_buttons[0][0].center)
+            self.assertIsNone(res_click)
+            self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_at_cap)
+            ui.render()
+
+            # 2. Garde proactive ClickEconomy ne débite pas d'or au-delà du plafond
+            ctrl_p1.emit_action_request("troop", "barbare")
+            self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_at_cap)
+            self.assertIn("armée pleine", ctrl_p1.get_resources_state()["last_error"].lower())
+            self.assertEqual(len(engine.get_world_state_dict()["units"]), max_u)
+
+            # 3. Repli réactif : même si ClickEconomy laisse passer un spawn désynchronisé,
+            # GameEngine rejette et rembourse intégralement via kill_reward(unit_cap_reached)
+            with econ_p1._lock:
+                econ_p1._active_unit_count = 0
+            ctrl_p1.emit_action_request("troop", "barbare")
+            self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_at_cap)
+            self.assertEqual(len(engine.get_world_state_dict()["units"]), max_u)
+        finally:
+            ui.close()
+
+    def test_v3_whiteboard_canvas_farm_qty_and_fx_images(self) -> None:
+        """v3 Améliorations 2, 3 & 4 : Toile 1440x820, badges xN fermes et FX addImage sans fuite."""
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        self.assertGreaterEqual(display.whiteboard_width, 1400)
+        self.assertGreaterEqual(display.whiteboard_height, 800)
+        self.assertEqual((display.whiteboard_width, display.whiteboard_height), (1400, 800))
+
+        # Adaptation dynamique au-delà du minimum spacieux
+        MOCK_BUS.set_active_agent("Whiteboard")
+        MOCK_BUS._dispatch_output("whiteboardWidth", MOCK_BUS.INTEGER_T, 1680)
+        MOCK_BUS._dispatch_output("whiteboardHeight", MOCK_BUS.INTEGER_T, 920)
+        self.assertEqual((display.whiteboard_width, display.whiteboard_height), (1680, 920))
+
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 40000, "xp_bonus": 5000}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        for _ in range(3):
+            ctrl_p1.emit_upgrade_age()
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        ctrl_p1.emit_action_request("building", "ferme_clics")
+        ctrl_p1.emit_buy_turret("canon", slot=0)
+        ctrl_p1.emit_action_request("troop", "archer")
+        ctrl_p1.emit_action_request("troop", "sorcier")
+
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "pluie_meteores"}))
+        for u in engine._units:
+            if u.owner == 2:
+                u.x = 220.0
+        for _ in range(4):
+            engine.step(0.05)
+
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+
+        # Compteurs xN sur les fermes
+        qty_ids = display.farm_qty_element_ids
+        self.assertIn("p1:mine_or_1", qty_ids)
+        self.assertIn("p1:ferme_clics", qty_ids)
+        self.assertEqual(wb.elements[qty_ids["p1:mine_or_1"]]["args"][0], "x2")
+        self.assertEqual(wb.elements[qty_ids["p1:ferme_clics"]]["args"][0], "x1")
+
+        # Mise à jour dynamique x2 -> x3 via setStringProperty + dirty checking strict
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(
+            wb.elements[display.farm_qty_element_ids["p1:mine_or_1"]]["props"]["text"],
+            "x3",
+        )
+
+        before_rpc = display.rpc_updates_sent
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(display.rpc_updates_sent, before_rpc)
+
+        # Les FX de sorts/attaques utilisent addImage (tokens SPELL_FX:* / ATK:*)
+        fx_img_toks = [
+            c[2]
+            for c in wb.service_calls
+            if c[0] == "addImage" and c[2] and (c[2].startswith("SPELL_FX:") or c[2].startswith("ATK:"))
+        ]
+        self.assertGreater(len(fx_img_toks), 0)
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        # Reset complet : zéro fuite sur les compteurs et FX
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_reset_game()
+        self.assertEqual(display.farm_qty_element_ids, {})
+        self.assertEqual(display.total_tracked_elements, 0)
+        self.assertEqual(wb.elements, {})
+
+    def test_v3_age4_troop_upgrade_tree(self) -> None:
+        """v3 Amélioration 5 : Arbre d'amélioration des troupes à l'Âge 4 (+PV/+Dégâts réels + UI)."""
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        ui = ClickerUI(ctrl_p1, show_menu=False, port=5670, device="en0", enable_audio=False)
+        try:
+            # 1. Verrouillé avant l'Âge 4
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            ctrl_p1.emit_upgrade_troop("barbare")
+            self.assertIn("âge 4", ctrl_p1.get_resources_state()["last_error"].lower())
+            self.assertIsNone(ui.handle_click(ui.tab_tree_rect.center))
+            self.assertEqual(ui.right_tab, "shop")
+
+            # 2. Passage à l'Âge 4 -> onglet débloqué & 12 nœuds en 3 branches
+            MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+            econ_p1.on_kill_reward(json.dumps({"gold_bonus": 150000, "xp_bonus": 6000}))
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(3):
+                ctrl_p1.emit_upgrade_age()
+            self.assertEqual(ctrl_p1.get_resources_state()["age"], 4)
+            self.assertEqual(len(ui.troop_tree_buttons), 12)
+            self.assertEqual(ui.handle_click(ui.tab_tree_rect.center), "tab:tree")
+            self.assertEqual(ui.right_tab, "tree")
+            ui.render()
+
+            # 3. Amélioration du Barbare Niv.1 -> Niv.3 via l'UI + notification chat
+            barb_rect = next(r for r, u in ui.troop_tree_buttons if u == "barbare")
+            c1 = ctrl_p1.get_troop_upgrade_cost("barbare")
+            gold_before = float(ctrl_p1.get_resources_state()["gold"])
+            self.assertEqual(ui.handle_click(barb_rect.center), "troop_upgrade:barbare")
+            self.assertEqual(ctrl_p1.get_troop_level("barbare"), 2)
+            self.assertAlmostEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_before - c1, places=1)
+
+            c2 = ctrl_p1.get_troop_upgrade_cost("barbare")
+            self.assertEqual(ui.handle_click(barb_rect.center), "troop_upgrade:barbare")
+            self.assertEqual(ctrl_p1.get_troop_level("barbare"), 3)
+            self.assertAlmostEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_before - c1 - c2, places=1)
+
+            # 4. Vérification stats effectives dans GameEngine (Niv.3 -> +30% PV & Dégâts)
+            ctrl_p1.emit_action_request("troop", "barbare")
+            ws = engine.get_world_state_dict()
+            barb_unit = next(u for u in ws["units"] if u["owner"] == 1 and u["type"] == "barbare")
+            barb_cfg = next(u for u in self.cfg["units"] if u["id"] == "barbare")
+            hp_mult = 1.0 + 2 * float(self.cfg["troop_upgrades"]["hp_bonus_per_level"])
+            dmg_mult = 1.0 + 2 * float(self.cfg["troop_upgrades"]["damage_bonus_per_level"])
+            self.assertEqual(barb_unit["level"], 3)
+            self.assertEqual(barb_unit["max_hp"], round(float(barb_cfg["hp"]) * hp_mult))
+            self.assertAlmostEqual(engine._units[-1].damage, round(float(barb_cfg["damage"]) * dmg_mult, 2), places=2)
+
+            # 5. Notification dans chat Whiteboard + plafond Niv.5 respecté
+            MOCK_BUS.set_active_agent("CentralDisplayAgent")
+            MOCK_BUS.fire_timer(display)
+            msgs = wb.native_inputs.get("chatMessage", [])
+            self.assertTrue(any("[J1] a amélioré : Barbare (Niv. 3)" in m for m in msgs))
+
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(4):
+                ctrl_p1.emit_upgrade_troop("dragon")
+            self.assertEqual(ctrl_p1.get_troop_level("dragon"), 5)
+            gold_max = float(ctrl_p1.get_resources_state()["gold"])
+            ctrl_p1.emit_upgrade_troop("dragon")
+            self.assertEqual(ctrl_p1.get_troop_level("dragon"), 5)
+            self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_max)
+        finally:
+            ui.close()
+
+
+def _terminate_proc(proc: subprocess.Popen[Any]) -> None:
+    if proc.poll() is not None:
+        return
+    proc.send_signal(signal.SIGINT)
+    try:
+        proc.wait(timeout=3.0)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def _run_live_robustness_test(device: str, port: int) -> int:
+    """Valide en live l'arrêt et le redémarrage à chaud d'EnemyAIAgent et InputController."""
+    if importlib.util.find_spec("ingescape") is None:
+        print("ERREUR: module `ingescape` non installé dans cet environnement.", file=sys.stderr)
+        return 2
+
+    econ_p1 = subprocess.Popen(
+        [sys.executable, str(CLICK_ECONOMY_DIR / "main.py"), "--port", str(port), "--device", device, "--player", "1", "--auto-map"]
+    )
+    engine = subprocess.Popen(
+        [sys.executable, str(GAME_ENGINE_DIR / "main.py"), "--port", str(port), "--device", device, "--auto-map"]
+    )
+    display = subprocess.Popen(
+        [sys.executable, str(CENTRAL_DISPLAY_DIR / "main.py"), "--port", str(port), "--device", device, "--auto-map"]
+    )
+    enemy_ai = subprocess.Popen(
+        [sys.executable, str(ENEMY_AI_DIR / "main.py"), "--port", str(port), "--device", device, "--difficulty", "medium", "--auto-map"]
+    )
+    ctrl_p1 = subprocess.Popen(
+        [sys.executable, str(INPUT_CONTROLLER_DIR / "main.py"), "--port", str(port), "--device", device, "--player", "1", "--auto-map", "--headless"]
+    )
+    procs = [econ_p1, engine, display, enemy_ai, ctrl_p1]
+
+    try:
+        time.sleep(2.5)
+        for p in procs:
+            if p.poll() is not None:
+                print("ERREUR: un agent a quitté au démarrage.", file=sys.stderr)
+                return 1
+
+        # 1. Arrêt et relance de EnemyAIAgent sans perturber GameEngineAgent
+        _terminate_proc(enemy_ai)
+        time.sleep(1.0)
+        if engine.poll() is not None or econ_p1.poll() is not None:
+            print("ERREUR: GameEngine ou ClickEconomy a planté après arrêt de EnemyAI.", file=sys.stderr)
+            return 1
+        enemy_ai = subprocess.Popen(
+            [sys.executable, str(ENEMY_AI_DIR / "main.py"), "--port", str(port), "--device", device, "--difficulty", "medium", "--auto-map"]
+        )
+        procs[3] = enemy_ai
+        time.sleep(1.5)
+        if enemy_ai.poll() is not None:
+            print("ERREUR: EnemyAI relancé s'est arrêté.", file=sys.stderr)
+            return 1
+
+        # 2. Arrêt et relance de InputControllerAgent_P1 sans perturber GameEngineAgent
+        _terminate_proc(ctrl_p1)
+        time.sleep(1.0)
+        if engine.poll() is not None or econ_p1.poll() is not None:
+            print("ERREUR: GameEngine ou ClickEconomy a planté après arrêt de InputController.", file=sys.stderr)
+            return 1
+        ctrl_p1 = subprocess.Popen(
+            [sys.executable, str(INPUT_CONTROLLER_DIR / "main.py"), "--port", str(port), "--device", device, "--player", "1", "--auto-map", "--headless"]
+        )
+        procs[4] = ctrl_p1
+        time.sleep(1.5)
+        for p in procs:
+            if p.poll() is not None:
+                print("ERREUR: un agent s'est arrêté après reconnexion à chaud.", file=sys.stderr)
+                return 1
+
+        print("Test live robustesse Phase 4 OK (redémarrage à chaud EnemyAI + InputController).")
+        return 0
+    finally:
+        for p in reversed(procs):
+            _terminate_proc(p)
+
+
+if __name__ == "__main__":
+    if "--live" in sys.argv:
+        live_device = "lo0"
+        live_port = 5670
+        if "--device" in sys.argv:
+            live_device = sys.argv[sys.argv.index("--device") + 1]
+        if "--port" in sys.argv:
+            live_port = int(sys.argv[sys.argv.index("--port") + 1])
+        sys.exit(_run_live_robustness_test(live_device, live_port))
+
+    unittest.main()
