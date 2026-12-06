@@ -158,6 +158,10 @@ class ClickerUI:
         self.spell_rect = pygame.Rect(0, 0, 0, 0)
         self.troop_age_tabs: list[tuple[pygame.Rect, int]] = []
         self.troop_buttons: list[tuple[pygame.Rect, str, str]] = []
+        self._right_tab: str = "shop"
+        self.tab_shop_rect = pygame.Rect(0, 0, 0, 0)
+        self.tab_tree_rect = pygame.Rect(0, 0, 0, 0)
+        self.troop_tree_buttons: list[tuple[pygame.Rect, str]] = []
         self.shop_buttons: list[tuple[pygame.Rect, str, str]] = []
         self.turret_slot_buttons: list[tuple[pygame.Rect, int]] = []
         self.turret_buy_buttons: list[tuple[pygame.Rect, str]] = []
@@ -230,6 +234,10 @@ class ClickerUI:
     def loaded_village_sprites_count(self) -> int:
         return len(self._sprite_cache)
 
+    @property
+    def right_tab(self) -> str:
+        return self._right_tab
+
     def _load_village_sprites(self) -> None:
         sprites_dir = Path(__file__).resolve().parents[2] / "assets" / "sprites"
         if not sprites_dir.is_dir():
@@ -287,6 +295,18 @@ class ClickerUI:
 
         # Colonne droite (x: 442..1264, y: 164..828)
         self.village_rect = pygame.Rect(456, 174, 794, 152)
+        self.tab_shop_rect = pygame.Rect(934, 331, 118, 25)
+        self.tab_tree_rect = pygame.Rect(1058, 331, 192, 25)
+
+        self.troop_tree_buttons.clear()
+        branches = self._agent.troop_upgrades_config.get("branches", [])
+        if isinstance(branches, list):
+            for b_idx, branch in enumerate(branches[:3]):
+                row_y = 398 + b_idx * 144
+                units_in_branch = list(branch.get("units", []))
+                for u_idx, unit_id in enumerate(units_in_branch[:4]):
+                    t_rect = pygame.Rect(458 + u_idx * 200, row_y, 188, 108)
+                    self.troop_tree_buttons.append((t_rect, str(unit_id)))
 
         self.shop_buttons.clear()
         col_x = 456
@@ -399,6 +419,7 @@ class ClickerUI:
         self._particles.clear()
         self._selected_troop_age = 1
         self._last_known_age = 1
+        self._right_tab = "shop"
         self._selected_turret_slot = None
         self._prev_own_base_hp = None
         self._prev_own_unit_hps.clear()
@@ -586,40 +607,64 @@ class ClickerUI:
                     return f"tab_age:{age_lvl}"
                 return None
 
+        unit_cnt, unit_max = self._agent.get_army_status()
+        army_full = unit_cnt >= unit_max
         for rect, category, item_id in self.troop_buttons:
             if rect.collidepoint(pos):
+                if army_full:
+                    return None
                 self._agent.emit_action_request(category, item_id)
                 self._music.play_sfx("buy")
                 return f"{category}:{item_id}"
 
-        for rect, category, item_id in self.shop_buttons:
-            if rect.collidepoint(pos):
-                self._agent.emit_action_request(category, item_id)
-                self._music.play_sfx("buy")
-                return f"{category}:{item_id}"
+        if self.tab_shop_rect.collidepoint(pos):
+            self._right_tab = "shop"
+            self._music.play_sfx("click")
+            return "tab:shop"
 
-        turrets = list(state.get("turrets", [""]))
-        for s_rect, slot_idx in self.turret_slot_buttons:
-            if s_rect.collidepoint(pos) and slot_idx < len(turrets):
-                if turrets[slot_idx]:
-                    self._agent.emit_sell_turret(slot_idx)
-                    self._music.play_sfx("buy")
-                    return f"turret:sell:{slot_idx}"
-                self._selected_turret_slot = slot_idx
+        if self.tab_tree_rect.collidepoint(pos):
+            tree_age_req = int(self._agent.troop_upgrades_config.get("age_required", 4))
+            if int(state.get("age", 1)) >= tree_age_req:
+                self._right_tab = "tree"
                 self._music.play_sfx("click")
-                return f"turret:select:{slot_idx}"
+                return "tab:tree"
+            return None
 
-        for b_rect, turret_id in self.turret_buy_buttons:
-            if b_rect.collidepoint(pos):
-                target_slot = self._selected_turret_slot
-                if target_slot is not None and (
-                    target_slot >= len(turrets) or bool(turrets[target_slot])
-                ):
-                    target_slot = None
-                self._agent.emit_buy_turret(turret_id, slot=target_slot)
-                self._selected_turret_slot = None
-                self._music.play_sfx("buy")
-                return f"turret:{turret_id}"
+        if self._right_tab == "tree":
+            for t_rect, unit_id in self.troop_tree_buttons:
+                if t_rect.collidepoint(pos):
+                    self._agent.emit_upgrade_troop(unit_id)
+                    self._music.play_sfx("buy")
+                    return f"troop_upgrade:{unit_id}"
+        else:
+            for rect, category, item_id in self.shop_buttons:
+                if rect.collidepoint(pos):
+                    self._agent.emit_action_request(category, item_id)
+                    self._music.play_sfx("buy")
+                    return f"{category}:{item_id}"
+
+            turrets = list(state.get("turrets", [""]))
+            for s_rect, slot_idx in self.turret_slot_buttons:
+                if s_rect.collidepoint(pos) and slot_idx < len(turrets):
+                    if turrets[slot_idx]:
+                        self._agent.emit_sell_turret(slot_idx)
+                        self._music.play_sfx("buy")
+                        return f"turret:sell:{slot_idx}"
+                    self._selected_turret_slot = slot_idx
+                    self._music.play_sfx("click")
+                    return f"turret:select:{slot_idx}"
+
+            for b_rect, turret_id in self.turret_buy_buttons:
+                if b_rect.collidepoint(pos):
+                    target_slot = self._selected_turret_slot
+                    if target_slot is not None and (
+                        target_slot >= len(turrets) or bool(turrets[target_slot])
+                    ):
+                        target_slot = None
+                    self._agent.emit_buy_turret(turret_id, slot=target_slot)
+                    self._selected_turret_slot = None
+                    self._music.play_sfx("buy")
+                    return f"turret:{turret_id}"
 
         return None
 
@@ -675,11 +720,13 @@ class ClickerUI:
                     self._reset_ui_state()
                     self._music.play_sfx("click")
                 elif event.key in troop_hotkeys:
-                    idx = troop_hotkeys.index(event.key)
-                    if idx < len(self.troop_buttons):
-                        _, category, item_id = self.troop_buttons[idx]
-                        self._agent.emit_action_request(category, item_id)
-                        self._music.play_sfx("buy")
+                    unit_cnt, unit_max = self._agent.get_army_status()
+                    if unit_cnt < unit_max:
+                        idx = troop_hotkeys.index(event.key)
+                        if idx < len(self.troop_buttons):
+                            _, category, item_id = self.troop_buttons[idx]
+                            self._agent.emit_action_request(category, item_id)
+                            self._music.play_sfx("buy")
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 self._last_click_pos = event.pos
                 self.handle_click(event.pos)
@@ -1160,7 +1207,13 @@ class ClickerUI:
 
         # Section Recrutement Unités + onglets d'âge
         pygame.draw.line(self.screen, BORDER, (28, 464), (414, 464), 1)
-        troop_sec = self._font_heading.render("Recrutement Unités", True, P1_BLUE)
+        unit_cnt, unit_max = self._agent.get_army_status()
+        army_full = unit_cnt >= unit_max
+        troop_sec = self._font_heading.render(
+            f"Troupes ({unit_cnt}/{unit_max})",
+            True,
+            RED_ERR if army_full else P1_BLUE,
+        )
         self.screen.blit(troop_sec, (30, 474))
 
         for tab_rect, age_lvl in self.troop_age_tabs:
@@ -1177,14 +1230,15 @@ class ClickerUI:
             cfg = self._agent.get_unit_config(unit_id) or {}
             age_req = int(cfg.get("age_required", 1))
             cost = int(cfg.get("cost", 0))
+            eff_hp, eff_dmg, u_lvl = self._agent.get_troop_effective_stats(unit_id)
             unlocked = current_age >= age_req
-            affordable = unlocked and gold >= cost
-            btn_hover = rect.collidepoint(mouse_pos)
+            affordable = unlocked and (not army_full) and gold >= cost
+            btn_hover = rect.collidepoint(mouse_pos) and not army_full
 
-            bg = (CARD_HOVER if btn_hover else CARD) if unlocked else LOCKED
-            border = GREEN_OK if affordable else BORDER
+            bg = (CARD_HOVER if btn_hover else CARD) if (unlocked and not army_full) else LOCKED
+            border = RED_ERR if (unlocked and army_full) else (GREEN_OK if affordable else BORDER)
             pygame.draw.rect(self.screen, bg, rect, border_radius=10)
-            pygame.draw.rect(self.screen, border, rect, width=2 if affordable else 1, border_radius=10)
+            pygame.draw.rect(self.screen, border, rect, width=2 if (affordable or army_full) else 1, border_radius=10)
 
             swatch = _hex_to_rgb(str(cfg.get("shape_color", "#FFB300")), GOLD)
             self._draw_unit_badge_icon(rect.x + 24, rect.centery, unit_id, swatch, cfg)
@@ -1203,20 +1257,26 @@ class ClickerUI:
             if float(cfg.get("aoe_radius", 0.0)) > 0.0:
                 tags.append("AoE")
             tag_str = f" ({', '.join(tags)})"
+            lvl_badge = f" N{u_lvl}" if u_lvl > 1 else ""
 
             name_s = self._font_body_bold.render(
-                f"[{idx + 1}] {cfg.get('name', unit_id)}{tag_str}",
+                f"[{idx + 1}] {cfg.get('name', unit_id)}{lvl_badge}{tag_str}",
                 True,
-                TEXT if unlocked else MUTED,
+                TEXT if (unlocked and not army_full) else MUTED,
             )
             stats_s = self._font_small.render(
-                f"PV {cfg.get('hp', 0)} | Dég {cfg.get('damage', 0)} | Portée {int(cfg.get('range', 0))}",
+                f"PV {eff_hp} | Dég {eff_dmg} | Portée {int(cfg.get('range', 0))}",
                 True,
                 MUTED,
             )
-            cost_s = self._font_body_bold.render(
-                f"{_fmt_number(cost)} Or", True, GOLD if affordable else RED_ERR
-            )
+            if unlocked and army_full:
+                cost_s = self._font_small.render(
+                    f"Armée pleine ({unit_cnt}/{unit_max})", True, RED_ERR
+                )
+            else:
+                cost_s = self._font_body_bold.render(
+                    f"{_fmt_number(cost)} Or", True, GOLD if affordable else RED_ERR
+                )
             self.screen.blit(name_s, (rect.x + 48, rect.y + 9))
             self.screen.blit(stats_s, (rect.x + 48, rect.y + 34))
             self.screen.blit(cost_s, (rect.right - cost_s.get_width() - 14, rect.y + 20))
@@ -1449,11 +1509,128 @@ class ClickerUI:
             spark_y = ground_y - target_h + 6 - abs(int(math.cos(self._anim_time * 2.5) * 6))
             pygame.draw.circle(self.screen, GOLD, (spark_x, spark_y), 2)
 
+    def _draw_troop_upgrade_tree(
+        self,
+        gold: float,
+        mouse_pos: tuple[int, int],
+    ) -> None:
+        tree_cfg = self._agent.troop_upgrades_config
+        max_lvl = int(tree_cfg.get("max_level", 5))
+        hp_pct = int(round(float(tree_cfg.get("hp_bonus_per_level", 0.15)) * 100))
+        dmg_pct = int(round(float(tree_cfg.get("damage_bonus_per_level", 0.15)) * 100))
+        branches = list(tree_cfg.get("branches", []))
+
+        hdr = self._font_heading.render(
+            f"Arbre d'Amélioration des Troupes (+{hp_pct}% PV / +{dmg_pct}% Dég par niv.)",
+            True,
+            GOLD,
+        )
+        self.screen.blit(hdr, (456, 336))
+
+        btn_map: dict[str, pygame.Rect] = {u_id: rect for rect, u_id in self.troop_tree_buttons}
+        for b_idx, branch in enumerate(branches[:3]):
+            row_y = 398 + b_idx * 144
+            b_name = str(branch.get("name", f"Branche {b_idx + 1}"))
+            b_col = _hex_to_rgb(str(branch.get("color", "#FFB300")), GOLD)
+            b_units = [str(u) for u in branch.get("units", [])[:4]]
+
+            b_title = self._font_body_bold.render(b_name, True, b_col)
+            self.screen.blit(b_title, (460, row_y - 24))
+
+            # Liens de progression entre les nœuds de la branche
+            for u_idx in range(len(b_units) - 1):
+                r1 = btn_map.get(b_units[u_idx])
+                r2 = btn_map.get(b_units[u_idx + 1])
+                if r1 is not None and r2 is not None:
+                    pygame.draw.line(
+                        self.screen,
+                        b_col,
+                        (r1.right, r1.centery),
+                        (r2.left, r2.centery),
+                        4,
+                    )
+
+            for unit_id in b_units:
+                rect = btn_map.get(unit_id)
+                if rect is None:
+                    continue
+                cfg = self._agent.get_unit_config(unit_id) or {}
+                eff_hp, eff_dmg, cur_lvl = self._agent.get_troop_effective_stats(unit_id)
+                is_max = cur_lvl >= max_lvl
+                cost = 0 if is_max else self._agent.get_troop_upgrade_cost(unit_id)
+                affordable = (not is_max) and gold >= cost
+                hovered = rect.collidepoint(mouse_pos) and not is_max
+
+                bg = CARD_HOVER if hovered else CARD
+                border = GOLD if is_max else (GREEN_OK if affordable else b_col)
+                pygame.draw.rect(self.screen, bg, rect, border_radius=9)
+                pygame.draw.rect(
+                    self.screen,
+                    border,
+                    rect,
+                    width=2 if (affordable or is_max) else 1,
+                    border_radius=9,
+                )
+
+                swatch = _hex_to_rgb(str(cfg.get("shape_color", "#FFB300")), b_col)
+                self._draw_unit_badge_icon(rect.x + 20, rect.y + 22, unit_id, swatch, cfg)
+
+                u_name = self._font_body_bold.render(
+                    str(cfg.get("name", unit_id))[:15], True, TEXT
+                )
+                lvl_col = GOLD if is_max else (GREEN_OK if cur_lvl > 1 else MUTED)
+                lvl_s = self._font_small.render(f"Niv. {cur_lvl}/{max_lvl}", True, lvl_col)
+                stats_s = self._font_small.render(
+                    f"PV {eff_hp} | Dég {eff_dmg}", True, TEXT
+                )
+                if is_max:
+                    cost_s = self._font_small.render("NIVEAU MAX", True, GOLD)
+                else:
+                    cost_s = self._font_small.render(
+                        f"Amél. : {_fmt_number(cost)} Or",
+                        True,
+                        GREEN_OK if affordable else RED_ERR,
+                    )
+                self.screen.blit(u_name, (rect.x + 38, rect.y + 10))
+                self.screen.blit(lvl_s, (rect.x + 12, rect.y + 38))
+                self.screen.blit(stats_s, (rect.x + 12, rect.y + 60))
+                self.screen.blit(cost_s, (rect.x + 12, rect.y + 82))
+
     def _draw_shop_panel(self, state: dict[str, Any]) -> None:
         panel_rect = pygame.Rect(442, 164, WIDTH - 458, 664)
         self._draw_panel(self.screen, panel_rect, PANEL, BORDER, radius=12)
 
         self._draw_village_diorama(state)
+
+        gold = float(state.get("gold", 0))
+        current_age = int(state.get("age", 1))
+        mouse_pos = pygame.mouse.get_pos()
+        tree_age_req = int(self._agent.troop_upgrades_config.get("age_required", 4))
+        tree_unlocked = current_age >= tree_age_req
+        if not tree_unlocked and self._right_tab == "tree":
+            self._right_tab = "shop"
+
+        # Onglets Boutique / Arbre Troupes (Âge 4)
+        for t_rect, t_id, t_lbl, enabled in (
+            (self.tab_shop_rect, "shop", "Boutique", True),
+            (
+                self.tab_tree_rect,
+                "tree",
+                "Arbre Troupes (Âge 4)" if tree_unlocked else "Arbre Troupes (Âge 4 requis)",
+                tree_unlocked,
+            ),
+        ):
+            selected = self._right_tab == t_id
+            t_bg = GOLD if selected else (CARD if enabled else LOCKED)
+            t_col = (16, 20, 28) if selected else (TEXT if enabled else MUTED)
+            pygame.draw.rect(self.screen, t_bg, t_rect, border_radius=6)
+            pygame.draw.rect(self.screen, BORDER, t_rect, width=1, border_radius=6)
+            lbl_s = self._font_tiny.render(t_lbl, True, t_col)
+            self.screen.blit(lbl_s, lbl_s.get_rect(center=t_rect.center))
+
+        if self._right_tab == "tree":
+            self._draw_troop_upgrade_tree(gold, mouse_pos)
+            return
 
         sec1 = self._font_heading.render("Améliorations de Clic", True, GOLD)
         self.screen.blit(sec1, (456, 336))
@@ -1465,10 +1642,6 @@ class ClickerUI:
             "Tourelles Défensives (Cliquer slot occupé = Revendre 50%)", True, P1_BLUE
         )
         self.screen.blit(sec3, (456, 706))
-
-        gold = float(state.get("gold", 0))
-        current_age = int(state.get("age", 1))
-        mouse_pos = pygame.mouse.get_pos()
 
         cfg_map: dict[tuple[str, str], dict[str, Any]] = {
             ("click_upgrade", str(c["id"])): c

@@ -25,6 +25,10 @@
             {
               "name": "game_paused",
               "type": "BOOL"
+            },
+            {
+              "name": "world_state",
+              "type": "STRING"
             }
           ],
           "outputs": [
@@ -1385,6 +1389,30 @@
             "source": "a2000002-0002-4000-8000-000000000002",
             "sourceIO": {
               "name": "player_chat",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e1000001-0001-4000-8000-000000000001",
+            "destinationIO": {
+              "name": "world_state",
+              "type": "INPUT"
+            },
+            "source": "6e000003-0003-4000-8000-000000000003",
+            "sourceIO": {
+              "name": "world_state",
+              "type": "OUTPUT"
+            }
+          },
+          {
+            "destination": "e2000002-0002-4000-8000-000000000002",
+            "destinationIO": {
+              "name": "world_state",
+              "type": "INPUT"
+            },
+            "source": "6e000003-0003-4000-8000-000000000003",
+            "sourceIO": {
+              "name": "world_state",
               "type": "OUTPUT"
             }
           }

@@ -446,6 +446,35 @@
       "max_targets": 99
     }
   ],
+  "troop_upgrades": {
+    "age_required": 4,
+    "max_level": 5,
+    "hp_bonus_per_level": 0.15,
+    "damage_bonus_per_level": 0.15,
+    "base_cost_multiplier": 6.0,
+    "min_base_cost": 400,
+    "cost_growth_factor": 1.65,
+    "branches": [
+      {
+        "id": "melee",
+        "name": "Corps-à-corps",
+        "color": "#FFB300",
+        "units": ["barbare", "gobelin", "chevalier", "valkyrie"]
+      },
+      {
+        "id": "ranged",
+        "name": "Distance & Magie",
+        "color": "#29B6F6",
+        "units": ["archer", "sorcier", "archimage", "dragon"]
+      },
+      {
+        "id": "elite",
+        "name": "Tanks & Élite",
+        "color": "#AB47BC",
+        "units": ["geant", "chevaucheur_cochon", "pekka", "golem"]
+      }
+    ]
+  },
   "ai_profiles": {
     "easy": {
       "clicks_per_sec": 2.0,

@@ -55,6 +55,31 @@ class InputController(metaclass=Singleton):
         self._turret_sell_refund_ratio: float = float(
             sim.get("turret_sell_refund_ratio", 0.5)
         )
+        self._max_units_per_player: int = int(sim.get("max_units_per_player", 25))
+        self._troop_upgrades_cfg: dict[str, Any] = dict(
+            self._config.get("troop_upgrades", {})
+        )
+        self._troop_upgrade_age_req: int = int(
+            self._troop_upgrades_cfg.get("age_required", 4)
+        )
+        self._troop_upgrade_max_level: int = int(
+            self._troop_upgrades_cfg.get("max_level", 5)
+        )
+        self._troop_hp_bonus_per_level: float = float(
+            self._troop_upgrades_cfg.get("hp_bonus_per_level", 0.15)
+        )
+        self._troop_dmg_bonus_per_level: float = float(
+            self._troop_upgrades_cfg.get("damage_bonus_per_level", 0.15)
+        )
+        self._troop_upgrade_cost_mult: float = float(
+            self._troop_upgrades_cfg.get("base_cost_multiplier", 6.0)
+        )
+        self._troop_upgrade_min_cost: int = int(
+            self._troop_upgrades_cfg.get("min_base_cost", 400)
+        )
+        self._troop_upgrade_growth: float = float(
+            self._troop_upgrades_cfg.get("cost_growth_factor", 1.65)
+        )
 
         self._ages_list: list[dict[str, Any]] = list(self._config.get("ages", []))
         self._ages_by_level: dict[int, dict[str, Any]] = {
@@ -107,6 +132,9 @@ class InputController(metaclass=Singleton):
             "age": 1,
             "buildings": {item["id"]: 0 for item in self._farm_buildings_list},
             "click_upgrades": {item["id"]: 0 for item in self._click_upgrades_list},
+            "troop_levels": {item["id"]: 1 for item in self._units_list},
+            "active_units": 0,
+            "max_units": self._max_units_per_player,
             "turrets": [""],
             "active_spell": str(self._spells_list[0]["id"]) if self._spells_list else "",
             "spell_charge": 0.0,
@@ -206,6 +234,55 @@ class InputController(metaclass=Singleton):
     def spells_config(self) -> list[dict[str, Any]]:
         return list(self._spells_list)
 
+    @property
+    def troop_upgrades_config(self) -> dict[str, Any]:
+        return dict(self._troop_upgrades_cfg)
+
+    def get_army_status(self) -> tuple[int, int]:
+        with self._lock:
+            pkey = f"p{self._player_id}"
+            bases = self._world_state.get("bases", {})
+            if isinstance(bases, dict) and isinstance(bases.get(pkey), dict):
+                bdata = bases[pkey]
+                if "unit_count" in bdata:
+                    cnt = int(bdata.get("unit_count", 0))
+                    max_u = int(bdata.get("max_units", self._max_units_per_player))
+                    return max(0, cnt), max(1, max_u)
+            cnt = int(self._resources_state.get("active_units", 0))
+            max_u = int(self._resources_state.get("max_units", self._max_units_per_player))
+            return max(0, cnt), max(1, max_u)
+
+    def get_troop_level(self, unit_id: str) -> int:
+        with self._lock:
+            lvls = self._resources_state.get("troop_levels", {})
+            if isinstance(lvls, dict) and unit_id in lvls:
+                return max(1, int(lvls[unit_id]))
+            pkey = f"p{self._player_id}"
+            bases = self._world_state.get("bases", {})
+            if isinstance(bases, dict) and isinstance(bases.get(pkey), dict):
+                ws_lvls = bases[pkey].get("troop_levels", {})
+                if isinstance(ws_lvls, dict) and unit_id in ws_lvls:
+                    return max(1, int(ws_lvls[unit_id]))
+            return 1
+
+    def get_troop_upgrade_cost(self, unit_id: str) -> int:
+        cfg = self._units_by_id[unit_id]
+        level = self.get_troop_level(unit_id)
+        base_cost = max(
+            self._troop_upgrade_min_cost,
+            int(round(float(cfg["cost"]) * self._troop_upgrade_cost_mult)),
+        )
+        return int(round(base_cost * (self._troop_upgrade_growth ** (level - 1))))
+
+    def get_troop_effective_stats(self, unit_id: str) -> tuple[int, int, int]:
+        cfg = self._units_by_id[unit_id]
+        level = self.get_troop_level(unit_id)
+        hp_mult = 1.0 + (level - 1) * self._troop_hp_bonus_per_level
+        dmg_mult = 1.0 + (level - 1) * self._troop_dmg_bonus_per_level
+        eff_hp = int(round(float(cfg["hp"]) * hp_mult))
+        eff_dmg = int(round(float(cfg["damage"]) * dmg_mult))
+        return eff_hp, eff_dmg, level
+
     def get_unit_config(self, unit_id: str) -> dict[str, Any] | None:
         return self._units_by_id.get(unit_id)
 
@@ -302,6 +379,9 @@ class InputController(metaclass=Singleton):
                 return None
             resolved = str(cfg["id"])
         return self.emit_action_request("spell", resolved)
+
+    def emit_upgrade_troop(self, unit_id: str) -> dict[str, Any]:
+        return self.emit_action_request("troop_upgrade", unit_id)
 
     def emit_chat_message(self, message: str) -> dict[str, Any] | None:
         clean = " ".join(str(message).strip().split())[:120]
@@ -412,6 +492,11 @@ class InputController(metaclass=Singleton):
             copy["click_upgrades"] = dict(
                 self._resources_state.get("click_upgrades", {})
             )
+            copy["troop_levels"] = dict(
+                self._resources_state.get("troop_levels", {})
+            )
+            copy.setdefault("active_units", 0)
+            copy.setdefault("max_units", self._max_units_per_player)
             copy["turrets"] = list(self._resources_state.get("turrets", [""]))
             return copy
 
@@ -442,6 +527,8 @@ class InputController(metaclass=Singleton):
                 )
             if category == "building":
                 return int(self._resources_state.get("buildings", {}).get(item_id, 0))
+            if category == "troop_upgrade":
+                return self.get_troop_level(item_id)
             return 0
 
     def get_item_cost(self, category: str, item_id: str) -> int:
@@ -466,6 +553,8 @@ class InputController(metaclass=Singleton):
             if category == "troop":
                 cfg = self._units_by_id[item_id]
                 return int(cfg["cost"])
+            if category == "troop_upgrade":
+                return self.get_troop_upgrade_cost(item_id)
             if category == "turret":
                 cfg = self._turrets_by_id[item_id]
                 return int(cfg["cost"])

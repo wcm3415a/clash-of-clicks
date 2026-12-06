@@ -388,7 +388,7 @@ class TestPhase1ClickerVV(unittest.TestCase):
 
         ce_inputs = {io["name"] for io in classes["ClickEconomy"]["definition"]["inputs"]}
         ce_outputs = {io["name"] for io in classes["ClickEconomy"]["definition"]["outputs"]}
-        self.assertEqual(ce_inputs, {"click_farm", "action_request", "kill_reward", "reset_game", "game_paused"})
+        self.assertEqual(ce_inputs, {"click_farm", "action_request", "kill_reward", "reset_game", "game_paused", "world_state"})
         self.assertEqual(ce_outputs, {"resources_state", "validated_action"})
 
         ic_inputs = {io["name"] for io in classes["InputController"]["definition"]["inputs"]}

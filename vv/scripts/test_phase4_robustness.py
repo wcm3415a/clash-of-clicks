@@ -401,6 +401,8 @@ def _register_click_economy(bus: MockIngescapeBus, player_id: int) -> ClickEcono
     bus.observe_input("reset_game", lambda _t, _n, _vt, _v, obj: obj.on_reset_game(), econ)
     bus.input_create("game_paused", bus.BOOL_T, False)
     bus.observe_input("game_paused", lambda _t, _n, _vt, val, obj: obj.on_game_paused(val), econ)
+    bus.input_create("world_state", bus.STRING_T, None)
+    bus.observe_input("world_state", lambda _t, _n, _vt, val, obj: obj.on_world_state(val), econ)
     bus.output_create("resources_state", bus.STRING_T, None)
     bus.output_create("validated_action", bus.STRING_T, None)
     bus.observe_agent_events(
@@ -517,6 +519,7 @@ def _wire_solo_system(bus: MockIngescapeBus, difficulty: str = "medium") -> dict
     bus.mapping_add("reset_game", "InputControllerAgent_P1", "reset_game")
     bus.mapping_add("game_paused", "InputControllerAgent_P1", "game_paused")
     bus.mapping_add("kill_reward", "GameEngineAgent", "kill_reward_p1")
+    bus.mapping_add("world_state", "GameEngineAgent", "world_state")
 
     bus.agent_set_name("InputControllerAgent_P1")
     bus.mapping_add("resources_state", "ClickEconomyAgent_P1", "resources_state")
@@ -963,7 +966,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         igssystem = json.loads(PLATFORM_PATH.read_text(encoding="utf-8"))
         self.assertEqual(len(igssystem["library"]["classes"]), 6)
         self.assertEqual(len(igssystem["systemViews"][0]["children"]), 8)
-        self.assertEqual(len(igssystem["systemViews"][0]["links"]["others"]), 43)
+        self.assertEqual(len(igssystem["systemViews"][0]["links"]["others"]), 45)
 
         # Vérification taille dépôt < 250 Mo
         total_bytes = sum(
@@ -1062,7 +1065,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         """Sprites 2.5D PNG, rendu addImage sur Whiteboard avec dirty checking et repli addShape."""
         sprites_dir = ROOT_DIR / "assets" / "sprites"
         png_files = list(sprites_dir.glob("*.png"))
-        self.assertEqual(len(png_files), 52)
+        self.assertEqual(len(png_files), 68)
         for p in png_files:
             self.assertTrue(p.read_bytes().startswith(b"\x89PNG"))
 
@@ -1073,7 +1076,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         wb = MOCK_BUS.whiteboard
 
         self.assertTrue(display.using_sprites)
-        self.assertEqual(display.loaded_sprite_count, 52)
+        self.assertEqual(display.loaded_sprite_count, 68)
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
@@ -1251,12 +1254,12 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             ui.close()
 
     def test_v2_sprites_high_res_and_aspect_ratio(self) -> None:
-        """Amélioration 1 : 52 sprites haute résolution et ratio exact sans déformation dans addImage."""
+        """Amélioration 1 : 68 sprites haute résolution et ratio exact sans déformation dans addImage."""
         import struct
 
         sprites_dir = ROOT_DIR / "assets" / "sprites"
         png_files = sorted(sprites_dir.glob("*.png"))
-        self.assertEqual(len(png_files), 52)
+        self.assertEqual(len(png_files), 68)
 
         natural_sizes: dict[str, tuple[int, int]] = {}
         for p in png_files:
@@ -1272,6 +1275,9 @@ class TestPhase4RobustnessVV(unittest.TestCase):
                 self.assertEqual((nat_w, nat_h), (192, 224))
             elif p.stem.startswith("farm_"):
                 self.assertEqual((nat_w, nat_h), (144, 144))
+            elif p.stem.startswith("fx_"):
+                self.assertGreaterEqual(nat_w, 48)
+                self.assertGreaterEqual(nat_h, 48)
 
         agents = _wire_solo_system(MOCK_BUS)
         ctrl_p1: InputController = agents["ctrl_p1"]
@@ -1638,6 +1644,200 @@ class TestPhase4RobustnessVV(unittest.TestCase):
                     ctrl_p1.emit_action_request("building", b_cfg["id"])
             ui.update(0.35)
             ui.render()
+        finally:
+            ui.close()
+
+    def test_v3_unit_cap_no_gold_loss_and_ui_guard(self) -> None:
+        """v3 Amélioration 1 : Plafond d'unités bloqué en amont & remboursé sans perte d'or + garde UI."""
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+
+        max_u = int(self.cfg["simulation"]["max_units_per_player"])
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 10000, "xp_bonus": 0}))
+
+        ui = ClickerUI(ctrl_p1, show_menu=False, port=5670, device="en0", enable_audio=False)
+        try:
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(max_u):
+                ctrl_p1.emit_action_request("troop", "barbare")
+
+            self.assertEqual(len(engine.get_world_state_dict()["units"]), max_u)
+            self.assertEqual(ctrl_p1.get_army_status(), (max_u, max_u))
+            gold_at_cap = float(ctrl_p1.get_resources_state()["gold"])
+
+            # 1. Garde UI bloque clic et raccourci quand l'armée est pleine
+            res_click = ui.handle_click(ui.troop_buttons[0][0].center)
+            self.assertIsNone(res_click)
+            self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_at_cap)
+            ui.render()
+
+            # 2. Garde proactive ClickEconomy ne débite pas d'or au-delà du plafond
+            ctrl_p1.emit_action_request("troop", "barbare")
+            self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_at_cap)
+            self.assertIn("armée pleine", ctrl_p1.get_resources_state()["last_error"].lower())
+            self.assertEqual(len(engine.get_world_state_dict()["units"]), max_u)
+
+            # 3. Repli réactif : même si ClickEconomy laisse passer un spawn désynchronisé,
+            # GameEngine rejette et rembourse intégralement via kill_reward(unit_cap_reached)
+            with econ_p1._lock:
+                econ_p1._active_unit_count = 0
+            ctrl_p1.emit_action_request("troop", "barbare")
+            self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_at_cap)
+            self.assertEqual(len(engine.get_world_state_dict()["units"]), max_u)
+        finally:
+            ui.close()
+
+    def test_v3_whiteboard_canvas_farm_qty_and_fx_images(self) -> None:
+        """v3 Améliorations 2, 3 & 4 : Toile 1440x820, badges xN fermes et FX addImage sans fuite."""
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        self.assertGreaterEqual(display.whiteboard_width, 1400)
+        self.assertGreaterEqual(display.whiteboard_height, 800)
+        self.assertEqual((display.whiteboard_width, display.whiteboard_height), (1400, 800))
+
+        # Adaptation dynamique au-delà du minimum spacieux
+        MOCK_BUS.set_active_agent("Whiteboard")
+        MOCK_BUS._dispatch_output("whiteboardWidth", MOCK_BUS.INTEGER_T, 1680)
+        MOCK_BUS._dispatch_output("whiteboardHeight", MOCK_BUS.INTEGER_T, 920)
+        self.assertEqual((display.whiteboard_width, display.whiteboard_height), (1680, 920))
+
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 40000, "xp_bonus": 5000}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        for _ in range(3):
+            ctrl_p1.emit_upgrade_age()
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        ctrl_p1.emit_action_request("building", "ferme_clics")
+        ctrl_p1.emit_buy_turret("canon", slot=0)
+        ctrl_p1.emit_action_request("troop", "archer")
+        ctrl_p1.emit_action_request("troop", "sorcier")
+
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "pluie_meteores"}))
+        for u in engine._units:
+            if u.owner == 2:
+                u.x = 220.0
+        for _ in range(4):
+            engine.step(0.05)
+
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+
+        # Compteurs xN sur les fermes
+        qty_ids = display.farm_qty_element_ids
+        self.assertIn("p1:mine_or_1", qty_ids)
+        self.assertIn("p1:ferme_clics", qty_ids)
+        self.assertEqual(wb.elements[qty_ids["p1:mine_or_1"]]["args"][0], "x2")
+        self.assertEqual(wb.elements[qty_ids["p1:ferme_clics"]]["args"][0], "x1")
+
+        # Mise à jour dynamique x2 -> x3 via setStringProperty + dirty checking strict
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_action_request("building", "mine_or_1")
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(
+            wb.elements[display.farm_qty_element_ids["p1:mine_or_1"]]["props"]["text"],
+            "x3",
+        )
+
+        before_rpc = display.rpc_updates_sent
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(display.rpc_updates_sent, before_rpc)
+
+        # Les FX de sorts/attaques utilisent addImage (tokens SPELL_FX:* / ATK:*)
+        fx_img_toks = [
+            c[2]
+            for c in wb.service_calls
+            if c[0] == "addImage" and c[2] and (c[2].startswith("SPELL_FX:") or c[2].startswith("ATK:"))
+        ]
+        self.assertGreater(len(fx_img_toks), 0)
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        # Reset complet : zéro fuite sur les compteurs et FX
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_reset_game()
+        self.assertEqual(display.farm_qty_element_ids, {})
+        self.assertEqual(display.total_tracked_elements, 0)
+        self.assertEqual(wb.elements, {})
+
+    def test_v3_age4_troop_upgrade_tree(self) -> None:
+        """v3 Amélioration 5 : Arbre d'amélioration des troupes à l'Âge 4 (+PV/+Dégâts réels + UI)."""
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        ui = ClickerUI(ctrl_p1, show_menu=False, port=5670, device="en0", enable_audio=False)
+        try:
+            # 1. Verrouillé avant l'Âge 4
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            ctrl_p1.emit_upgrade_troop("barbare")
+            self.assertIn("âge 4", ctrl_p1.get_resources_state()["last_error"].lower())
+            self.assertIsNone(ui.handle_click(ui.tab_tree_rect.center))
+            self.assertEqual(ui.right_tab, "shop")
+
+            # 2. Passage à l'Âge 4 -> onglet débloqué & 12 nœuds en 3 branches
+            MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+            econ_p1.on_kill_reward(json.dumps({"gold_bonus": 150000, "xp_bonus": 6000}))
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(3):
+                ctrl_p1.emit_upgrade_age()
+            self.assertEqual(ctrl_p1.get_resources_state()["age"], 4)
+            self.assertEqual(len(ui.troop_tree_buttons), 12)
+            self.assertEqual(ui.handle_click(ui.tab_tree_rect.center), "tab:tree")
+            self.assertEqual(ui.right_tab, "tree")
+            ui.render()
+
+            # 3. Amélioration du Barbare Niv.1 -> Niv.3 via l'UI + notification chat
+            barb_rect = next(r for r, u in ui.troop_tree_buttons if u == "barbare")
+            c1 = ctrl_p1.get_troop_upgrade_cost("barbare")
+            gold_before = float(ctrl_p1.get_resources_state()["gold"])
+            self.assertEqual(ui.handle_click(barb_rect.center), "troop_upgrade:barbare")
+            self.assertEqual(ctrl_p1.get_troop_level("barbare"), 2)
+            self.assertAlmostEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_before - c1, places=1)
+
+            c2 = ctrl_p1.get_troop_upgrade_cost("barbare")
+            self.assertEqual(ui.handle_click(barb_rect.center), "troop_upgrade:barbare")
+            self.assertEqual(ctrl_p1.get_troop_level("barbare"), 3)
+            self.assertAlmostEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_before - c1 - c2, places=1)
+
+            # 4. Vérification stats effectives dans GameEngine (Niv.3 -> +30% PV & Dégâts)
+            ctrl_p1.emit_action_request("troop", "barbare")
+            ws = engine.get_world_state_dict()
+            barb_unit = next(u for u in ws["units"] if u["owner"] == 1 and u["type"] == "barbare")
+            barb_cfg = next(u for u in self.cfg["units"] if u["id"] == "barbare")
+            hp_mult = 1.0 + 2 * float(self.cfg["troop_upgrades"]["hp_bonus_per_level"])
+            dmg_mult = 1.0 + 2 * float(self.cfg["troop_upgrades"]["damage_bonus_per_level"])
+            self.assertEqual(barb_unit["level"], 3)
+            self.assertEqual(barb_unit["max_hp"], round(float(barb_cfg["hp"]) * hp_mult))
+            self.assertAlmostEqual(engine._units[-1].damage, round(float(barb_cfg["damage"]) * dmg_mult, 2), places=2)
+
+            # 5. Notification dans chat Whiteboard + plafond Niv.5 respecté
+            MOCK_BUS.set_active_agent("CentralDisplayAgent")
+            MOCK_BUS.fire_timer(display)
+            msgs = wb.native_inputs.get("chatMessage", [])
+            self.assertTrue(any("[J1] a amélioré : Barbare (Niv. 3)" in m for m in msgs))
+
+            MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            for _ in range(4):
+                ctrl_p1.emit_upgrade_troop("dragon")
+            self.assertEqual(ctrl_p1.get_troop_level("dragon"), 5)
+            gold_max = float(ctrl_p1.get_resources_state()["gold"])
+            ctrl_p1.emit_upgrade_troop("dragon")
+            self.assertEqual(ctrl_p1.get_troop_level("dragon"), 5)
+            self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_max)
         finally:
             ui.close()
 

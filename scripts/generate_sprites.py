@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections import deque
+import math
 from pathlib import Path
 from typing import Iterable
 
@@ -1190,6 +1191,320 @@ def render_farm_sprite(building_id: str, player_id: int) -> Image.Image:
     return _proc_farm_building(building_id, player_id)
 
 
+def _fx_blur_glow(
+    size: tuple[int, int],
+    draw_fn,
+    blur_radius: float = 10.0,
+) -> Image.Image:
+    layer = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw_fn(ImageDraw.Draw(layer))
+    return layer.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+
+
+def _render_fx_arrow(player_id: int) -> Image.Image:
+    cw, ch = 384, 144
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    feather_col = TEAM_BLUE_LIGHT if player_id == 1 else (239, 83, 80, 255)
+    feather_dark = TEAM_BLUE_DARK if player_id == 1 else (148, 34, 34, 255)
+    # Traînée lumineuse dorée
+    glow = _fx_blur_glow(
+        (cw, ch),
+        lambda gd: (
+            gd.polygon([(20, 64), (320, 56), (320, 88), (20, 80)], fill=(255, 224, 112, 170)),
+            gd.ellipse([260, 36, 360, 108], fill=(255, 240, 160, 150)),
+        ),
+        blur_radius=10.0,
+    )
+    canvas.alpha_composite(glow)
+    d = ImageDraw.Draw(canvas)
+    # Hampe bois ombrée
+    d.rounded_rectangle([46, 65, 312, 79], radius=6, fill=WOOD_LIGHT, outline=DARK_OUTLINE, width=4)
+    d.line([(54, 69), (306, 69)], fill=(214, 158, 102, 255), width=3)
+    # Empennage plumes d'équipe
+    d.polygon([(36, 72), (18, 36), (78, 36), (104, 65)], fill=feather_col, outline=DARK_OUTLINE, width=4)
+    d.polygon([(36, 72), (18, 108), (78, 108), (104, 79)], fill=feather_dark, outline=DARK_OUTLINE, width=4)
+    d.line([(48, 46), (82, 62)], fill=(255, 255, 255, 190), width=3)
+    # Pointe acier affûtée
+    d.polygon([(298, 42), (368, 72), (298, 102), (312, 72)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=4)
+    d.polygon([(308, 52), (356, 72), (314, 72)], fill=(246, 250, 255, 255))
+    out = canvas.resize((128, 48), Image.Resampling.LANCZOS)
+    if player_id == 2:
+        out = out.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    return out
+
+
+def _render_fx_cannonball() -> Image.Image:
+    cw, ch = 288, 288
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    # Halo fumée et étincelle de mèche
+    glow = _fx_blur_glow(
+        (cw, ch),
+        lambda gd: (
+            gd.ellipse([26, 52, 134, 156], fill=(176, 186, 200, 145)),
+            gd.ellipse([160, 24, 252, 116], fill=(255, 168, 42, 210)),
+        ),
+        blur_radius=12.0,
+    )
+    canvas.alpha_composite(glow)
+    d = ImageDraw.Draw(canvas)
+    # Boulet sphérique métal sombre avec fort spéculaire
+    _draw_shaded_ellipse(d, 134, 164, 76, 76, (68, 76, 90, 255), outline=DARK_OUTLINE, width=5)
+    d.ellipse([86, 114, 128, 152], fill=(208, 220, 236, 220))
+    # Collet & mèche allumée
+    _draw_shaded_round_rect(d, 164, 86, 26, 22, GOLD_DARK, radius=6, width=4)
+    d.line([(178, 88), (206, 60)], fill=WOOD_MID, width=9)
+    # Étoile d'étincelle
+    d.polygon([(208, 26), (220, 52), (248, 56), (222, 68), (228, 96), (206, 74), (178, 82), (196, 58), (180, 36), (204, 48)], fill=(255, 236, 122, 255), outline=(255, 118, 24, 255), width=3)
+    return canvas.resize((96, 96), Image.Resampling.LANCZOS)
+
+
+def _render_fx_fireball(player_id: int) -> Image.Image:
+    cw, ch = 384, 240
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    glow = _fx_blur_glow(
+        (cw, ch),
+        lambda gd: (
+            gd.ellipse([18, 52, 344, 188], fill=(255, 86, 18, 175)),
+            gd.ellipse([178, 34, 362, 206], fill=(255, 198, 48, 210)),
+        ),
+        blur_radius=15.0,
+    )
+    canvas.alpha_composite(glow)
+    d = ImageDraw.Draw(canvas)
+    # Langues de flamme cométaires
+    d.polygon([(24, 120), (146, 54), (274, 42), (350, 120), (274, 198), (146, 186)], fill=(238, 66, 22, 245))
+    d.polygon([(78, 120), (186, 70), (288, 62), (344, 120), (288, 178), (186, 170)], fill=(255, 152, 32, 255))
+    d.ellipse([204, 62, 336, 178], fill=(255, 226, 86, 255))
+    d.ellipse([236, 82, 322, 158], fill=(255, 252, 226, 255))
+    # Braises
+    for bx, by, br in [(64, 66, 10), (108, 178, 9), (44, 146, 7), (142, 46, 8)]:
+        d.ellipse([bx - br, by - br, bx + br, by + br], fill=(255, 206, 72, 235))
+    out = canvas.resize((128, 80), Image.Resampling.LANCZOS)
+    if player_id == 2:
+        out = out.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    return out
+
+
+def _render_fx_arcane_orb() -> Image.Image:
+    cw, ch = 336, 336
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    glow = _fx_blur_glow(
+        (cw, ch),
+        lambda gd: (
+            gd.ellipse([28, 28, 308, 308], fill=(156, 48, 236, 175)),
+            gd.ellipse([76, 76, 260, 260], fill=(56, 228, 248, 210)),
+        ),
+        blur_radius=16.0,
+    )
+    canvas.alpha_composite(glow)
+    d = ImageDraw.Draw(canvas)
+    d.ellipse([74, 74, 262, 262], fill=(138, 46, 218, 240), outline=(88, 236, 252, 255), width=6)
+    d.arc([44, 108, 292, 228], 0, 360, fill=(132, 244, 255, 220), width=7)
+    d.arc([108, 44, 228, 292], 0, 360, fill=(224, 148, 255, 210), width=6)
+    d.ellipse([108, 108, 228, 228], fill=(82, 236, 252, 255))
+    d.ellipse([134, 134, 202, 202], fill=(240, 252, 255, 255))
+    return canvas.resize((112, 112), Image.Resampling.LANCZOS)
+
+
+def _render_fx_mortar_shell() -> Image.Image:
+    cw, ch = 336, 336
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    glow = _fx_blur_glow(
+        (cw, ch),
+        lambda gd: (
+            gd.ellipse([40, 40, 296, 296], fill=(255, 92, 24, 185)),
+            gd.ellipse([86, 86, 250, 250], fill=(255, 204, 56, 200)),
+        ),
+        blur_radius=15.0,
+    )
+    canvas.alpha_composite(glow)
+    d = ImageDraw.Draw(canvas)
+    _draw_shaded_ellipse(d, 168, 168, 86, 86, (58, 62, 74, 255), outline=DARK_OUTLINE, width=6)
+    d.arc([88, 134, 248, 202], 12, 168, fill=(255, 116, 28, 255), width=12)
+    d.ellipse([142, 128, 194, 180], fill=(255, 196, 48, 245))
+    d.ellipse([156, 142, 180, 166], fill=(255, 252, 212, 255))
+    return canvas.resize((112, 112), Image.Resampling.LANCZOS)
+
+
+def _render_fx_slash(player_id: int) -> Image.Image:
+    cw, ch = 384, 384
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    glow = _fx_blur_glow(
+        (cw, ch),
+        lambda gd: gd.pieslice([48, 28, 356, 356], -62, 62, fill=(255, 206, 56, 210)),
+        blur_radius=14.0,
+    )
+    canvas.alpha_composite(glow)
+    d = ImageDraw.Draw(canvas)
+    d.polygon([(120, 48), (274, 96), (344, 192), (274, 288), (120, 336), (222, 256), (254, 192), (222, 128)], fill=(255, 224, 92, 255))
+    d.polygon([(164, 72), (266, 114), (322, 192), (266, 270), (164, 312), (242, 244), (272, 192), (242, 140)], fill=(255, 252, 224, 255))
+    for sx, sy in [(312, 92), (340, 192), (312, 292)]:
+        d.ellipse([sx - 12, sy - 12, sx + 12, sy + 12], fill=(255, 255, 255, 235))
+    out = canvas.resize((128, 128), Image.Resampling.LANCZOS)
+    if player_id == 2:
+        out = out.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    return out
+
+
+def _render_fx_explosion(frame: int) -> Image.Image:
+    cw, ch = 480, 480
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    if frame == 1:
+        glow = _fx_blur_glow(
+            (cw, ch),
+            lambda gd: (
+                gd.ellipse([96, 96, 384, 384], fill=(255, 138, 24, 220)),
+                gd.ellipse([148, 148, 332, 332], fill=(255, 248, 186, 245)),
+            ),
+            blur_radius=18.0,
+        )
+        canvas.alpha_composite(glow)
+        d = ImageDraw.Draw(canvas)
+        pts = []
+        for k in range(16):
+            ang = k * (2.0 * math.pi / 16.0)
+            rad = 175.0 if k % 2 == 0 else 95.0
+            pts.append((240 + math.cos(ang) * rad, 240 + math.sin(ang) * rad))
+        d.polygon(pts, fill=(255, 212, 64, 255))
+        d.ellipse([162, 162, 318, 318], fill=(255, 252, 226, 255))
+    elif frame == 2:
+        glow = _fx_blur_glow(
+            (cw, ch),
+            lambda gd: (
+                gd.ellipse([36, 36, 444, 444], fill=(235, 58, 18, 195)),
+                gd.ellipse([86, 86, 394, 394], fill=(255, 152, 32, 225)),
+            ),
+            blur_radius=20.0,
+        )
+        canvas.alpha_composite(glow)
+        d = ImageDraw.Draw(canvas)
+        # Onde de choc extérieure
+        d.ellipse([34, 34, 446, 446], outline=(255, 224, 112, 220), width=14)
+        for ox, oy, rr, col in [
+            (240, 240, 142, (242, 74, 24, 255)),
+            (168, 186, 82, (255, 138, 32, 255)),
+            (312, 186, 82, (255, 138, 32, 255)),
+            (188, 294, 78, (255, 158, 38, 255)),
+            (296, 286, 78, (255, 158, 38, 255)),
+            (240, 240, 88, (255, 232, 118, 255)),
+            (240, 240, 48, (255, 252, 230, 255)),
+        ]:
+            d.ellipse([ox - rr, oy - rr, ox + rr, oy + rr], fill=col)
+    else:
+        glow = _fx_blur_glow(
+            (cw, ch),
+            lambda gd: (
+                gd.ellipse([34, 34, 446, 446], fill=(96, 84, 88, 175)),
+                gd.ellipse([112, 112, 368, 368], fill=(224, 84, 28, 165)),
+            ),
+            blur_radius=22.0,
+        )
+        canvas.alpha_composite(glow)
+        d = ImageDraw.Draw(canvas)
+        for ox, oy, rr, col in [
+            (172, 166, 88, (92, 96, 108, 200)),
+            (306, 172, 84, (84, 88, 100, 200)),
+            (240, 142, 92, (112, 114, 126, 205)),
+            (188, 286, 86, (98, 96, 106, 195)),
+            (296, 280, 84, (90, 92, 104, 195)),
+            (240, 240, 74, (242, 112, 32, 215)),
+            (240, 240, 38, (255, 206, 76, 230)),
+        ]:
+            d.ellipse([ox - rr, oy - rr, ox + rr, oy + rr], fill=col)
+        # Débris & étincelles
+        for dx, dy in [(72, 126), (402, 116), (92, 366), (392, 348), (242, 54)]:
+            d.ellipse([dx - 11, dy - 11, dx + 11, dy + 11], fill=(255, 196, 62, 235))
+    return canvas.resize((160, 160), Image.Resampling.LANCZOS)
+
+
+def _render_fx_lightning_bolt() -> Image.Image:
+    cw, ch = 384, 768
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    bolt_pts = [(222, 16), (118, 244), (218, 266), (98, 514), (206, 534), (168, 748), (296, 482), (204, 462), (308, 216), (206, 198)]
+    branch1 = [(148, 250), (48, 376), (124, 340)]
+    branch2 = [(266, 468), (344, 588), (254, 520)]
+    glow = _fx_blur_glow(
+        (cw, ch),
+        lambda gd: (
+            gd.polygon(bolt_pts, fill=(41, 182, 246, 225)),
+            gd.line(branch1, fill=(41, 182, 246, 210), width=22),
+            gd.line(branch2, fill=(41, 182, 246, 210), width=22),
+        ),
+        blur_radius=20.0,
+    )
+    canvas.alpha_composite(glow)
+    d = ImageDraw.Draw(canvas)
+    d.polygon(bolt_pts, fill=(116, 228, 255, 255), outline=(41, 182, 246, 255), width=6)
+    d.line([(216, 44), (146, 238), (242, 260), (132, 496), (232, 518), (182, 718)], fill=(244, 252, 255, 255), width=22)
+    d.line(branch1[:2], fill=(214, 248, 255, 235), width=10)
+    d.line(branch2[:2], fill=(214, 248, 255, 235), width=10)
+    return canvas.resize((128, 256), Image.Resampling.LANCZOS)
+
+
+def _render_fx_meteor() -> Image.Image:
+    cw, ch = 432, 480
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    glow = _fx_blur_glow(
+        (cw, ch),
+        lambda gd: (
+            gd.polygon([(52, 28), (222, 168), (376, 336), (218, 434), (92, 312)], fill=(255, 92, 24, 195)),
+            gd.ellipse([142, 218, 356, 432], fill=(255, 196, 52, 225)),
+        ),
+        blur_radius=18.0,
+    )
+    canvas.alpha_composite(glow)
+    d = ImageDraw.Draw(canvas)
+    # Panache flammes arrière
+    d.polygon([(38, 24), (248, 226), (344, 344), (168, 408), (112, 278)], fill=(242, 76, 22, 240))
+    d.polygon([(82, 74), (242, 244), (324, 340), (184, 386), (142, 276)], fill=(255, 168, 36, 250))
+    # Rocher volcanique fendu de magma
+    rock_pts = [(164, 248), (244, 224), (324, 266), (342, 346), (294, 412), (204, 418), (146, 354)]
+    d.polygon(rock_pts, fill=(84, 52, 48, 255), outline=DARK_OUTLINE, width=5)
+    d.line([(178, 268), (254, 326), (228, 406)], fill=(255, 152, 32, 255), width=12)
+    d.line([(298, 262), (254, 326), (324, 356)], fill=(255, 232, 118, 255), width=8)
+    return canvas.resize((144, 160), Image.Resampling.LANCZOS)
+
+
+def _render_fx_heal_aura() -> Image.Image:
+    cw, ch = 672, 384
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    glow = _fx_blur_glow(
+        (cw, ch),
+        lambda gd: (
+            gd.ellipse([48, 176, 624, 354], fill=(67, 218, 132, 165)),
+            gd.ellipse([128, 112, 544, 322], fill=(166, 252, 198, 150)),
+        ),
+        blur_radius=20.0,
+    )
+    canvas.alpha_composite(glow)
+    d = ImageDraw.Draw(canvas)
+    d.ellipse([66, 212, 606, 344], outline=(185, 246, 202, 230), width=8)
+    d.ellipse([126, 236, 546, 326], outline=(232, 255, 238, 220), width=5)
+    # Particules + petites croix/étoiles dorées et menthe
+    for px, py, sz in [(168, 154, 18), (264, 96, 22), (344, 138, 24), (436, 86, 18), (512, 162, 16)]:
+        d.rectangle([px - sz * 0.28, py - sz, px + sz * 0.28, py + sz], fill=(224, 255, 232, 235))
+        d.rectangle([px - sz, py - sz * 0.28, px + sz, py + sz * 0.28], fill=(224, 255, 232, 235))
+    return canvas.resize((224, 128), Image.Resampling.LANCZOS)
+
+
+def _render_fx_inferno_beam() -> Image.Image:
+    cw, ch = 384, 192
+    canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    glow = _fx_blur_glow(
+        (cw, ch),
+        lambda gd: (
+            gd.rounded_rectangle([24, 32, 360, 160], radius=54, fill=(255, 76, 20, 210)),
+            gd.rounded_rectangle([42, 56, 342, 136], radius=36, fill=(255, 212, 62, 240)),
+        ),
+        blur_radius=16.0,
+    )
+    canvas.alpha_composite(glow)
+    d = ImageDraw.Draw(canvas)
+    d.rounded_rectangle([34, 64, 350, 128], radius=30, fill=(255, 168, 38, 255))
+    d.rounded_rectangle([44, 78, 340, 114], radius=16, fill=(255, 250, 214, 255))
+    return canvas.resize((128, 64), Image.Resampling.LANCZOS)
+
+
 def generate_all_sprites() -> list[Path]:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -1239,6 +1554,29 @@ def generate_all_sprites() -> list[Path]:
             path = OUT_DIR / f"farm_{bid}_p{pid}.png"
             render_farm_sprite(bid, pid).save(path, format="PNG", optimize=True)
             written.append(path)
+
+    fx_sprites: dict[str, Image.Image] = {
+        "fx_arrow_p1": _render_fx_arrow(1),
+        "fx_arrow_p2": _render_fx_arrow(2),
+        "fx_cannonball": _render_fx_cannonball(),
+        "fx_fireball_p1": _render_fx_fireball(1),
+        "fx_fireball_p2": _render_fx_fireball(2),
+        "fx_arcane_orb": _render_fx_arcane_orb(),
+        "fx_mortar_shell": _render_fx_mortar_shell(),
+        "fx_slash_p1": _render_fx_slash(1),
+        "fx_slash_p2": _render_fx_slash(2),
+        "fx_explosion_1": _render_fx_explosion(1),
+        "fx_explosion_2": _render_fx_explosion(2),
+        "fx_explosion_3": _render_fx_explosion(3),
+        "fx_lightning_bolt": _render_fx_lightning_bolt(),
+        "fx_meteor": _render_fx_meteor(),
+        "fx_heal_aura": _render_fx_heal_aura(),
+        "fx_inferno_beam": _render_fx_inferno_beam(),
+    }
+    for fx_name, fx_img in fx_sprites.items():
+        path = OUT_DIR / f"{fx_name}.png"
+        fx_img.save(path, format="PNG", optimize=True)
+        written.append(path)
 
     return written
 
