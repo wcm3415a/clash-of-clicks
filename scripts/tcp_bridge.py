@@ -41,7 +41,7 @@ def _detect_lan_ip() -> str:
 class _RelayHub:
     """Mini hub TCP loopback (127.0.0.1) qui relie les workers Ingescape locaux."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_control: Any = None) -> None:
         self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._srv.bind(("127.0.0.1", 0))
@@ -49,6 +49,7 @@ class _RelayHub:
         self.port = int(self._srv.getsockname()[1])
         self._clients: list[socket.socket] = []
         self._lock = threading.Lock()
+        self._on_control = on_control
         self._running = True
         self._thread = threading.Thread(target=self._accept_loop, daemon=True)
         self._thread.start()
@@ -78,6 +79,12 @@ class _RelayHub:
                     line, buf = buf.split(b"\n", 1)
                     if not line:
                         continue
+                    if self._on_control is not None and b'"ch": "ctrl_' in line:
+                        try:
+                            msg = json.loads(line.decode("utf-8"))
+                            self._on_control(msg.get("ch"), msg.get("v"))
+                        except Exception:
+                            pass
                     self._broadcast(line + b"\n", sender=conn)
         except OSError:
             pass
@@ -151,9 +158,15 @@ def _run_worker(role: str, relay_port: int, device: str, udp_port: int, broker_i
         last_world_state: list[str] = [""]
 
         def _on_broker_agent_event(event: int, uuid: str, name: str, event_data: Any, my_data: Any) -> None:
-            del uuid, name, event_data, my_data
-            if event == igs.AGENT_KNOWS_US and last_world_state[0]:
-                igs.output_set_string("world_state", last_world_state[0])
+            del uuid, event_data, my_data
+            if event == igs.AGENT_KNOWS_US:
+                if last_world_state[0]:
+                    igs.output_set_string("world_state", last_world_state[0])
+                if name in ("InputControllerAgent_P2", "ClickEconomyAgent_P2"):
+                    _send_msg(sock, send_lock, "ctrl_p2_joined", name)
+            elif event == igs.AGENT_EXITED:
+                if name in ("InputControllerAgent_P2", "ClickEconomyAgent_P2"):
+                    _send_msg(sock, send_lock, "ctrl_p2_left", name)
 
         igs.agent_set_name("GameEngineAgent")
         igs.observe_agent_events(_on_broker_agent_event, None)
@@ -299,20 +312,11 @@ def main() -> int:
             args.verbose,
         )
 
-    hub = _RelayHub()
-    procs: list[subprocess.Popen[bytes]] = []
-    stop_event = threading.Event()
+    p2_active = threading.Event()
+    p2_procs_lock = threading.Lock()
+    local_p2_procs: list[subprocess.Popen[bytes]] = []
 
-    def _sig(signum: int, frame: object) -> None:
-        del signum, frame
-        stop_event.set()
-
-    signal.signal(signal.SIGINT, _sig)
-    if hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, _sig)
-
-    roles = ("broker-engine", "broker-p1", "local-p2-eco", "local-p2-input")
-    for role in roles:
+    def _spawn_worker(role: str) -> subprocess.Popen[bytes]:
         cmd = [
             sys.executable,
             __file__,
@@ -331,7 +335,54 @@ def main() -> int:
         ]
         if args.verbose:
             cmd.append("--verbose")
-        procs.append(subprocess.Popen(cmd))
+        return subprocess.Popen(cmd)
+
+    def _stop_procs(plist: list[subprocess.Popen[bytes]]) -> None:
+        for p in reversed(plist):
+            if p.poll() is None:
+                try:
+                    p.terminate()
+                except OSError:
+                    pass
+        for p in plist:
+            if p.poll() is None:
+                try:
+                    p.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+
+    def _on_control(ch: Any, val: Any) -> None:
+        del val
+        if ch == "ctrl_p2_joined":
+            with p2_procs_lock:
+                if not p2_active.is_set():
+                    p2_active.set()
+                    print("[TCP Bridge] Joueur 2 connecté ! Activation du relais local P2.", flush=True)
+                    local_p2_procs.append(_spawn_worker("local-p2-eco"))
+                    time.sleep(0.1)
+                    local_p2_procs.append(_spawn_worker("local-p2-input"))
+        elif ch == "ctrl_p2_left":
+            with p2_procs_lock:
+                if p2_active.is_set():
+                    p2_active.clear()
+                    print("[TCP Bridge] Joueur 2 déconnecté.", flush=True)
+                    _stop_procs(local_p2_procs)
+                    local_p2_procs.clear()
+
+    hub = _RelayHub(on_control=_on_control)
+    procs: list[subprocess.Popen[bytes]] = []
+    stop_event = threading.Event()
+
+    def _sig(signum: int, frame: object) -> None:
+        del signum, frame
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, _sig)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _sig)
+
+    for role in ("broker-engine", "broker-p1"):
+        procs.append(_spawn_worker(role))
         time.sleep(0.25 if role == "broker-engine" else 0.1)
 
     print(f"[TCP Bridge] Broker Ingescape actif sur tcp://{broker_ip}:{args.broker_port}", flush=True)
@@ -342,18 +393,10 @@ def main() -> int:
                 break
             time.sleep(0.3)
     finally:
-        for p in reversed(procs):
-            if p.poll() is None:
-                try:
-                    p.terminate()
-                except OSError:
-                    pass
-        for p in procs:
-            if p.poll() is None:
-                try:
-                    p.wait(timeout=2.0)
-                except subprocess.TimeoutExpired:
-                    p.kill()
+        with p2_procs_lock:
+            _stop_procs(local_p2_procs)
+            local_p2_procs.clear()
+        _stop_procs(procs)
         hub.close()
     return 0
 

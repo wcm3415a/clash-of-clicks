@@ -93,6 +93,14 @@ def _detect_local_ip() -> str:
     return "127.0.0.1"
 
 
+def _encode_room_code(ip: str) -> str:
+    try:
+        h = socket.inet_aton(ip).hex().upper()
+        return f"{h[:4]}-{h[4:]}"
+    except OSError:
+        return ip
+
+
 class ClickerUI:
     """Interface Pygame complète : Accueil 1J/2J, Mon Village, Mini-map, Clicker & Boutique."""
 
@@ -111,8 +119,15 @@ class ClickerUI:
         self._device = str(device)
         self._broker = broker
         self._lan_ip = _detect_local_ip()
+        self._room_code = _encode_room_code(self._lan_ip)
         self._selected_mode = "solo" if self._agent.player_id == 1 else "lan"
         self._selected_difficulty = "medium"
+        self._lobby_state: str = (
+            "joining" if (self._agent.player_id == 2 and self._broker) else "menu"
+        )
+        self._countdown_timer: float = 0.0
+        self._last_countdown_int: int = 0
+        self.lobby_cancel_btn_rect = pygame.Rect(WIDTH // 2 - 120, HEIGHT // 2 + 125, 240, 44)
 
         pygame.init()
         pygame.font.init()
@@ -141,6 +156,8 @@ class ClickerUI:
         self._font_small = pygame.font.SysFont("sans", 12)
         self._font_tiny = pygame.font.SysFont("sans", 11)
         self._font_big_stat = pygame.font.SysFont("sans", 22, bold=True)
+        self._font_countdown = pygame.font.SysFont("sans", 92, bold=True)
+        self._font_code = pygame.font.SysFont("sans", 38, bold=True)
 
         self._music = EpicMusicPlayer(enabled=enable_audio)
         self._music.start()
@@ -508,12 +525,26 @@ class ClickerUI:
         else:
             self._music.set_sfx_volume(round(ratio, 2))
 
+    def _start_countdown(self) -> None:
+        self._lobby_state = "countdown"
+        self._countdown_timer = 3.2
+        self._last_countdown_int = 4
+        self._music.play_sfx("buy")
+
     def handle_click(self, pos: tuple[int, int]) -> str | None:
         if self.mute_rect.collidepoint(pos):
             self._music.toggle_mute()
             return "toggle_mute"
 
         if self._show_menu:
+            if self._lobby_state == "countdown":
+                return "lobby:countdown"
+            if self._lobby_state in ("hosting", "joining"):
+                if self.lobby_cancel_btn_rect.collidepoint(pos):
+                    self._lobby_state = "menu"
+                    self._music.play_sfx("click")
+                    return "lobby:cancel"
+                return f"lobby:{self._lobby_state}"
             for d_rect, diff in self.menu_difficulty_buttons:
                 if d_rect.collidepoint(pos):
                     self._selected_difficulty = diff
@@ -521,16 +552,27 @@ class ClickerUI:
                     return f"menu:difficulty:{diff}"
             if self.menu_solo_btn_rect.collidepoint(pos):
                 self._selected_mode = "solo"
+                self._lobby_state = "menu"
                 self._show_menu = False
                 self._agent.emit_game_paused(False)
                 self._music.play_sfx("buy")
                 return f"menu:start_solo:{self._selected_difficulty}"
             if self.menu_lan_btn_rect.collidepoint(pos):
                 self._selected_mode = "lan"
-                self._show_menu = False
-                self._agent.emit_game_paused(False)
-                self._music.play_sfx("buy")
-                return "menu:start_lan"
+                self._agent.emit_game_paused(True)
+                if self._agent.player_id == 1:
+                    if self._agent.p2_connected:
+                        self._start_countdown()
+                        return "menu:countdown_host"
+                    self._lobby_state = "hosting"
+                    self._music.play_sfx("click")
+                    return "menu:hosting_wait"
+                if self._agent.engine_connected:
+                    self._start_countdown()
+                    return "menu:countdown_join"
+                self._lobby_state = "joining"
+                self._music.play_sfx("click")
+                return "menu:joining_wait"
             if self.menu_music_toggle_rect.collidepoint(pos):
                 self._music.toggle_music()
                 self._music.play_sfx("click")
@@ -860,6 +902,24 @@ class ClickerUI:
 
     def update(self, dt: float) -> None:
         self._anim_time += dt
+        if self._show_menu:
+            if self._lobby_state == "hosting" and self._agent.p2_connected:
+                self._start_countdown()
+            elif self._lobby_state == "joining" and self._agent.engine_connected:
+                self._start_countdown()
+            elif self._lobby_state == "countdown":
+                self._countdown_timer -= dt
+                cur_int = max(0, int(math.ceil(self._countdown_timer)))
+                if cur_int != self._last_countdown_int and cur_int in (3, 2, 1):
+                    self._last_countdown_int = cur_int
+                    self._music.play_sfx("click")
+                if self._countdown_timer <= 0.0:
+                    self._lobby_state = "menu"
+                    self._show_menu = False
+                    if self._agent.player_id == 1:
+                        self._agent.emit_reset_game()
+                    self._agent.emit_game_paused(False)
+                    self._music.play_sfx("age_up")
         if self._chat_sent_flash > 0.0:
             self._chat_sent_flash = max(0.0, self._chat_sent_flash - dt)
         state = self._agent.get_resources_state()
@@ -973,6 +1033,95 @@ class ClickerUI:
         )
         mute_txt = self._font_small.render("[M] " + ("Muet" if muted else "Son"), True, TEXT)
         self.screen.blit(mute_txt, (self.mute_rect.x + 33, self.mute_rect.y + 11))
+
+        if self._lobby_state in ("hosting", "joining", "countdown"):
+            self._draw_lobby_overlay(mouse_pos)
+
+    def _draw_lobby_overlay(self, mouse_pos: tuple[int, int]) -> None:
+        dim = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        dim.fill((6, 9, 16, 215))
+        self.screen.blit(dim, (0, 0))
+
+        box = pygame.Rect(WIDTH // 2 - 330, HEIGHT // 2 - 190, 660, 380)
+        accent = GREEN_OK if self._lobby_state == "countdown" else GOLD
+        self._draw_panel(self.screen, box, PANEL, accent, radius=18, border_width=3)
+
+        dots = "." * (int(self._anim_time * 2.5) % 4)
+        if self._lobby_state == "hosting":
+            t_s = self._font_title.render(f"SALON HÔTE — EN ATTENTE DU JOUEUR 2{dots}", True, GOLD)
+            self.screen.blit(t_s, t_s.get_rect(center=(box.centerx, box.y + 46)))
+
+            code_box = pygame.Rect(box.centerx - 210, box.y + 92, 420, 86)
+            pygame.draw.rect(self.screen, (14, 20, 32), code_box, border_radius=12)
+            pygame.draw.rect(self.screen, GOLD, code_box, width=2, border_radius=12)
+            c_lbl = self._font_small.render("CODE À DONNER À TON AMI", True, MUTED)
+            c_val = self._font_code.render(self._room_code, True, GOLD)
+            self.screen.blit(c_lbl, c_lbl.get_rect(center=(code_box.centerx, code_box.y + 20)))
+            self.screen.blit(c_val, c_val.get_rect(center=(code_box.centerx, code_box.y + 56)))
+
+            cmd_s = self._font_body_bold.render(
+                f"python3 scripts/play.py join --connect {self._room_code}", True, GREEN_OK
+            )
+            ip_s = self._font_small.render(
+                f"(IP directe : {self._lan_ip} — dès qu'il se connecte, le compte à rebours démarre !)",
+                True,
+                MUTED,
+            )
+            self.screen.blit(cmd_s, cmd_s.get_rect(center=(box.centerx, box.y + 216)))
+            self.screen.blit(ip_s, ip_s.get_rect(center=(box.centerx, box.y + 246)))
+
+            hov = self.lobby_cancel_btn_rect.collidepoint(mouse_pos)
+            pygame.draw.rect(
+                self.screen,
+                CARD_HOVER if hov else CARD,
+                self.lobby_cancel_btn_rect,
+                border_radius=10,
+            )
+            pygame.draw.rect(self.screen, BORDER_BRIGHT, self.lobby_cancel_btn_rect, width=1, border_radius=10)
+            btn_s = self._font_body_bold.render("Retour au menu", True, TEXT)
+            self.screen.blit(btn_s, btn_s.get_rect(center=self.lobby_cancel_btn_rect.center))
+
+        elif self._lobby_state == "joining":
+            t_s = self._font_title.render(f"CONNEXION À L'HÔTE{dots}", True, BLUE_XP)
+            self.screen.blit(t_s, t_s.get_rect(center=(box.centerx, box.y + 70)))
+            target = self._broker or f"LAN port {self._port}"
+            sub_s = self._font_heading.render(f"Hôte ciblé : {target}", True, GOLD)
+            hint_s = self._font_body.render(
+                "Le compte à rebours démarrera automatiquement dès la connexion !",
+                True,
+                MUTED,
+            )
+            self.screen.blit(sub_s, sub_s.get_rect(center=(box.centerx, box.y + 150)))
+            self.screen.blit(hint_s, hint_s.get_rect(center=(box.centerx, box.y + 204)))
+
+            hov = self.lobby_cancel_btn_rect.collidepoint(mouse_pos)
+            pygame.draw.rect(
+                self.screen,
+                CARD_HOVER if hov else CARD,
+                self.lobby_cancel_btn_rect,
+                border_radius=10,
+            )
+            pygame.draw.rect(self.screen, BORDER_BRIGHT, self.lobby_cancel_btn_rect, width=1, border_radius=10)
+            btn_s = self._font_body_bold.render("Retour au menu", True, TEXT)
+            self.screen.blit(btn_s, btn_s.get_rect(center=self.lobby_cancel_btn_rect.center))
+
+        elif self._lobby_state == "countdown":
+            title_txt = (
+                "JOUEUR 2 CONNECTÉ !" if self._agent.player_id == 1 else "CONNECTÉ À L'HÔTE !"
+            )
+            t_s = self._font_title.render(title_txt, True, GREEN_OK)
+            self.screen.blit(t_s, t_s.get_rect(center=(box.centerx, box.y + 56)))
+
+            sec = int(math.ceil(self._countdown_timer))
+            num_txt = str(sec) if sec > 0 else "GO !"
+            num_col = GOLD if sec > 0 else GREEN_OK
+            num_s = self._font_countdown.render(num_txt, True, num_col)
+            self.screen.blit(num_s, num_s.get_rect(center=(box.centerx, box.y + 190)))
+
+            sub_s = self._font_heading.render(
+                "Préparez vos clics ! La partie commence...", True, TEXT
+            )
+            self.screen.blit(sub_s, sub_s.get_rect(center=(box.centerx, box.y + 312)))
 
         # Bouton Menu
         hover_menu = self.menu_btn_rect.collidepoint(mouse_pos)
@@ -1999,19 +2148,19 @@ class ClickerUI:
             (right_x + 48, cards_y + 90),
         )
 
-        tcp_host_cmd = "python scripts/play.py host --tcp"
-        tcp_join_cmd = f"python3 scripts/play.py join --connect {self._lan_ip}"
+        tcp_host_cmd = "python scripts/play.py host"
+        tcp_join_cmd = f"python3 scripts/play.py join --connect {self._room_code}"
         lan_join_cmd = f"./scripts/launch_p2_remote.sh --connect {self._lan_ip}"
         cmd_box2 = pygame.Rect(right_x + 28, cards_y + 130, card_w - 56, 180)
         pygame.draw.rect(self.screen, (16, 22, 34), cmd_box2, border_radius=10)
         pygame.draw.rect(self.screen, GOLD_DARK, cmd_box2, width=1, border_radius=10)
         lines = [
-            ("1. Hôte (PC 1 — avec TCP direct, sans multicast) :", MUTED),
+            (f"CODE DE LA PARTIE : {self._room_code}   (IP : {self._lan_ip})", GOLD),
+            ("1. Hôte (PC 1) :", MUTED),
             (tcp_host_cmd, BLUE_XP),
             ("2. Ami (PC 2 — Mac ou Windows) :", MUTED),
-            (tcp_join_cmd, GOLD),
-            ("   Ou via script Mac/Bash :", MUTED),
-            (lan_join_cmd, GREEN_OK),
+            (tcp_join_cmd, GREEN_OK),
+            (f"   Ou script Mac/Bash : {lan_join_cmd}", MUTED),
         ]
         ly = cmd_box2.y + 14
         for l_txt, l_col in lines:
@@ -2026,7 +2175,7 @@ class ClickerUI:
             border_radius=10,
         )
         lan_btn_s = self._font_heading.render(
-            "Jouer en Hôte (Joueur 1)" if is_host else "Rejoindre l'Ami (Joueur 2)",
+            "Héberger (Hôte — attendre J2)" if is_host else "Rejoindre l'Ami (Joueur 2)",
             True,
             (14, 18, 26),
         )
@@ -2118,6 +2267,95 @@ class ClickerUI:
         )
         mute_txt = self._font_small.render("[M] " + ("Muet" if muted else "Son"), True, TEXT)
         self.screen.blit(mute_txt, (self.mute_rect.x + 33, self.mute_rect.y + 11))
+
+        if self._lobby_state in ("hosting", "joining", "countdown"):
+            self._draw_lobby_overlay(mouse_pos)
+
+    def _draw_lobby_overlay(self, mouse_pos: tuple[int, int]) -> None:
+        dim = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        dim.fill((6, 9, 16, 215))
+        self.screen.blit(dim, (0, 0))
+
+        box = pygame.Rect(WIDTH // 2 - 330, HEIGHT // 2 - 190, 660, 380)
+        accent = GREEN_OK if self._lobby_state == "countdown" else GOLD
+        self._draw_panel(self.screen, box, PANEL, accent, radius=18, border_width=3)
+
+        dots = "." * (int(self._anim_time * 2.5) % 4)
+        if self._lobby_state == "hosting":
+            t_s = self._font_title.render(f"SALON HÔTE — EN ATTENTE DU JOUEUR 2{dots}", True, GOLD)
+            self.screen.blit(t_s, t_s.get_rect(center=(box.centerx, box.y + 46)))
+
+            code_box = pygame.Rect(box.centerx - 210, box.y + 92, 420, 86)
+            pygame.draw.rect(self.screen, (14, 20, 32), code_box, border_radius=12)
+            pygame.draw.rect(self.screen, GOLD, code_box, width=2, border_radius=12)
+            c_lbl = self._font_small.render("CODE À DONNER À TON AMI", True, MUTED)
+            c_val = self._font_code.render(self._room_code, True, GOLD)
+            self.screen.blit(c_lbl, c_lbl.get_rect(center=(code_box.centerx, code_box.y + 20)))
+            self.screen.blit(c_val, c_val.get_rect(center=(code_box.centerx, code_box.y + 56)))
+
+            cmd_s = self._font_body_bold.render(
+                f"python3 scripts/play.py join --connect {self._room_code}", True, GREEN_OK
+            )
+            ip_s = self._font_small.render(
+                f"(IP directe : {self._lan_ip} — dès qu'il se connecte, le compte à rebours démarre !)",
+                True,
+                MUTED,
+            )
+            self.screen.blit(cmd_s, cmd_s.get_rect(center=(box.centerx, box.y + 216)))
+            self.screen.blit(ip_s, ip_s.get_rect(center=(box.centerx, box.y + 246)))
+
+            hov = self.lobby_cancel_btn_rect.collidepoint(mouse_pos)
+            pygame.draw.rect(
+                self.screen,
+                CARD_HOVER if hov else CARD,
+                self.lobby_cancel_btn_rect,
+                border_radius=10,
+            )
+            pygame.draw.rect(self.screen, BORDER_BRIGHT, self.lobby_cancel_btn_rect, width=1, border_radius=10)
+            btn_s = self._font_body_bold.render("Retour au menu", True, TEXT)
+            self.screen.blit(btn_s, btn_s.get_rect(center=self.lobby_cancel_btn_rect.center))
+
+        elif self._lobby_state == "joining":
+            t_s = self._font_title.render(f"CONNEXION À L'HÔTE{dots}", True, BLUE_XP)
+            self.screen.blit(t_s, t_s.get_rect(center=(box.centerx, box.y + 70)))
+            target = self._broker or f"LAN port {self._port}"
+            sub_s = self._font_heading.render(f"Hôte ciblé : {target}", True, GOLD)
+            hint_s = self._font_body.render(
+                "Le compte à rebours démarrera automatiquement dès la connexion !",
+                True,
+                MUTED,
+            )
+            self.screen.blit(sub_s, sub_s.get_rect(center=(box.centerx, box.y + 150)))
+            self.screen.blit(hint_s, hint_s.get_rect(center=(box.centerx, box.y + 204)))
+
+            hov = self.lobby_cancel_btn_rect.collidepoint(mouse_pos)
+            pygame.draw.rect(
+                self.screen,
+                CARD_HOVER if hov else CARD,
+                self.lobby_cancel_btn_rect,
+                border_radius=10,
+            )
+            pygame.draw.rect(self.screen, BORDER_BRIGHT, self.lobby_cancel_btn_rect, width=1, border_radius=10)
+            btn_s = self._font_body_bold.render("Retour au menu", True, TEXT)
+            self.screen.blit(btn_s, btn_s.get_rect(center=self.lobby_cancel_btn_rect.center))
+
+        elif self._lobby_state == "countdown":
+            title_txt = (
+                "JOUEUR 2 CONNECTÉ !" if self._agent.player_id == 1 else "CONNECTÉ À L'HÔTE !"
+            )
+            t_s = self._font_title.render(title_txt, True, GREEN_OK)
+            self.screen.blit(t_s, t_s.get_rect(center=(box.centerx, box.y + 56)))
+
+            sec = int(math.ceil(self._countdown_timer))
+            num_txt = str(sec) if sec > 0 else "GO !"
+            num_col = GOLD if sec > 0 else GREEN_OK
+            num_s = self._font_countdown.render(num_txt, True, num_col)
+            self.screen.blit(num_s, num_s.get_rect(center=(box.centerx, box.y + 190)))
+
+            sub_s = self._font_heading.render(
+                "Préparez vos clics ! La partie commence...", True, TEXT
+            )
+            self.screen.blit(sub_s, sub_s.get_rect(center=(box.centerx, box.y + 312)))
 
     def _draw_match_end_overlay(self, summary: dict[str, Any]) -> None:
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)

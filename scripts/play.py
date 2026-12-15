@@ -62,6 +62,28 @@ def _detect_lan_ip() -> str:
     return "127.0.0.1"
 
 
+def _encode_room_code(ip: str) -> str:
+    """Encode une IPv4 (ex. 172.20.10.2) en code court lisible (ex. AC14-0A02)."""
+    try:
+        packed = socket.inet_aton(ip)
+        h = packed.hex().upper()
+        return f"{h[:4]}-{h[4:]}"
+    except OSError:
+        return ip
+
+
+def _decode_room_code(code_or_ip: str) -> str:
+    """Décode un code court (AC14-0A02) ou une IPv4 brute en adresse IP."""
+    raw = code_or_ip.strip()
+    cleaned = raw.replace("-", "").replace(" ", "")
+    if len(cleaned) == 8:
+        try:
+            return socket.inet_ntoa(bytes.fromhex(cleaned))
+        except ValueError:
+            pass
+    return raw
+
+
 def _find_whiteboard() -> tuple[Path, Path] | None:
     """Retourne (exécutable, working_dir) du Whiteboard s'il est trouvé localement."""
     win_wb = ROOT_DIR / "Whiteboard-win64" / "Whiteboard-win64" / "Whiteboard.exe"
@@ -102,9 +124,10 @@ def main() -> int:
     )
     parser.add_argument("-d", "--device", default="", help="Interface réseau Ingescape (auto par défaut)")
     parser.add_argument("-p", "--port", type=int, default=5670, help="Port Ingescape (défaut : 5670)")
-    parser.add_argument("--tcp", action="store_true", help="[host] Active le mode TCP direct (sans multicast UDP)")
+    parser.add_argument("--tcp", action="store_true", help="[host] Active le mode TCP direct (actif par défaut sur host)")
+    parser.add_argument("--no-tcp", action="store_true", help="[host] Désactive le pont TCP (LAN multicast seul)")
     parser.add_argument("--tcp-port", type=int, default=5671, help="Port du broker TCP (défaut : 5671)")
-    parser.add_argument("--connect", default="", help="[join] IP de l'hôte pour connexion TCP directe (ex. 192.168.1.42)")
+    parser.add_argument("--connect", default="", help="[join] Code de partie (ex. AC14-0A02) ou IP de l'hôte")
     parser.add_argument("--difficulty", choices=["easy", "medium", "hard"], default="medium")
     parser.add_argument("--no-auto-map", action="store_true", help="Désactive --auto-map (Circle)")
     parser.add_argument("--no-whiteboard", action="store_true", help="Ne lance pas Whiteboard automatiquement")
@@ -115,6 +138,19 @@ def main() -> int:
     python_bin = _find_python()
     device = args.device or _detect_device(python_bin)
     lan_ip = _detect_lan_ip()
+    room_code = _encode_room_code(lan_ip)
+    use_host_tcp = (args.mode == "host") and (not args.no_tcp)
+
+    connect_target = args.connect.strip()
+    if args.mode == "join" and not connect_target and sys.stdin.isatty():
+        try:
+            entered = input(
+                "Code de la partie donné par l'hôte (ex. AC14-0A02 ou IP, vide = LAN auto) : "
+            ).strip()
+            if entered:
+                connect_target = entered
+        except EOFError:
+            pass
 
     common = ["--port", str(args.port), "--device", device]
     if not args.no_auto_map:
@@ -123,8 +159,9 @@ def main() -> int:
         common.append("--verbose")
 
     join_common = list(common)
-    if args.mode == "join" and args.connect:
-        broker_arg = args.connect.strip()
+    if args.mode == "join" and connect_target:
+        decoded = _decode_room_code(connect_target)
+        broker_arg = decoded
         if ":" not in broker_arg.replace("tcp://", ""):
             broker_arg = f"{broker_arg}:{args.tcp_port}"
         join_common = ["--broker", broker_arg]
@@ -154,17 +191,17 @@ def main() -> int:
 
     print("================================================================")
     print(f"  Clash of Clicks — Mode : {args.mode}")
-    if args.mode == "host" and args.tcp:
-        print(f"  Mode TCP direct actif ! IP Hôte : {lan_ip} (port TCP {args.tcp_port})")
-        print(f"  Commande pour ton ami : python3 scripts/play.py join --connect {lan_ip}")
-    elif args.mode == "join" and args.connect:
-        print(f"  Connexion TCP directe vers : {args.connect} (port {args.tcp_port})")
+    if use_host_tcp:
+        print(f"  CODE DE LA PARTIE : {room_code}   (IP : {lan_ip}, port TCP {args.tcp_port})")
+        print(f"  Ton ami lance     : python3 scripts/play.py join --connect {room_code}")
+    elif args.mode == "join" and connect_target:
+        print(f"  Connexion à l'hôte : {connect_target} -> {_decode_room_code(connect_target)}:{args.tcp_port}")
     else:
         print(f"  Device : {device} | Port : {args.port} | Auto-map : {not args.no_auto_map}")
     print("  Ctrl+C ou fermer la fenêtre de jeu pour tout arrêter.")
     print("================================================================")
 
-    if args.mode == "host" and args.tcp:
+    if use_host_tcp:
         bridge_cmd = [
             python_bin,
             "scripts/tcp_bridge.py",
