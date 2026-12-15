@@ -123,6 +123,8 @@ def on_agent_event_callback(
         if event == igs.AGENT_KNOWS_US:
             igs.info(f"Agent connected ({name}): publishing resources_state")
             agent_object.publish_resources_state()
+        elif event == igs.AGENT_EXITED:
+            igs.info(f"Agent disconnected ({name}): economy continues cleanly")
     except Exception:
         print(traceback.format_exc())
 
@@ -172,6 +174,30 @@ def reset_game_input_callback(
         agent_object = my_data
         assert isinstance(agent_object, ClickEconomy)
         agent_object.on_reset_game()
+    except Exception:
+        print(traceback.format_exc())
+
+
+def game_paused_input_callback(
+    io_type: int, name: str, value_type: int, value: Any, my_data: Any
+) -> None:
+    del io_type, name, value_type
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, ClickEconomy)
+        agent_object.on_game_paused(value)
+    except Exception:
+        print(traceback.format_exc())
+
+
+def world_state_input_callback(
+    io_type: int, name: str, value_type: int, value: Any, my_data: Any
+) -> None:
+    del io_type, name, value_type
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, ClickEconomy)
+        agent_object.on_world_state(value)
     except Exception:
         print(traceback.format_exc())
 
@@ -284,15 +310,25 @@ if __name__ == "__main__":
     igs.observe_input("kill_reward", kill_reward_input_callback, agent)
     igs.input_create("reset_game", igs.IMPULSION_T, None)
     igs.observe_input("reset_game", reset_game_input_callback, agent)
+    igs.input_create("game_paused", igs.BOOL_T, False)
+    igs.observe_input("game_paused", game_paused_input_callback, agent)
+    igs.input_create("world_state", igs.STRING_T, None)
+    igs.observe_input("world_state", world_state_input_callback, agent)
 
     igs.output_create("resources_state", igs.STRING_T, None)
     igs.output_create("validated_action", igs.STRING_T, None)
 
     if auto_map:
         source_agent = f"InputControllerAgent_P{player_id}"
+        other_input = f"InputControllerAgent_P{2 if player_id == 1 else 1}"
         igs.mapping_add("click_farm", source_agent, "click_farm")
         igs.mapping_add("action_request", source_agent, "action_request")
         igs.mapping_add("reset_game", source_agent, "reset_game")
+        igs.mapping_add("reset_game", other_input, "reset_game")
+        igs.mapping_add("game_paused", source_agent, "game_paused")
+        igs.mapping_add("game_paused", other_input, "game_paused")
+        igs.mapping_add("kill_reward", "GameEngineAgent", f"kill_reward_p{player_id}")
+        igs.mapping_add("world_state", "GameEngineAgent", "world_state")
 
     igs.start_with_device(device, port)
     signal.signal(signal.SIGINT, signal_handler)
