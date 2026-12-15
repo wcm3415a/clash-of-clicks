@@ -118,7 +118,10 @@ class InputController(metaclass=Singleton):
         self._economy_connected: bool = False
         self._engine_connected: bool = False
         self._ai_connected: bool = False
+        self._p1_connected: bool = False
         self._p2_connected: bool = False
+        self._p1_peers: set[str] = set()
+        self._p2_peers: set[str] = set()
         self._has_synced: bool = False
         self._is_paused: bool = False
         self._sent_chat_messages: list[str] = []
@@ -183,9 +186,19 @@ class InputController(metaclass=Singleton):
             return self._ai_connected
 
     @property
+    def p1_connected(self) -> bool:
+        with self._lock:
+            return self._p1_connected
+
+    @property
     def p2_connected(self) -> bool:
         with self._lock:
             return self._p2_connected
+
+    @property
+    def host_connected(self) -> bool:
+        with self._lock:
+            return self._engine_connected
 
     @property
     def ai_profiles_config(self) -> dict[str, dict[str, Any]]:
@@ -471,12 +484,21 @@ class InputController(metaclass=Singleton):
                     should_sync_pause = self._is_paused
                 elif event == igs.AGENT_EXITED:
                     self._ai_connected = False
+
+        if name in ("ClickEconomyAgent_P1", "InputControllerAgent_P1"):
+            with self._lock:
+                if event == igs.AGENT_KNOWS_US:
+                    self._p1_peers.add(name)
+                elif event == igs.AGENT_EXITED:
+                    self._p1_peers.discard(name)
+                self._p1_connected = bool(self._p1_peers)
         elif name in ("ClickEconomyAgent_P2", "InputControllerAgent_P2"):
             with self._lock:
                 if event == igs.AGENT_KNOWS_US:
-                    self._p2_connected = True
+                    self._p2_peers.add(name)
                 elif event == igs.AGENT_EXITED:
-                    self._p2_connected = False
+                    self._p2_peers.discard(name)
+                self._p2_connected = bool(self._p2_peers)
         if should_sync_pause:
             igs.output_set_bool("game_paused", True)
 

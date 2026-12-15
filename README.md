@@ -37,7 +37,11 @@ Option de difficulté IA (`easy`, `medium`, `hard`, défaut `medium`) :
 ```
 
 ### Mode 2 Joueurs en Réseau LAN (2 PC distincts)
-Sur le **PC 1** (avec Whiteboard, `GameEngineAgent`, `CentralDisplayAgent` et poste P1), puis sur le **PC 2** (même réseau local, port `5670`) pour lancer uniquement `ClickEconomyAgent_P2` et `InputControllerAgent_P2` :
+Sur le **PC 1 (Hébergeur / Host)** — lance `Whiteboard` puis uniquement les 4 agents P1 + moteur + affichage central (sans IA ni P2 local) :
+```bash
+./scripts/launch_p1_host.sh --device en0 --port 5670
+```
+Sur le **PC 2 (Rejoindre / Join)** — même sous-réseau IPv4 local (pas d'adresse `/32` CLAT46 ni Wi-Fi à isolation client) et même port `5670` pour lancer uniquement `ClickEconomyAgent_P2` et `InputControllerAgent_P2` :
 ```bash
 ./scripts/launch_p2_remote.sh --device en0 --port 5670
 ```

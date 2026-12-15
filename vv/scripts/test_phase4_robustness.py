@@ -624,7 +624,12 @@ class TestPhase4RobustnessVV(unittest.TestCase):
                     elif isinstance(node, ast.ImportFrom) and node.module:
                         self.assertNotIn(node.module.split(".")[0], forbidden)
 
-        for script_name in ("launch_solo.sh", "launch_1v1.sh", "launch_p2_remote.sh"):
+        for script_name in (
+            "launch_solo.sh",
+            "launch_1v1.sh",
+            "launch_p1_host.sh",
+            "launch_p2_remote.sh",
+        ):
             script_path = SCRIPTS_DIR / script_name
             self.assertTrue(script_path.exists(), f"{script_name} manquant")
             self.assertTrue(os.access(script_path, os.X_OK), f"{script_name} non exécutable")
@@ -635,7 +640,15 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             self.assertIn("--port", src)
             self.assertIn("SIGINT", src)
             self.assertIn("trap ", src)
-            if script_name == "launch_p2_remote.sh":
+            if script_name == "launch_p1_host.sh":
+                self.assertIn("game_engine/main.py", src)
+                self.assertIn("central_display/main.py", src)
+                self.assertIn("click_economy/main.py", src)
+                self.assertIn("input_controller/main.py", src)
+                self.assertIn("--player 1", src)
+                self.assertNotIn("enemy_ai/main.py", src)
+                self.assertNotIn("--player 2", src)
+            elif script_name == "launch_p2_remote.sh":
                 self.assertIn("click_economy/main.py", src)
                 self.assertIn("input_controller/main.py", src)
                 self.assertIn("--player 2", src)
@@ -1924,6 +1937,71 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             before_rpc = display.rpc_updates_sent
             MOCK_BUS.fire_timer(display)
             self.assertEqual(display.rpc_updates_sent, before_rpc)
+
+    def test_lan_host_and_join_menu_modes(self) -> None:
+        """Modes Héberger (PC 1) / Rejoindre (PC 2) dans le menu et détection des pairs."""
+        # 1. Poste Joueur 1 : rôle LAN par défaut = "host", détection P2
+        agents = _wire_solo_system(MOCK_BUS)
+        ctrl_p1: InputController = agents["ctrl_p1"]
+
+        ui_p1 = ClickerUI(ctrl_p1, show_menu=True, port=5670, device="en0", enable_audio=False)
+        try:
+            self.assertEqual(ui_p1.lan_role, "host")
+            self.assertFalse(ctrl_p1.p2_connected)
+            ui_p1.render()
+
+            # Bascule vers l'onglet Rejoindre puis retour sur Héberger
+            self.assertEqual(ui_p1.handle_click(ui_p1.menu_lan_join_tab_rect.center), "menu:lan_role:join")
+            self.assertEqual(ui_p1.lan_role, "join")
+            self.assertEqual(ui_p1.selected_mode, "lan")
+            ui_p1.render()
+
+            self.assertEqual(ui_p1.handle_click(ui_p1.menu_lan_host_tab_rect.center), "menu:lan_role:host")
+            self.assertEqual(ui_p1.lan_role, "host")
+
+            # Connexion / déconnexion P2 sur InputController P1
+            ctrl_p1.on_agent_event(MOCK_BUS.AGENT_KNOWS_US, "InputControllerAgent_P2")
+            self.assertTrue(ctrl_p1.p2_connected)
+            ui_p1.render()
+            ctrl_p1.on_agent_event(MOCK_BUS.AGENT_EXITED, "InputControllerAgent_P2")
+            self.assertFalse(ctrl_p1.p2_connected)
+
+            # Lancement du mode LAN depuis le menu
+            self.assertEqual(ui_p1.handle_click(ui_p1.menu_lan_btn_rect.center), "menu:start_lan")
+            self.assertFalse(ui_p1.show_menu)
+            self.assertFalse(ctrl_p1.is_paused)
+            ui_p1.render()
+        finally:
+            ui_p1.close()
+
+        # 2. Poste Joueur 2 : rôle LAN par défaut = "join", détection hôte (GameEngineAgent + P1)
+        InputController._instances.clear()
+        MOCK_BUS.set_active_agent("InputControllerAgent_P2")
+        ctrl_p2 = InputController(player_id=2, config_path=CONFIG_PATH)
+        ui_p2 = ClickerUI(ctrl_p2, show_menu=True, port=5670, device="en0", enable_audio=False)
+        try:
+            self.assertEqual(ui_p2.selected_mode, "lan")
+            self.assertEqual(ui_p2.lan_role, "join")
+            self.assertFalse(ctrl_p2.host_connected)
+            self.assertFalse(ctrl_p2.p1_connected)
+            ui_p2.render()
+
+            ctrl_p2.on_agent_event(MOCK_BUS.AGENT_KNOWS_US, "GameEngineAgent")
+            ctrl_p2.on_agent_event(MOCK_BUS.AGENT_KNOWS_US, "InputControllerAgent_P1")
+            ctrl_p2.on_agent_event(MOCK_BUS.AGENT_KNOWS_US, "ClickEconomyAgent_P2")
+            self.assertTrue(ctrl_p2.host_connected)
+            self.assertTrue(ctrl_p2.p1_connected)
+            self.assertTrue(ctrl_p2.economy_connected)
+            ui_p2.render()
+
+            self.assertEqual(ui_p2.handle_click(ui_p2.menu_lan_btn_rect.center), "menu:start_lan")
+            self.assertFalse(ui_p2.show_menu)
+            ui_p2.render()
+
+            ctrl_p2.on_agent_event(MOCK_BUS.AGENT_EXITED, "GameEngineAgent")
+            self.assertFalse(ctrl_p2.host_connected)
+        finally:
+            ui_p2.close()
 
 
 def _terminate_proc(proc: subprocess.Popen[Any]) -> None:

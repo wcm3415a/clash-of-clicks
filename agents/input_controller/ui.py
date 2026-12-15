@@ -97,6 +97,7 @@ class ClickerUI:
         self._device = str(device)
         self._selected_mode = "solo" if self._agent.player_id == 1 else "lan"
         self._selected_difficulty = "medium"
+        self._lan_role = "host" if self._agent.player_id == 1 else "join"
 
         pygame.init()
         pygame.font.init()
@@ -172,6 +173,9 @@ class ClickerUI:
 
         self.menu_difficulty_buttons: list[tuple[pygame.Rect, str]] = []
         self.menu_solo_btn_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_lan_role_buttons: list[tuple[pygame.Rect, str]] = []
+        self.menu_lan_host_tab_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_lan_join_tab_rect = pygame.Rect(0, 0, 0, 0)
         self.menu_lan_btn_rect = pygame.Rect(0, 0, 0, 0)
         self.menu_audio_panel_rect = pygame.Rect(0, 0, 0, 0)
         self.menu_music_toggle_rect = pygame.Rect(0, 0, 0, 0)
@@ -197,6 +201,10 @@ class ClickerUI:
     @property
     def selected_difficulty(self) -> str:
         return self._selected_difficulty
+
+    @property
+    def lan_role(self) -> str:
+        return self._lan_role
 
     @property
     def is_muted(self) -> bool:
@@ -383,6 +391,17 @@ class ClickerUI:
         self.menu_solo_btn_rect = pygame.Rect(
             left_card_x + 28, cards_y + card_h_menu - 72, card_w_menu - 56, 50
         )
+        lan_tab_w = (card_w_menu - 56 - 12) // 2
+        self.menu_lan_host_tab_rect = pygame.Rect(
+            right_card_x + 28, cards_y + 112, lan_tab_w, 38
+        )
+        self.menu_lan_join_tab_rect = pygame.Rect(
+            right_card_x + 28 + lan_tab_w + 12, cards_y + 112, lan_tab_w, 38
+        )
+        self.menu_lan_role_buttons = [
+            (self.menu_lan_host_tab_rect, "host"),
+            (self.menu_lan_join_tab_rect, "join"),
+        ]
         self.menu_lan_btn_rect = pygame.Rect(
             right_card_x + 28, cards_y + card_h_menu - 72, card_w_menu - 56, 50
         )
@@ -499,6 +518,12 @@ class ClickerUI:
                 self._agent.emit_game_paused(False)
                 self._music.play_sfx("buy")
                 return f"menu:start_solo:{self._selected_difficulty}"
+            for r_rect, role in self.menu_lan_role_buttons:
+                if r_rect.collidepoint(pos):
+                    self._lan_role = role
+                    self._selected_mode = "lan"
+                    self._music.play_sfx("click")
+                    return f"menu:lan_role:{role}"
             if self.menu_lan_btn_rect.collidepoint(pos):
                 self._selected_mode = "lan"
                 self._show_menu = False
@@ -898,18 +923,27 @@ class ClickerUI:
             self.screen.blit(lbl_s, (x_pos, 17))
             self.screen.blit(val_s, (x_pos, 34))
 
-        # Pill Mode + Statut Économie
-        connected = self._agent.economy_connected
+        # Pill Mode + Statut Économie / Hôte LAN
+        eco_ok = self._agent.economy_connected
+        if self._selected_mode == "lan" and self._agent.player_id == 2:
+            connected = eco_ok and self._agent.engine_connected
+            conn_txt = "LAN OK" if connected else ("Hôte ?" if eco_ok else "Attente")
+        else:
+            connected = eco_ok
+            conn_txt = "Éco OK" if connected else "Attente"
         dot_color = GREEN_OK if connected else AMBER_WAIT
         diff_fr = {"easy": "Facile", "medium": "Moyen", "hard": "Difficile"}.get(
             self._selected_difficulty, "Moyen"
         )
-        mode_lbl = f"1J ({diff_fr})" if self._selected_mode == "solo" else "2J LAN"
+        if self._selected_mode == "solo":
+            mode_lbl = f"1J ({diff_fr})"
+        else:
+            mode_lbl = "LAN Host" if self._lan_role == "host" else "LAN Join"
         pill = pygame.Rect(834, 21, 122, 38)
         pygame.draw.rect(self.screen, CARD, pill, border_radius=8)
         pygame.draw.rect(self.screen, BORDER, pill, width=1, border_radius=8)
         pygame.draw.circle(self.screen, dot_color, (847, 33), 5)
-        conn_s = self._font_tiny.render("Éco OK" if connected else "Attente", True, MUTED)
+        conn_s = self._font_tiny.render(conn_txt, True, MUTED)
         mode_s = self._font_small.render(mode_lbl, True, GOLD)
         self.screen.blit(conn_s, (857, 25))
         self.screen.blit(mode_s, (844, 41))
@@ -1902,7 +1936,7 @@ class ClickerUI:
         )
         self.screen.blit(solo_btn_s, solo_btn_s.get_rect(center=self.menu_solo_btn_rect.center))
 
-        # Carte 2 : 2 Joueurs (Réseau LAN - port 5670)
+        # Carte 2 : 2 Joueurs (Réseau LAN - Host / Join)
         c2_rect = pygame.Rect(right_x, cards_y, card_w, card_h)
         self._draw_panel(
             self.screen,
@@ -1918,53 +1952,104 @@ class ClickerUI:
         )
         self.screen.blit(
             self._font_body.render(
-                "PC 1 héberge GameEngine + CentralDisplay + P1. PC 2 rejoint via LAN :",
+                "Choisissez votre rôle (PC 1 Hébergeur ou PC 2 Rejoindre) :",
                 True,
                 MUTED,
             ),
-            (right_x + 28, cards_y + 62),
+            (right_x + 28, cards_y + 58),
         )
 
         p2_connected = self._agent.p2_connected
-        p2_col = GREEN_OK if p2_connected else AMBER_WAIT
-        p2_txt = (
-            "Joueur 2 connecté sur le bus Ingescape"
-            if p2_connected
-            else "En attente du Joueur 2 sur le réseau local"
-        )
-        pygame.draw.circle(self.screen, p2_col, (right_x + 36, cards_y + 98), 5)
+        host_connected = self._agent.engine_connected
+        if self._lan_role == "host":
+            if p2_connected:
+                lan_status_col = GREEN_OK
+                lan_status_txt = "Joueur 2 (PC 2) connecté — prêt à lancer !"
+            elif self._agent.ai_connected:
+                lan_status_col = AMBER_WAIT
+                lan_status_txt = "EnemyAIAgent actif : utilisez launch_p1_host.sh pour 2J LAN"
+            else:
+                lan_status_col = AMBER_WAIT
+                lan_status_txt = "En attente du Joueur 2 sur le réseau local..."
+        else:
+            if host_connected:
+                lan_status_col = GREEN_OK
+                lan_status_txt = "Hôte PC 1 (GameEngineAgent) trouvé — prêt à rejoindre !"
+            else:
+                lan_status_col = AMBER_WAIT
+                lan_status_txt = f"Recherche de l'hôte PC 1 (GameEngineAgent) sur port {self._port}..."
+
+        pygame.draw.circle(self.screen, lan_status_col, (right_x + 36, cards_y + 92), 5)
         self.screen.blit(
-            self._font_small.render(p2_txt, True, p2_col),
-            (right_x + 48, cards_y + 90),
+            self._font_small.render(lan_status_txt, True, lan_status_col),
+            (right_x + 48, cards_y + 84),
         )
 
+        # Boutons sélecteurs Host (PC 1) / Rejoindre (PC 2)
+        role_labels = {"host": "Héberger (PC 1)", "join": "Rejoindre (PC 2)"}
+        for r_rect, role in self.menu_lan_role_buttons:
+            is_sel = self._lan_role == role
+            hov = r_rect.collidepoint(mouse_pos)
+            r_bg = (74, 62, 26) if is_sel else (CARD_HOVER if hov else CARD)
+            r_bd = GOLD if is_sel else BORDER
+            pygame.draw.rect(self.screen, r_bg, r_rect, border_radius=10)
+            pygame.draw.rect(self.screen, r_bd, r_rect, width=2 if is_sel else 1, border_radius=10)
+            r_txt = self._font_body_bold.render(
+                role_labels[role], True, GOLD if is_sel else TEXT
+            )
+            self.screen.blit(r_txt, r_txt.get_rect(center=r_rect.center))
+
+        host_cmd = f"./scripts/launch_p1_host.sh --device {self._device} --port {self._port}"
         lan_cmd = f"./scripts/launch_p2_remote.sh --device {self._device} --port {self._port}"
-        cmd_box2 = pygame.Rect(right_x + 28, cards_y + 130, card_w - 56, 180)
+        cmd_box2 = pygame.Rect(right_x + 28, cards_y + 160, card_w - 56, 162)
         pygame.draw.rect(self.screen, (16, 22, 34), cmd_box2, border_radius=10)
         pygame.draw.rect(self.screen, GOLD_DARK, cmd_box2, width=1, border_radius=10)
-        lines = [
-            ("Commande à lancer sur le 2e PC (Joueur 2) :", MUTED),
-            (lan_cmd, GOLD),
-            ("Agents lancés sur PC 2 uniquement :", TEXT),
-            ("• ClickEconomyAgent_P2 & InputControllerAgent_P2", BLUE_XP),
-            (f"• Même réseau local + port UDP/TCP {self._port} + --device <iface>", MUTED),
-            ("• Autodécouverte Ingescape Zyre automatique (--auto-map)", GREEN_OK),
-        ]
+        if self._lan_role == "host":
+            lines = [
+                ("1. Sur PC 1 (Hôte sans IA ni P2 local) + Whiteboard :", MUTED),
+                (host_cmd, GOLD),
+                ("2. Sur PC 2 (Joueur 2) sur le même réseau IPv4 :", MUTED),
+                (f"./scripts/launch_p2_remote.sh --device <iface> --port {self._port}", BLUE_XP),
+                ("• Même sous-réseau IPv4 (ex. 192.168.x.x) — pas de /32 ni Wi-Fi isolé", TEXT),
+            ]
+        else:
+            warn_col = AMBER_WAIT if self._agent.player_id == 1 else GREEN_OK
+            warn_txt = (
+                "• Ce poste est en J1 : lancez launch_p2_remote.sh pour être J2"
+                if self._agent.player_id == 1
+                else "• Poste Joueur 2 prêt — même réseau IPv4 local que le PC 1"
+            )
+            lines = [
+                ("Commande PC 2 (Rejoindre l'hôte en Joueur 2) :", MUTED),
+                (lan_cmd, GOLD),
+                ("Agents lancés sur PC 2 uniquement :", TEXT),
+                ("• ClickEconomyAgent_P2 & InputControllerAgent_P2", BLUE_XP),
+                (warn_txt, warn_col),
+            ]
         ly = cmd_box2.y + 14
         for l_txt, l_col in lines:
             self.screen.blit(self._font_small.render(l_txt, True, l_col), (cmd_box2.x + 14, ly))
-            ly += 25
+            ly += 27
 
         hov_lan = self.menu_lan_btn_rect.collidepoint(mouse_pos)
+        lan_ready = p2_connected if self._lan_role == "host" else host_connected
+        cta_bg = (
+            ((94, 214, 154) if hov_lan else GREEN_OK)
+            if lan_ready
+            else ((255, 214, 96) if hov_lan else GOLD)
+        )
         pygame.draw.rect(
             self.screen,
-            (255, 214, 96) if hov_lan else GOLD,
+            cta_bg,
             self.menu_lan_btn_rect,
             border_radius=10,
         )
-        lan_btn_s = self._font_heading.render(
-            "Rejoindre / Jouer en 2 Joueurs LAN", True, (14, 18, 26)
+        cta_label = (
+            "Héberger & Lancer (PC 1)"
+            if self._lan_role == "host"
+            else "Rejoindre la partie (PC 2)"
         )
+        lan_btn_s = self._font_heading.render(cta_label, True, (14, 18, 26))
         self.screen.blit(lan_btn_s, lan_btn_s.get_rect(center=self.menu_lan_btn_rect.center))
 
         # Panneau Paramètres Audio complets (Musique & Effets Sonores indépendants + Sliders)
