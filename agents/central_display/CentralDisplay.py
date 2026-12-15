@@ -37,6 +37,11 @@ def _default_sprites_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "assets" / "sprites"
 
 
+REF_WB_WIDTH = 1440.0
+REF_WB_HEIGHT = 820.0
+MIN_WB_WIDTH = 320
+MIN_WB_HEIGHT = 240
+
 STATIC_TOKENS = (
     "LANE",
     "BASE_P1",
@@ -678,39 +683,41 @@ class CentralDisplay(metaclass=Singleton):
                     self._orphaned_unit_uids.discard(uid)
                     igs.service_call("Whiteboard", "remove", (int(element_id),), None)
 
+    def _has_scene_elements(self) -> bool:
+        return bool(
+            self._decor_ids
+            or self._static_ids
+            or self._unit_ids
+            or self._unit_hp_ids
+            or self._turret_ids
+            or self._farm_ids
+            or self._farm_qty_ids
+            or self._spell_ids
+            or self._spell_fx_ids
+            or self._attack_ids
+            or self._age_badge_ids
+            or self._summary_ids
+            or self._pending_decor
+            or self._pending_static
+            or self._pending_age_badges
+            or self._pending_turrets
+            or self._pending_farms
+            or self._pending_farm_qtys
+            or self._pending_spells
+            or self._pending_spell_fx
+            or self._pending_attacks
+            or self._pending_units
+            or self._pending_unit_hp
+            or self._pending_summary
+        )
+
     def on_action_result(self, succeeded: bool, token: str | None = None) -> None:
         del token
         if succeeded:
             return
         with self._lock:
             igs.error("Erreur lors de la mise à jour d'un élément sur le Whiteboard")
-            has_elements = bool(
-                self._decor_ids
-                or self._static_ids
-                or self._unit_ids
-                or self._unit_hp_ids
-                or self._turret_ids
-                or self._farm_ids
-                or self._farm_qty_ids
-                or self._spell_ids
-                or self._spell_fx_ids
-                or self._attack_ids
-                or self._age_badge_ids
-                or self._summary_ids
-                or self._pending_decor
-                or self._pending_static
-                or self._pending_age_badges
-                or self._pending_turrets
-                or self._pending_farms
-                or self._pending_farm_qtys
-                or self._pending_spells
-                or self._pending_spell_fx
-                or self._pending_attacks
-                or self._pending_units
-                or self._pending_unit_hp
-                or self._pending_summary
-            )
-            if has_elements:
+            if self._has_scene_elements():
                 igs.service_call("Whiteboard", "clear", None, None)
                 self.clean_ids()
 
@@ -721,7 +728,7 @@ class CentralDisplay(metaclass=Singleton):
             return
         if w <= 0:
             return
-        w = max(1400, w)
+        w = max(MIN_WB_WIDTH, w)
         with self._lock:
             if w != self._wb_width:
                 self._wb_width = w
@@ -734,7 +741,7 @@ class CentralDisplay(metaclass=Singleton):
             return
         if h <= 0:
             return
-        h = max(800, h)
+        h = max(MIN_WB_HEIGHT, h)
         with self._lock:
             if h != self._wb_height:
                 self._wb_height = h
@@ -748,8 +755,8 @@ class CentralDisplay(metaclass=Singleton):
             return
         if w <= 0 or h <= 0:
             return
-        w = max(1400, w)
-        h = max(800, h)
+        w = max(MIN_WB_WIDTH, w)
+        h = max(MIN_WB_HEIGHT, h)
         with self._lock:
             if w != self._wb_width or h != self._wb_height:
                 self._wb_width = w
@@ -757,24 +764,7 @@ class CentralDisplay(metaclass=Singleton):
                 self._reset_scene_for_resize()
 
     def _reset_scene_for_resize(self) -> None:
-        if self._whiteboard_connected and (
-            self._decor_ids
-            or self._static_ids
-            or self._unit_ids
-            or self._unit_hp_ids
-            or self._farm_ids
-            or self._farm_qty_ids
-            or self._spell_fx_ids
-            or self._attack_ids
-            or self._pending_decor
-            or self._pending_static
-            or self._pending_units
-            or self._pending_unit_hp
-            or self._pending_farms
-            or self._pending_farm_qtys
-            or self._pending_spell_fx
-            or self._pending_attacks
-        ):
+        if self._whiteboard_connected and self._has_scene_elements():
             igs.service_call("Whiteboard", "clear", None, None)
             self.clean_ids()
 
@@ -793,20 +783,7 @@ class CentralDisplay(metaclass=Singleton):
             low = msg.lower()
             if any(tok in low for tok in ("image", "addimage", "base64", "png")):
                 self._use_sprites = False
-            if self._whiteboard_connected and (
-                self._decor_ids
-                or self._static_ids
-                or self._unit_ids
-                or self._unit_hp_ids
-                or self._turret_ids
-                or self._farm_ids
-                or self._farm_qty_ids
-                or self._spell_ids
-                or self._spell_fx_ids
-                or self._attack_ids
-                or self._age_badge_ids
-                or self._summary_ids
-            ):
+            if self._whiteboard_connected and self._has_scene_elements():
                 igs.service_call("Whiteboard", "clear", None, None)
                 self.clean_ids()
 
@@ -985,6 +962,22 @@ class CentralDisplay(metaclass=Singleton):
         self._last_rendered[token] = initial_state
         self._rpc_updates_sent += 1
 
+    @staticmethod
+    def _clamp_box(
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        wb_w: float,
+        wb_h: float,
+        pad: float = 2.0,
+    ) -> tuple[float, float, float, float]:
+        cw = max(2.0, min(float(w), max(2.0, wb_w - 2.0 * pad)))
+        ch = max(2.0, min(float(h), max(2.0, wb_h - 2.0 * pad)))
+        cx = max(pad, min(wb_w - cw - pad, float(x)))
+        cy = max(pad, min(wb_h - ch - pad, float(y)))
+        return round(cx, 1), round(cy, 1), round(cw, 1), round(ch, 1)
+
     def _sync_dynamic_visual(
         self,
         ids_map: dict[str, int],
@@ -1001,6 +994,8 @@ class CentralDisplay(metaclass=Singleton):
         stroke_width: float,
         gen_start: int,
         sprite_key: str = "",
+        wb_w: float = REF_WB_WIDTH,
+        wb_h: float = REF_WB_HEIGHT,
     ) -> int:
         tok = f"{tok_prefix}:{key}"
         use_img = bool(
@@ -1009,9 +1004,15 @@ class CentralDisplay(metaclass=Singleton):
             and sprite_key in self._sprites_b64
         )
         if use_img:
-            img_w, img_h = self._sprite_aspect_size(sprite_key, max(12.0, float(h)))
-            rx = float(round(x + (w - img_w) * 0.5, 1))
-            ry = float(round(y + (h - img_h) * 0.5, 1))
+            img_w, img_h = self._sprite_aspect_size(sprite_key, max(8.0, float(h)))
+            rx, ry, img_w, img_h = self._clamp_box(
+                x + (w - img_w) * 0.5,
+                y + (h - img_h) * 0.5,
+                img_w,
+                img_h,
+                wb_w,
+                wb_h,
+            )
             if key not in ids_map and key not in pending_set:
                 pending_set.add(key)
                 if not self._add_image(
@@ -1023,21 +1024,22 @@ class CentralDisplay(metaclass=Singleton):
                     img_h,
                     {"x": rx, "y": ry, "sprite": sprite_key, "is_image": True},
                 ):
+                    sx, sy_c, sw, sh = self._clamp_box(x, y, max(2.0, w), max(2.0, h), wb_w, wb_h)
                     self._add_shape(
                         tok,
                         shape_type,
-                        float(round(x, 1)),
-                        float(round(y, 1)),
-                        float(round(max(2.0, w), 1)),
-                        float(round(max(2.0, h), 1)),
+                        sx,
+                        sy_c,
+                        sw,
+                        sh,
                         fill,
                         stroke,
                         stroke_width,
                         {
-                            "x": float(round(x, 1)),
-                            "y": float(round(y, 1)),
-                            "width": float(round(max(2.0, w), 1)),
-                            "height": float(round(max(2.0, h), 1)),
+                            "x": sx,
+                            "y": sy_c,
+                            "width": sw,
+                            "height": sh,
                             "fill": fill,
                             "stroke": stroke,
                             "is_image": False,
@@ -1064,17 +1066,18 @@ class CentralDisplay(metaclass=Singleton):
                         img_h,
                         {"x": rx, "y": ry, "sprite": sprite_key, "is_image": True},
                     ):
+                        sx, sy_c, sw, sh = self._clamp_box(x, y, max(2.0, w), max(2.0, h), wb_w, wb_h)
                         self._add_shape(
                             tok,
                             shape_type,
-                            float(round(x, 1)),
-                            float(round(y, 1)),
-                            float(round(max(2.0, w), 1)),
-                            float(round(max(2.0, h), 1)),
+                            sx,
+                            sy_c,
+                            sw,
+                            sh,
                             fill,
                             stroke,
                             stroke_width,
-                            {"x": float(round(x, 1)), "y": float(round(y, 1)), "is_image": False},
+                            {"x": sx, "y": sy_c, "is_image": False},
                         )
                     return 2
                 if (
@@ -1091,10 +1094,7 @@ class CentralDisplay(metaclass=Singleton):
                 return 0
             return 0
 
-        rx = float(round(x, 1))
-        ry = float(round(y, 1))
-        rw = float(round(max(2.0, w), 1))
-        rh = float(round(max(2.0, h), 1))
+        rx, ry, rw, rh = self._clamp_box(x, y, max(2.0, w), max(2.0, h), wb_w, wb_h)
         if key not in ids_map and key not in pending_set:
             pending_set.add(key)
             self._add_shape(
@@ -1192,6 +1192,8 @@ class CentralDisplay(metaclass=Singleton):
         stroke: str,
         stroke_width: float,
         gen_start: int,
+        wb_w: float = REF_WB_WIDTH,
+        wb_h: float = REF_WB_HEIGHT,
     ) -> int:
         return self._sync_dynamic_visual(
             ids_map,
@@ -1208,6 +1210,8 @@ class CentralDisplay(metaclass=Singleton):
             stroke_width,
             gen_start,
             sprite_key="",
+            wb_w=wb_w,
+            wb_h=wb_h,
         )
 
     @staticmethod
@@ -1224,6 +1228,10 @@ class CentralDisplay(metaclass=Singleton):
         lane_left: float,
         lane_w: float,
         lane_y: float,
+        scale: float = 1.0,
+        sy: float = 1.0,
+        wb_w: float = REF_WB_WIDTH,
+        wb_h: float = REF_WB_HEIGHT,
     ) -> tuple[
         tuple[str, float, float, float, float, str, str, float],
         list[tuple[str, str, float, float, float, float, str, str, float, str]],
@@ -1235,79 +1243,108 @@ class CentralDisplay(metaclass=Singleton):
         target_xs = [max(0.0, min(1.0, float(v))) for v in raw_xs] if isinstance(raw_xs, list) else []
         owner_stroke = "#42A5F5" if owner == 1 else "#EF5350"
         sp_col = SPELL_COLORS.get(sp_id, "#FFD54F")
+        sw_sm = round(max(1.0, 2.0 * scale), 1)
+        sw_md = round(max(1.2, 3.0 * scale), 1)
+        sw_lg = round(max(1.5, 3.5 * scale), 1)
         fx_list: list[tuple[str, str, float, float, float, float, str, str, float, str]] = []
 
         if sp_id == "sort_guerison":
             center_norm = sum(target_xs) / len(target_xs) if target_xs else (0.15 if owner == 1 else 0.85)
             pulse = 0.5 + 0.5 * math.sin(progress * 4.0 * math.pi)
-            aura_w = max(195.0, lane_w * (0.32 + 0.08 * pulse))
-            aura_h = 56.0 + 18.0 * pulse
+            aura_w = max(80.0 * scale, lane_w * (0.32 + 0.08 * pulse))
+            aura_h = (56.0 + 18.0 * pulse) * scale
             cx = lane_left + center_norm * lane_w
-            main_shape = (
-                "ellipse",
+            mx, my, mw, mh = self._clamp_box(
                 cx - aura_w * 0.5,
-                lane_y - aura_h + 12.0,
+                lane_y - aura_h + 12.0 * sy,
                 aura_w,
                 aura_h,
+                wb_w,
+                wb_h,
+            )
+            main_shape = (
+                "ellipse",
+                mx,
+                my,
+                mw,
+                mh,
                 "#66BB6A" if pulse > 0.4 else "#43B581",
                 "#E8F5E9",
-                3.5,
+                sw_lg,
             )
-            fx_list.append(("aura_sprite", "ellipse", cx - 95.0, lane_y - 104.0, 190.0, 112.0, "#66BB6A", "#E8F5E9", 2.0, "fx_heal_aura"))
+            aw, ah = 190.0 * scale, 112.0 * scale
+            ax, ay, aw, ah = self._clamp_box(
+                cx - aw * 0.5, lane_y - 104.0 * sy, aw, ah, wb_w, wb_h
+            )
+            fx_list.append(("aura_sprite", "ellipse", ax, ay, aw, ah, "#66BB6A", "#E8F5E9", sw_sm, "fx_heal_aura"))
             for idx in range(4):
                 phase = (progress * 2.2 + idx * 0.24) % 1.0
                 px = cx + (idx - 1.5) * (aura_w * 0.24)
-                py = lane_y - 30.0 - phase * 125.0
-                sz = 20.0 - 7.0 * phase
-                fx_list.append((str(idx), "ellipse", px - sz * 0.5, py, sz, sz, "#B9F6CA", "#43B581", 2.0, ""))
+                py = lane_y - 30.0 * sy - phase * 125.0 * sy
+                sz = max(6.0, (20.0 - 7.0 * phase) * scale)
+                fx_x, fx_y, fx_w, fx_h = self._clamp_box(px - sz * 0.5, py, sz, sz, wb_w, wb_h)
+                fx_list.append((str(idx), "ellipse", fx_x, fx_y, fx_w, fx_h, "#B9F6CA", "#43B581", sw_sm, ""))
             return main_shape, fx_list
 
         if sp_id == "sort_foudre":
             xs = target_xs[:3] if target_xs else ([0.65] if owner == 1 else [0.35])
-            bolt_w = max(24.0, 48.0 * (1.0 - 0.35 * progress))
+            bolt_w = max(10.0, (48.0 * (1.0 - 0.35 * progress)) * scale)
             drop = min(1.0, progress * 2.4)
             first_x = lane_left + xs[0] * lane_w
-            cloud_y = lane_y - 265.0
+            cloud_w = 148.0 * scale
+            cloud_h = 42.0 * scale
+            cloud_y = max(4.0, lane_y - 265.0 * sy)
+            mx, my, mw, mh = self._clamp_box(
+                first_x - cloud_w * 0.5, cloud_y, cloud_w, cloud_h, wb_w, wb_h
+            )
             main_shape = (
                 "ellipse",
-                first_x - 74.0,
-                cloud_y,
-                148.0,
-                42.0,
+                mx,
+                my,
+                mw,
+                mh,
                 "#29B6F6",
                 "#E1F5FE",
-                3.0,
+                sw_md,
             )
             for idx, x_norm in enumerate(xs):
                 bx = lane_left + x_norm * lane_w
-                bolt_h = max(72.0, (lane_y - (cloud_y + 20.0)) * drop)
+                bolt_top = my + mh * 0.5
+                bolt_h = max(24.0 * sy, (lane_y - bolt_top) * drop)
+                fx_x, fx_y, fx_w, fx_h = self._clamp_box(
+                    bx - bolt_w * 0.5, bolt_top, bolt_w, bolt_h, wb_w, wb_h
+                )
                 fx_list.append(
                     (
                         str(idx),
                         "rectangle",
-                        bx - bolt_w * 0.5,
-                        cloud_y + 20.0,
-                        bolt_w,
-                        bolt_h,
+                        fx_x,
+                        fx_y,
+                        fx_w,
+                        fx_h,
                         "#E1F5FE" if progress < 0.45 else "#29B6F6",
                         "#81D4FA",
-                        2.5,
+                        sw_sm,
                         "fx_lightning_bolt",
                     )
                 )
-                ring_w = 56.0 + 40.0 * min(1.0, progress * 1.6)
+                ring_w = (56.0 + 40.0 * min(1.0, progress * 1.6)) * scale
+                ring_h = 56.0 * scale
                 exp_spr = self._explosion_sprite_for_progress(progress)
+                rx, ry, rw, rh = self._clamp_box(
+                    bx - ring_w * 0.5, lane_y - 44.0 * sy, ring_w, ring_h, wb_w, wb_h
+                )
                 fx_list.append(
                     (
                         f"imp_{idx}",
                         "ellipse",
-                        bx - ring_w * 0.5,
-                        lane_y - 44.0,
-                        ring_w,
-                        56.0,
+                        rx,
+                        ry,
+                        rw,
+                        rh,
                         "#81D4FA",
                         "#FFFFFF",
-                        2.5,
+                        sw_sm,
                         exp_spr,
                     )
                 )
@@ -1315,67 +1352,90 @@ class CentralDisplay(metaclass=Singleton):
 
         if sp_id == "pluie_meteores":
             wave_x = lane_left + lane_w * progress if owner == 1 else lane_left + lane_w * (1.0 - progress)
-            wave_w = max(165.0, lane_w * 0.34)
+            wave_w = max(80.0 * scale, lane_w * 0.34)
+            wave_h = max(8.0, 24.0 * sy)
+            mx, my, mw, mh = self._clamp_box(
+                max(lane_left, min(lane_left + lane_w - wave_w, wave_x - wave_w * 0.5)),
+                max(4.0, lane_y - 235.0 * sy),
+                wave_w,
+                wave_h,
+                wb_w,
+                wb_h,
+            )
             main_shape = (
                 "rectangle",
-                max(lane_left, min(lane_left + lane_w - wave_w, wave_x - wave_w * 0.5)),
-                lane_y - 235.0,
-                wave_w,
-                24.0,
+                mx,
+                my,
+                mw,
+                mh,
                 "#E53935",
                 "#FFAB40",
-                3.0,
+                sw_md,
             )
             fall_xs = (target_xs[:4] if target_xs else []) or ([0.25, 0.45, 0.65, 0.85] if owner == 1 else [0.75, 0.55, 0.35, 0.15])
             while len(fall_xs) < 4:
                 fall_xs.append(fall_xs[-1])
+            top_y = max(4.0, lane_y - 255.0 * sy)
             for idx, x_norm in enumerate(fall_xs[:4]):
                 phase = (progress * 1.6 + idx * 0.22) % 1.0
-                mx = lane_left + x_norm * lane_w
+                mx_i = lane_left + x_norm * lane_w
                 if phase < 0.72:
                     t = phase / 0.72
-                    my = lane_y - 255.0 + t * 215.0
-                    fx_list.append((str(idx), "ellipse", mx - 30.0, my, 60.0, 68.0, "#FF7043", "#FFD54F", 3.0, "fx_meteor"))
+                    mw_i, mh_i = 60.0 * scale, 68.0 * scale
+                    my_i = top_y + t * max(20.0, lane_y - 40.0 * sy - top_y)
+                    fx_x, fx_y, fx_w, fx_h = self._clamp_box(
+                        mx_i - mw_i * 0.5, my_i, mw_i, mh_i, wb_w, wb_h
+                    )
+                    fx_list.append((str(idx), "ellipse", fx_x, fx_y, fx_w, fx_h, "#FF7043", "#FFD54F", sw_md, "fx_meteor"))
                 else:
                     t = (phase - 0.72) / 0.28
-                    rad = 64.0 + 48.0 * t
+                    rad = (64.0 + 48.0 * t) * scale
+                    fx_x, fx_y, fx_w, fx_h = self._clamp_box(
+                        mx_i - rad * 0.5, lane_y - 68.0 * sy, rad, 74.0 * scale, wb_w, wb_h
+                    )
                     fx_list.append(
                         (
                             str(idx),
                             "ellipse",
-                            mx - rad * 0.5,
-                            lane_y - 68.0,
-                            rad,
-                            74.0,
+                            fx_x,
+                            fx_y,
+                            fx_w,
+                            fx_h,
                             "#E53935",
                             "#FFAB40",
-                            3.0,
+                            sw_md,
                             self._explosion_sprite_for_progress(t),
                         )
                     )
             return main_shape, fx_list
 
-        sweep_w = max(130.0, lane_w * (0.24 + 0.76 * min(1.0, progress * 1.4)))
+        sweep_w = max(60.0 * scale, lane_w * (0.24 + 0.76 * min(1.0, progress * 1.4)))
         sweep_x = lane_left if owner == 1 else lane_left + lane_w - sweep_w
+        mx, my, mw, mh = self._clamp_box(
+            sweep_x, max(4.0, lane_y - 215.0 * sy), sweep_w, max(6.0, 18.0 * sy), wb_w, wb_h
+        )
         main_shape = (
             "rectangle",
-            sweep_x,
-            lane_y - 215.0,
-            sweep_w,
-            18.0,
+            mx,
+            my,
+            mw,
+            mh,
             sp_col,
             owner_stroke,
-            3.0,
+            sw_md,
         )
         arrow_spr = f"fx_arrow_p{owner}"
         salve_xs = (target_xs[:6] if target_xs else []) or ([0.15, 0.3, 0.45, 0.6, 0.75, 0.9] if owner == 1 else [0.85, 0.7, 0.55, 0.4, 0.25, 0.1])
         while len(salve_xs) < 6:
             salve_xs.append(salve_xs[-1])
+        top_y = max(4.0, lane_y - 215.0 * sy)
         for idx, x_norm in enumerate(salve_xs[:6]):
             phase = (progress * 2.2 + idx * 0.17) % 1.0
             ax = lane_left + x_norm * lane_w
-            ay = lane_y - 215.0 + phase * 195.0
-            fx_list.append((str(idx), "rectangle", ax - 16.0, ay, 32.0, 26.0, "#FFD54F", "#FFF8E1", 2.0, arrow_spr))
+            ay = top_y + phase * max(20.0, lane_y - 20.0 * sy - top_y)
+            aw_i, ah_i = 32.0 * scale, 26.0 * scale
+            fx_x, fx_y, fx_w, fx_h = self._clamp_box(ax - aw_i * 0.5, ay, aw_i, ah_i, wb_w, wb_h)
+            fx_list.append((str(idx), "rectangle", fx_x, fx_y, fx_w, fx_h, "#FFD54F", "#FFF8E1", sw_sm, arrow_spr))
         return main_shape, fx_list
 
     def _compute_attack_visuals(
@@ -1385,6 +1445,10 @@ class CentralDisplay(metaclass=Singleton):
         lane_w: float,
         lane_y: float,
         turret_positions: dict[str, tuple[str, float, float]],
+        scale: float = 1.0,
+        sy: float = 1.0,
+        wb_w: float = REF_WB_WIDTH,
+        wb_h: float = REF_WB_HEIGHT,
     ) -> list[tuple[str, str, float, float, float, float, str, str, float, str]]:
         atk_id = str(atk.get("id", ""))
         atk_type = str(atk.get("type", "melee"))
@@ -1397,76 +1461,106 @@ class CentralDisplay(metaclass=Singleton):
         progress = max(0.0, min(1.0, float(atk.get("progress", 0.0))))
         aoe_norm = max(0.0, float(atk.get("aoe_radius", 0.0)))
         slot = atk.get("turret_slot")
+        sw_sm = round(max(1.0, 2.0 * scale), 1)
+        sw_md = round(max(1.2, 3.0 * scale), 1)
+        sw_lg = round(max(1.5, 3.5 * scale), 1)
 
         src_x = lane_left + src_norm * lane_w
-        src_y = lane_y - (145.0 if src_air else 42.0)
+        src_y = max(4.0, lane_y - (145.0 if src_air else 42.0) * sy)
         if atk_type.startswith("turret_") and slot is not None:
             t_key = f"p{owner}:{int(slot)}"
             if t_key in turret_positions:
                 _, tx, ty = turret_positions[t_key]
-                src_x = tx + 24.0
-                src_y = ty + 20.0
+                src_x = tx
+                src_y = ty
             else:
-                src_y = lane_y - 140.0
+                src_y = max(4.0, lane_y - 140.0 * sy)
 
         dst_x = lane_left + dst_norm * lane_w
-        dst_y = lane_y - (145.0 if dst_air else 38.0)
+        dst_y = max(4.0, lane_y - (145.0 if dst_air else 38.0) * sy)
 
         if atk_type == "melee":
             pulse = math.sin(progress * math.pi)
             slash_spr = f"fx_slash_p{owner}"
             if style == "aoe_cleave":
-                diam = max(56.0, min(145.0, max(62.0, aoe_norm * lane_w * 2.0)) * (0.62 + 0.45 * pulse))
-                return [(atk_id, "ellipse", dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, "#FFAB40", "#FFF3E0", 3.5, slash_spr)]
-            diam = 40.0 + 26.0 * pulse
-            return [(atk_id, "ellipse", dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, "#FFD54F", "#FFFFFF", 3.0, slash_spr)]
+                diam = max(24.0 * scale, min(145.0 * scale, max(62.0 * scale, aoe_norm * lane_w * 2.0)) * (0.62 + 0.45 * pulse))
+                ax, ay, aw, ah = self._clamp_box(dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, wb_w, wb_h)
+                return [(atk_id, "ellipse", ax, ay, aw, ah, "#FFAB40", "#FFF3E0", sw_lg, slash_spr)]
+            diam = (40.0 + 26.0 * pulse) * scale
+            ax, ay, aw, ah = self._clamp_box(dst_x - diam * 0.5, dst_y - diam * 0.5, diam, diam, wb_w, wb_h)
+            return [(atk_id, "ellipse", ax, ay, aw, ah, "#FFD54F", "#FFFFFF", sw_md, slash_spr)]
 
         if atk_type == "turret_enfer":
             pulse = 0.5 + 0.5 * math.sin(progress * 4.0 * math.pi)
-            thick = 18.0 + 8.0 * pulse
+            thick = (18.0 + 8.0 * pulse) * scale
             segs: list[tuple[str, str, float, float, float, float, str, str, float, str]] = []
             for seg_i, frac in enumerate((0.20, 0.42, 0.64, 0.84, 1.0)):
                 px = src_x + (dst_x - src_x) * frac
                 py = src_y + (dst_y - src_y) * frac
                 is_tip = seg_i == 4
-                sz = 46.0 if is_tip else (thick + 10.0)
+                sz = (46.0 * scale) if is_tip else (thick + 10.0 * scale)
                 col = "#FFF59D" if is_tip else ("#FF9800" if seg_i % 2 == 0 else "#FF5722")
                 spr = "fx_explosion_1" if is_tip else "fx_inferno_beam"
-                segs.append((f"{atk_id}:{seg_i}", "ellipse", px - sz * 0.5, py - sz * 0.5, sz, sz, col, "#FFEB3B", 2.5, spr))
+                ax, ay, aw, ah = self._clamp_box(px - sz * 0.5, py - sz * 0.5, sz, sz, wb_w, wb_h)
+                segs.append((f"{atk_id}:{seg_i}", "ellipse", ax, ay, aw, ah, col, "#FFEB3B", sw_sm, spr))
             return segs
 
         if atk_type == "turret_mortier":
             if progress < 0.78:
                 t = progress / 0.78
                 px = src_x + (dst_x - src_x) * t
-                py = src_y + (dst_y - src_y) * t - 165.0 * math.sin(math.pi * t)
-                return [(atk_id, "ellipse", px - 18.0, py - 18.0, 36.0, 36.0, "#FF7043", "#FFD54F", 3.0, "fx_mortar_shell")]
+                py = src_y + (dst_y - src_y) * t - (165.0 * sy) * math.sin(math.pi * t)
+                sz = 36.0 * scale
+                ax, ay, aw, ah = self._clamp_box(px - sz * 0.5, py - sz * 0.5, sz, sz, wb_w, wb_h)
+                return [(atk_id, "ellipse", ax, ay, aw, ah, "#FF7043", "#FFD54F", sw_md, "fx_mortar_shell")]
             t = (progress - 0.78) / 0.22
-            blast_d = max(72.0, min(175.0, max(92.0, aoe_norm * lane_w * 2.6)) * (0.52 + 0.55 * t))
-            return [(atk_id, "ellipse", dst_x - blast_d * 0.5, dst_y - blast_d * 0.45, blast_d, max(58.0, blast_d * 0.72), "#E53935", "#FFD54F", 3.5, self._explosion_sprite_for_progress(t))]
+            blast_d = max(32.0 * scale, min(175.0 * scale, max(92.0 * scale, aoe_norm * lane_w * 2.6)) * (0.52 + 0.55 * t))
+            ax, ay, aw, ah = self._clamp_box(
+                dst_x - blast_d * 0.5,
+                dst_y - blast_d * 0.45,
+                blast_d,
+                max(24.0 * scale, blast_d * 0.72),
+                wb_w,
+                wb_h,
+            )
+            return [(atk_id, "ellipse", ax, ay, aw, ah, "#E53935", "#FFD54F", sw_lg, self._explosion_sprite_for_progress(t))]
 
         if atk_type == "turret_canon":
             if progress >= 0.85:
                 t = (progress - 0.85) / 0.15
-                return [(atk_id, "ellipse", dst_x - 30.0, dst_y - 30.0, 60.0, 60.0, "#FF9800", "#FFF3E0", 3.5, self._explosion_sprite_for_progress(t))]
+                sz = 60.0 * scale
+                ax, ay, aw, ah = self._clamp_box(dst_x - sz * 0.5, dst_y - sz * 0.5, sz, sz, wb_w, wb_h)
+                return [(atk_id, "ellipse", ax, ay, aw, ah, "#FF9800", "#FFF3E0", sw_lg, self._explosion_sprite_for_progress(t))]
             t = progress / 0.85
             px = src_x + (dst_x - src_x) * t
-            py = src_y + (dst_y - src_y) * t - 42.0 * math.sin(math.pi * t)
-            return [(atk_id, "ellipse", px - 16.0, py - 16.0, 32.0, 32.0, "#37474F", "#CFD8DC", 3.0, "fx_cannonball")]
+            py = src_y + (dst_y - src_y) * t - (42.0 * sy) * math.sin(math.pi * t)
+            sz = 32.0 * scale
+            ax, ay, aw, ah = self._clamp_box(px - sz * 0.5, py - sz * 0.5, sz, sz, wb_w, wb_h)
+            return [(atk_id, "ellipse", ax, ay, aw, ah, "#37474F", "#CFD8DC", sw_md, "fx_cannonball")]
 
         px = src_x + (dst_x - src_x) * progress
-        py = src_y + (dst_y - src_y) * progress - 24.0 * math.sin(math.pi * progress)
+        py = src_y + (dst_y - src_y) * progress - (24.0 * sy) * math.sin(math.pi * progress)
         if style in ("fireball", "dragon_fire"):
             if progress >= 0.85:
                 t = (progress - 0.85) / 0.15
-                return [(atk_id, "ellipse", dst_x - 32.0, dst_y - 32.0, 64.0, 64.0, "#FF7043", "#FFD54F", 3.5, self._explosion_sprite_for_progress(t))]
-            return [(atk_id, "ellipse", px - 22.0, py - 15.0, 44.0, 30.0, "#FF8F00", "#FFF176", 3.0, f"fx_fireball_p{owner}")]
+                sz = 64.0 * scale
+                ax, ay, aw, ah = self._clamp_box(dst_x - sz * 0.5, dst_y - sz * 0.5, sz, sz, wb_w, wb_h)
+                return [(atk_id, "ellipse", ax, ay, aw, ah, "#FF7043", "#FFD54F", sw_lg, self._explosion_sprite_for_progress(t))]
+            fw, fh = 44.0 * scale, 30.0 * scale
+            ax, ay, aw, ah = self._clamp_box(px - fw * 0.5, py - fh * 0.5, fw, fh, wb_w, wb_h)
+            return [(atk_id, "ellipse", ax, ay, aw, ah, "#FF8F00", "#FFF176", sw_md, f"fx_fireball_p{owner}")]
         if style == "arcane":
             if progress >= 0.85:
-                return [(atk_id, "ellipse", dst_x - 32.0, dst_y - 32.0, 64.0, 64.0, "#AB47BC", "#80DEEA", 3.5, "fx_explosion_2")]
-            return [(atk_id, "ellipse", px - 17.0, py - 17.0, 34.0, 34.0, "#CE93D8", "#80DEEA", 3.0, "fx_arcane_orb")]
+                sz = 64.0 * scale
+                ax, ay, aw, ah = self._clamp_box(dst_x - sz * 0.5, dst_y - sz * 0.5, sz, sz, wb_w, wb_h)
+                return [(atk_id, "ellipse", ax, ay, aw, ah, "#AB47BC", "#80DEEA", sw_lg, "fx_explosion_2")]
+            sz = 34.0 * scale
+            ax, ay, aw, ah = self._clamp_box(px - sz * 0.5, py - sz * 0.5, sz, sz, wb_w, wb_h)
+            return [(atk_id, "ellipse", ax, ay, aw, ah, "#CE93D8", "#80DEEA", sw_md, "fx_arcane_orb")]
 
-        return [(atk_id, "rectangle", px - 18.0, py - 8.0, 36.0, 16.0, "#FFD54F", "#FFF8E1", 2.0, f"fx_arrow_p{owner}")]
+        aw_i, ah_i = 36.0 * scale, 16.0 * scale
+        ax, ay, aw, ah = self._clamp_box(px - aw_i * 0.5, py - ah_i * 0.5, aw_i, ah_i, wb_w, wb_h)
+        return [(atk_id, "rectangle", ax, ay, aw, ah, "#FFD54F", "#FFF8E1", sw_sm, f"fx_arrow_p{owner}")]
 
     def _ensure_decor_shape(
         self,
@@ -1524,10 +1618,14 @@ class CentralDisplay(metaclass=Singleton):
 
             wb_w = float(self._wb_width)
             wb_h = float(self._wb_height)
-            lane_left = wb_w * 0.145
-            lane_right = wb_w * 0.855
-            lane_w = max(100.0, lane_right - lane_left)
-            lane_y = wb_h * 0.70
+            sx = wb_w / REF_WB_WIDTH
+            sy = wb_h / REF_WB_HEIGHT
+            scale = max(0.25, min(sx, sy))
+
+            lane_left = round(wb_w * 0.145, 1)
+            lane_right = round(wb_w * 0.855, 1)
+            lane_w = max(40.0, lane_right - lane_left)
+            lane_y = round(wb_h * 0.70, 1)
 
             default_hp = int(self._ages_by_level.get(1, {}).get("hdv_max_hp", 1000))
             bases = self._world_state.get("bases", {})
@@ -1543,47 +1641,60 @@ class CentralDisplay(metaclass=Singleton):
                 ops_this_tick += 1
 
             # 1. Décor structuré (ciel, horizon, sol/herbe, piste de combat et ligne médiane)
+            horizon_h = round(max(12.0, 46.0 * sy), 1)
+            sky_h = round(max(20.0, lane_y - horizon_h + 4.0 * sy), 1)
+            horizon_y = round(max(12.0, lane_y - horizon_h), 1)
             ops_this_tick += self._ensure_decor_shape(
-                "SKY", "rectangle", 0.0, 0.0, wb_w, max(60.0, lane_y - 42.0),
+                "SKY", "rectangle", 0.0, 0.0, wb_w, sky_h,
                 "#152238", "transparent", 0.0,
             )
             ops_this_tick += self._ensure_decor_shape(
-                "HORIZON", "rectangle", 0.0, max(40.0, lane_y - 46.0), wb_w, 46.0,
+                "HORIZON", "rectangle", 0.0, horizon_y, wb_w, min(horizon_h, max(1.0, wb_h - horizon_y)),
                 "#233754", "transparent", 0.0,
             )
             ops_this_tick += self._ensure_decor_shape(
-                "GROUND", "rectangle", 0.0, lane_y, wb_w, max(40.0, wb_h - lane_y),
+                "GROUND", "rectangle", 0.0, lane_y, wb_w, max(1.0, wb_h - lane_y),
                 "#1E3529", "transparent", 0.0,
             )
 
+            lane_pad = round(max(4.0, 16.0 * sx), 1)
+            lane_h = round(max(8.0, 22.0 * sy), 1)
+            lane_x = round(max(0.0, lane_left - lane_pad), 1)
+            lane_rect_w = round(min(wb_w - lane_x, lane_w + 2.0 * lane_pad), 1)
+            lane_rect_y = round(max(0.0, lane_y - max(1.5, 3.0 * sy)), 1)
             if "LANE" not in self._static_ids and "LANE" not in self._pending_static:
                 self._pending_static.add("LANE")
                 self._add_shape(
                     "LANE",
                     "rectangle",
-                    lane_left - 16.0,
-                    lane_y - 3.0,
-                    lane_w + 32.0,
-                    22.0,
+                    lane_x,
+                    lane_rect_y,
+                    lane_rect_w,
+                    lane_h,
                     "#4A5563",
                     "#78909C",
-                    2.0,
+                    round(max(1.0, 2.0 * scale), 1),
                     {},
                 )
                 ops_this_tick += 1
 
+            mid_w = round(max(2.0, 4.0 * sx), 1)
+            mid_h = round(max(6.0, 16.0 * sy), 1)
             ops_this_tick += self._ensure_decor_shape(
-                "MIDLINE", "rectangle", wb_w * 0.5 - 2.0, lane_y, 4.0, 16.0,
+                "MIDLINE", "rectangle", round(wb_w * 0.5 - mid_w * 0.5, 1), lane_y, mid_w, mid_h,
                 "#90A4AE", "transparent", 0.0,
             )
 
             # 2. Châteaux multi-formes, badges d'Âge & Barres de PV nettes
-            base_w = max(72.0, wb_w * 0.075)
-            base_h = max(110.0, wb_h * 0.22)
+            base_w = round(max(28.0, wb_w * 0.075), 1)
+            base_h = round(max(44.0, wb_h * 0.22), 1)
             tower_w = round(base_w * 0.34, 1)
             tower_h = round(base_h * 1.12, 1)
-            bar_w = max(165.0, wb_w * 0.18)
-            bar_h = 20.0
+            bar_w = round(max(70.0, min(wb_w * 0.22, wb_w * 0.18)), 1)
+            bar_h = round(max(10.0, 20.0 * scale), 1)
+            bar_pad = round(max(6.0, 12.0 * sx), 1)
+            sw_2 = round(max(1.0, 2.0 * scale), 1)
+            sw_3 = round(max(1.2, 3.0 * scale), 1)
 
             p1_age = int(p1.get("age", 1))
             p2_age = int(p2.get("age", 1))
@@ -1592,27 +1703,30 @@ class CentralDisplay(metaclass=Singleton):
             p1_fill = str(p1_age_cfg.get("theme_color", "#8D6E63"))
             p2_fill = str(p2_age_cfg.get("theme_color", "#8D6E63"))
 
+            margin_x = round(wb_w * 0.055, 1)
             base_specs = [
-                ("p1", "P1", "BASE_P1", "HP_BG_P1", "HP_FILL_P1", "HP_TXT_P1", 1, p1, p1_age_cfg, p1_fill, "#42A5F5", wb_w * 0.055),
-                ("p2", "P2", "BASE_P2", "HP_BG_P2", "HP_FILL_P2", "HP_TXT_P2", 2, p2, p2_age_cfg, p2_fill, "#EF5350", wb_w - wb_w * 0.055 - base_w),
+                ("p1", "P1", "BASE_P1", "HP_BG_P1", "HP_FILL_P1", "HP_TXT_P1", 1, p1, p1_age_cfg, p1_fill, "#42A5F5", margin_x),
+                ("p2", "P2", "BASE_P2", "HP_BG_P2", "HP_FILL_P2", "HP_TXT_P2", 2, p2, p2_age_cfg, p2_fill, "#EF5350", round(wb_w - margin_x - base_w, 1)),
             ]
             active_turrets: dict[str, tuple[str, float, float]] = {}
             active_farms: dict[str, tuple[str, int, int, int]] = {}
 
             for pkey, p_tag, base_tok, hp_bg_tok, hp_fill_tok, hp_txt_tok, pid, bdata, age_cfg, bfill, bstroke, bx in base_specs:
-                by = lane_y - base_h
-                tower_y = lane_y - tower_h
+                by = round(max(4.0, lane_y - base_h), 1)
+                tower_y = round(max(2.0, lane_y - tower_h), 1)
                 age_lvl = int(bdata.get("age", 1))
                 age_name = str(age_cfg.get("name", f"Âge {age_lvl}"))
 
                 # Tours latérales & porte/bannière (créées avant le sprite HDV pour rester en arrière-plan)
+                tl_x = round(max(2.0, min(wb_w - tower_w - 2.0, bx - tower_w * 0.45)), 1)
+                tr_x = round(max(2.0, min(wb_w - tower_w - 2.0, bx + base_w - tower_w * 0.55)), 1)
                 ops_this_tick += self._ensure_decor_shape(
-                    f"{p_tag}_TOWER_L", "rectangle", bx - tower_w * 0.45, tower_y, tower_w, tower_h,
-                    bfill, bstroke, 2.0, track_fill=True,
+                    f"{p_tag}_TOWER_L", "rectangle", tl_x, tower_y, tower_w, tower_h,
+                    bfill, bstroke, sw_2, track_fill=True,
                 )
                 ops_this_tick += self._ensure_decor_shape(
-                    f"{p_tag}_TOWER_R", "rectangle", bx + base_w - tower_w * 0.55, tower_y, tower_w, tower_h,
-                    bfill, bstroke, 2.0, track_fill=True,
+                    f"{p_tag}_TOWER_R", "rectangle", tr_x, tower_y, tower_w, tower_h,
+                    bfill, bstroke, sw_2, track_fill=True,
                 )
 
                 gate_w = round(base_w * 0.36, 1)
@@ -1620,36 +1734,52 @@ class CentralDisplay(metaclass=Singleton):
                 ops_this_tick += self._ensure_decor_shape(
                     f"{p_tag}_GATE",
                     "ellipse",
-                    bx + (base_w - gate_w) * 0.5,
-                    lane_y - gate_h + 2.0,
+                    round(bx + (base_w - gate_w) * 0.5, 1),
+                    round(max(2.0, lane_y - gate_h + 2.0 * sy), 1),
                     gate_w,
                     gate_h,
                     "#1B2432",
                     "#CFD8DC",
-                    2.0,
+                    sw_2,
                 )
 
                 badge_w = round(min(base_w, base_w * (0.48 + 0.13 * age_lvl)), 1)
-                badge_x = round(bx + (base_w - badge_w) / 2.0, 1)
-                badge_y = round(by - 14.0, 1)
+                badge_h = round(max(5.0, 12.0 * scale), 1)
+                badge_x = round(max(2.0, min(wb_w - badge_w - 2.0, bx + (base_w - badge_w) / 2.0)), 1)
+                badge_y = round(max(2.0, by - 14.0 * sy), 1)
 
+                flag_w = round(max(10.0, 22.0 * scale), 1)
+                flag_h = round(max(6.0, 12.0 * scale), 1)
+                flag_x = round(max(2.0, min(wb_w - flag_w - 2.0, bx + base_w * 0.5 - flag_w * 0.5)), 1)
+                flag_y = round(max(2.0, badge_y - 16.0 * sy), 1)
                 ops_this_tick += self._ensure_decor_shape(
                     f"{p_tag}_FLAG",
                     "rectangle",
-                    bx + base_w * 0.5 - 11.0,
-                    badge_y - 16.0,
-                    22.0,
-                    12.0,
+                    flag_x,
+                    flag_y,
+                    flag_w,
+                    flag_h,
                     bstroke,
                     "#FFD54F",
-                    1.5,
+                    round(max(1.0, 1.5 * scale), 1),
                 )
 
                 # Donjon central (BASE_P1 / BASE_P2 : sprite 2.5D addImage agrandi au ratio exact ou repli géométrique)
                 hdv_sprite = f"hdv_age_{max(1, min(4, age_lvl))}_p{pid}"
                 hdv_img_w, hdv_img_h = self._sprite_aspect_size(hdv_sprite, round(base_h * 1.48, 1))
-                hdv_img_x = round(bx + base_w * 0.5 - hdv_img_w * 0.5, 1)
-                hdv_img_y = round(lane_y + 6.0 - hdv_img_h, 1)
+                max_hdv_w = round(wb_w * 0.16, 1)
+                if hdv_img_w > max_hdv_w and hdv_img_w > 0:
+                    fit = max_hdv_w / hdv_img_w
+                    hdv_img_w = round(hdv_img_w * fit, 1)
+                    hdv_img_h = round(hdv_img_h * fit, 1)
+                hdv_img_x, hdv_img_y, hdv_img_w, hdv_img_h = self._clamp_box(
+                    bx + base_w * 0.5 - hdv_img_w * 0.5,
+                    lane_y + 6.0 * sy - hdv_img_h,
+                    hdv_img_w,
+                    hdv_img_h,
+                    wb_w,
+                    wb_h,
+                )
                 if base_tok not in self._static_ids and base_tok not in self._pending_static:
                     self._pending_static.add(base_tok)
                     if not self._add_image(
@@ -1670,7 +1800,7 @@ class CentralDisplay(metaclass=Singleton):
                             base_h,
                             bfill,
                             bstroke,
-                            3.0,
+                            sw_3,
                             {"fill": bfill, "age": age_lvl, "is_image": False},
                         )
                     ops_this_tick += 1
@@ -1702,7 +1832,7 @@ class CentralDisplay(metaclass=Singleton):
                                     base_h,
                                     bfill,
                                     bstroke,
-                                    3.0,
+                                    sw_3,
                                     {"fill": bfill, "age": age_lvl, "is_image": False},
                                 )
                             ops_this_tick += 1
@@ -1727,10 +1857,10 @@ class CentralDisplay(metaclass=Singleton):
                         badge_x,
                         badge_y,
                         badge_w,
-                        12.0,
+                        badge_h,
                         bfill,
                         "#FFD54F",
-                        2.0,
+                        sw_2,
                         {"fill": bfill, "width": badge_w},
                     )
                     ops_this_tick += 1
@@ -1765,11 +1895,12 @@ class CentralDisplay(metaclass=Singleton):
                     if isinstance(raw_slots, list)
                     else list(bdata.get("turrets", []))
                 )
+                t_step = round(max(16.0, 44.0 * scale), 1)
                 for s_idx, t_id in enumerate(slot_list):
                     if t_id:
                         t_key = f"{pkey}:{s_idx}"
-                        tx = round(bx - 12.0 + s_idx * 44.0, 1)
-                        ty = round(hdv_img_y + 14.0, 1)
+                        tx = round(bx - 12.0 * scale + s_idx * t_step, 1)
+                        ty = round(max(2.0, hdv_img_y + 14.0 * sy), 1)
                         active_turrets[t_key] = (str(t_id), tx, ty)
 
                 # Collecte des bâtiments de ressources actifs pour ce joueur
@@ -1787,8 +1918,10 @@ class CentralDisplay(metaclass=Singleton):
                             slot_i,
                         )
 
-                bar_x = max(12.0, bx - 14.0) if pid == 1 else max(12.0, wb_w - wb_w * 0.055 - bar_w + 14.0)
-                bar_y = max(36.0, round(hdv_img_y - 34.0, 1))
+                bar_x = bar_pad if pid == 1 else round(max(bar_pad, wb_w - bar_pad - bar_w), 1)
+                hp_txt_gap = round(max(14.0, 26.0 * sy), 1)
+                bar_y = round(max(hp_txt_gap + 4.0, hdv_img_y - 34.0 * sy), 1)
+                hp_txt_y = round(max(2.0, bar_y - hp_txt_gap), 1)
                 if hp_bg_tok not in self._static_ids and hp_bg_tok not in self._pending_static:
                     self._pending_static.add(hp_bg_tok)
                     self._add_shape(
@@ -1800,7 +1933,7 @@ class CentralDisplay(metaclass=Singleton):
                         bar_h,
                         "#17202B",
                         "#90A4AE",
-                        2.0,
+                        sw_2,
                         {},
                     )
                     ops_this_tick += 1
@@ -1819,7 +1952,7 @@ class CentralDisplay(metaclass=Singleton):
                         bar_x + 2.0,
                         bar_y + 2.0,
                         cur_bar_w,
-                        bar_h - 4.0,
+                        max(4.0, bar_h - 4.0),
                         cur_bar_col,
                         "transparent",
                         0.0,
@@ -1857,7 +1990,7 @@ class CentralDisplay(metaclass=Singleton):
                         hp_txt_tok,
                         hp_label,
                         bar_x,
-                        bar_y - 26.0,
+                        hp_txt_y,
                         bstroke,
                         {"text": hp_label},
                     )
@@ -1888,15 +2021,38 @@ class CentralDisplay(metaclass=Singleton):
                 if t_key not in active_turrets:
                     self._orphaned_turret_keys.add(t_key)
 
+            t_target_h = round(max(20.0, min(wb_h * 0.105, 86.0 * scale)), 1)
+            t_fallback_sz = round(max(10.0, 20.0 * scale), 1)
+            turret_centers: dict[str, tuple[str, float, float]] = {}
             for t_key, (t_id, tx, ty) in active_turrets.items():
                 shape_type, t_fill = TURRET_COLORS.get(t_id, ("rectangle", "#90A4AE"))
                 t_stroke = "#42A5F5" if t_key.startswith("p1:") else "#EF5350"
                 t_pid = 1 if t_key.startswith("p1:") else 2
                 t_sprite = f"turret_{t_id}_p{t_pid}"
-                t_target_h = round(max(56.0, wb_h * 0.105), 1)
                 t_img_w, t_img_h = self._sprite_aspect_size(t_sprite, t_target_h)
-                t_img_x = round(tx + 24.0 - t_img_w * 0.5, 1)
-                t_img_y = round(ty + 20.0 - t_img_h * 0.5, 1)
+                t_img_x, t_img_y, t_img_w, t_img_h = self._clamp_box(
+                    tx + 24.0 * scale - t_img_w * 0.5,
+                    ty + 20.0 * scale - t_img_h * 0.5,
+                    t_img_w,
+                    t_img_h,
+                    wb_w,
+                    wb_h,
+                )
+                t_fb_x, t_fb_y, t_fb_w, t_fb_h = self._clamp_box(
+                    tx, ty, t_fallback_sz, t_fallback_sz, wb_w, wb_h
+                )
+                if self._use_sprites and t_sprite in self._sprites_b64:
+                    turret_centers[t_key] = (
+                        t_id,
+                        round(t_img_x + t_img_w * 0.5, 1),
+                        round(t_img_y + t_img_h * 0.5, 1),
+                    )
+                else:
+                    turret_centers[t_key] = (
+                        t_id,
+                        round(t_fb_x + t_fb_w * 0.5, 1),
+                        round(t_fb_y + t_fb_h * 0.5, 1),
+                    )
                 tok = f"TURRET:{t_key}"
                 if t_key not in self._turret_ids and t_key not in self._pending_turrets:
                     self._pending_turrets.add(t_key)
@@ -1912,13 +2068,13 @@ class CentralDisplay(metaclass=Singleton):
                         self._add_shape(
                             tok,
                             shape_type,
-                            tx,
-                            ty,
-                            20.0,
-                            20.0,
+                            t_fb_x,
+                            t_fb_y,
+                            t_fb_w,
+                            t_fb_h,
                             t_fill,
                             t_stroke,
-                            2.0,
+                            sw_2,
                             {"fill": t_fill, "id": t_id, "is_image": False},
                         )
                     ops_this_tick += 1
@@ -1945,13 +2101,13 @@ class CentralDisplay(metaclass=Singleton):
                                 self._add_shape(
                                     tok,
                                     shape_type,
-                                    tx,
-                                    ty,
-                                    20.0,
-                                    20.0,
+                                    t_fb_x,
+                                    t_fb_y,
+                                    t_fb_w,
+                                    t_fb_h,
                                     t_fill,
                                     t_stroke,
-                                    2.0,
+                                    sw_2,
                                     {"fill": t_fill, "id": t_id, "is_image": False},
                                 )
                             ops_this_tick += 1
@@ -1989,19 +2145,31 @@ class CentralDisplay(metaclass=Singleton):
                 if f_key not in active_farms:
                     self._orphaned_farm_keys.add(f_key)
 
-            farm_target_h = round(max(50.0, min(72.0, wb_h * 0.10)), 1)
+            ground_top = round(lane_y + max(6.0, 16.0 * sy), 1)
+            bottom_pad = round(max(10.0, 16.0 * sy), 1)
+            row_gap = round(max(6.0, 14.0 * sy), 1)
+            avail_h = max(32.0, wb_h - ground_top - bottom_pad)
+            max_row_h = max(14.0, (avail_h - row_gap) / 2.0)
+            farm_target_h = round(max(14.0, min(72.0 * scale, max_row_h)), 1)
+            side_pad = round(max(6.0, 12.0 * sx), 1)
+            step_x = round(min(max(22.0, wb_w * 0.048), max(22.0, (wb_w * 0.42 - side_pad) / 3.0)), 1)
+            farm_fb_w = round(max(14.0, 36.0 * scale), 1)
+            farm_fb_h = round(max(12.0, 32.0 * scale), 1)
             for f_key, (b_id, f_pid, f_lvl, slot_i) in active_farms.items():
                 f_sprite = f"farm_{b_id}_p{f_pid}"
                 f_img_w, f_img_h = self._sprite_aspect_size(f_sprite, farm_target_h)
                 col = slot_i % 3
                 row = slot_i // 3
-                step_x = max(58.0, wb_w * 0.048)
                 if f_pid == 1:
-                    fx = round(12.0 + col * step_x, 1)
+                    raw_fx = side_pad + col * step_x
                 else:
-                    fx = round(wb_w - 12.0 - col * step_x - f_img_w, 1)
-                fy = round(lane_y + 18.0 + row * (farm_target_h + 18.0), 1)
-                fy = min(fy, round(wb_h - f_img_h - 16.0, 1))
+                    raw_fx = wb_w - side_pad - col * step_x - f_img_w
+                raw_fy = ground_top + row * (farm_target_h + row_gap)
+                fx = round(max(2.0, min(wb_w - f_img_w - 2.0, raw_fx)), 1)
+                fy = round(max(ground_top, min(max(ground_top, wb_h - f_img_h - bottom_pad), raw_fy)), 1)
+                f_fb_x, f_fb_y, f_fb_w_c, f_fb_h_c = self._clamp_box(
+                    raw_fx, raw_fy, farm_fb_w, farm_fb_h, wb_w, wb_h
+                )
                 tok = f"FARM:{f_key}"
                 f_fill = FARM_FALLBACK_COLORS.get(b_id, "#FFB300")
                 f_stroke = "#42A5F5" if f_pid == 1 else "#EF5350"
@@ -2019,29 +2187,31 @@ class CentralDisplay(metaclass=Singleton):
                         self._add_shape(
                             tok,
                             "rectangle",
-                            fx,
-                            fy,
-                            36.0,
-                            32.0,
+                            f_fb_x,
+                            f_fb_y,
+                            f_fb_w_c,
+                            f_fb_h_c,
                             f_fill,
                             f_stroke,
-                            2.0,
-                            {"x": fx, "y": fy, "id": b_id, "is_image": False},
+                            sw_2,
+                            {"x": f_fb_x, "y": f_fb_y, "id": b_id, "is_image": False},
                         )
                     ops_this_tick += 1
                 elif f_key in self._farm_ids:
                     eid = self._farm_ids[f_key]
                     prev = self._last_rendered.setdefault(tok, {})
-                    if abs(fx - float(prev.get("x", -9999.0))) >= 1.0 or abs(fy - float(prev.get("y", -9999.0))) >= 1.0:
-                        igs.service_call("Whiteboard", "moveTo", (eid, float(fx), float(fy)), None)
-                        prev["x"] = fx
-                        prev["y"] = fy
+                    target_fx = fx if prev.get("is_image") else f_fb_x
+                    target_fy = fy if prev.get("is_image") else f_fb_y
+                    if abs(target_fx - float(prev.get("x", -9999.0))) >= 1.0 or abs(target_fy - float(prev.get("y", -9999.0))) >= 1.0:
+                        igs.service_call("Whiteboard", "moveTo", (eid, float(target_fx), float(target_fy)), None)
+                        prev["x"] = target_fx
+                        prev["y"] = target_fy
                         self._rpc_updates_sent += 1
                         ops_this_tick += 1
 
                 qty_text = f"x{max(1, int(f_lvl))}"
-                qx = round(fx + f_img_w * 0.56, 1)
-                qy = round(fy + f_img_h - 6.0, 1)
+                qx = round(max(2.0, min(wb_w - 28.0, fx + f_img_w * 0.56)), 1)
+                qy = round(max(2.0, min(wb_h - 16.0, fy + f_img_h - max(4.0, 6.0 * scale))), 1)
                 qty_tok = f"FARM_QTY:{f_key}"
                 if f_key not in self._farm_qty_ids and f_key not in self._pending_farm_qtys:
                     self._pending_farm_qtys.add(f_key)
@@ -2093,7 +2263,9 @@ class CentralDisplay(metaclass=Singleton):
 
             desired_spell_fx: dict[str, tuple[str, float, float, float, float, str, str, float, str]] = {}
             for s_key, sp in active_spells_map.items():
-                main_shape, fx_items = self._compute_spell_visuals(sp, lane_left, lane_w, lane_y)
+                main_shape, fx_items = self._compute_spell_visuals(
+                    sp, lane_left, lane_w, lane_y, scale=scale, sy=sy, wb_w=wb_w, wb_h=wb_h
+                )
                 m_shape, mx, my, mw, mh, m_fill, m_stroke, m_sw = main_shape
                 ops_this_tick += self._sync_dynamic_shape(
                     self._spell_ids,
@@ -2109,6 +2281,8 @@ class CentralDisplay(metaclass=Singleton):
                     m_stroke,
                     m_sw,
                     gen_start,
+                    wb_w=wb_w,
+                    wb_h=wb_h,
                 )
                 if self._scene_gen != gen_start:
                     return
@@ -2153,6 +2327,8 @@ class CentralDisplay(metaclass=Singleton):
                     f_sw,
                     gen_start,
                     sprite_key=f_spr,
+                    wb_w=wb_w,
+                    wb_h=wb_h,
                 )
                 if self._scene_gen != gen_start:
                     return
@@ -2165,8 +2341,8 @@ class CentralDisplay(metaclass=Singleton):
                 self._add_text(
                     "BANNER",
                     banner_txt,
-                    wb_w * 0.46,
-                    wb_h * 0.04,
+                    round(wb_w * 0.46, 1),
+                    round(max(4.0, wb_h * 0.03), 1),
                     banner_col,
                     {"text": banner_txt, "color": banner_col},
                 )
@@ -2199,10 +2375,10 @@ class CentralDisplay(metaclass=Singleton):
                     atk_prog = max(0.0, min(1.0, float(atk.get("progress", 0.0))))
                     dir_sign = 1.0 if int(atk.get("owner", 1)) == 1 else -1.0
                     melee_lunge_by_uid[str(atk["source_uid"])] = round(
-                        dir_sign * math.sin(atk_prog * math.pi) * 12.0, 1
+                        dir_sign * math.sin(atk_prog * math.pi) * (12.0 * sx), 1
                     )
                 for a_key, a_shape, ax, ay, aw, ah, a_fill, a_stroke, a_sw, a_spr in self._compute_attack_visuals(
-                    atk, lane_left, lane_w, lane_y, active_turrets
+                    atk, lane_left, lane_w, lane_y, turret_centers, scale=scale, sy=sy, wb_w=wb_w, wb_h=wb_h
                 ):
                     desired_attacks[a_key] = (a_shape, ax, ay, aw, ah, a_fill, a_stroke, a_sw, a_spr)
 
@@ -2235,6 +2411,8 @@ class CentralDisplay(metaclass=Singleton):
                 if uid not in alive_by_uid:
                     self._orphaned_unit_uids.add(uid)
 
+            hp_bar_h = round(max(3.0, 6.0 * scale), 1)
+            unit_top_pad = round(max(10.0, hp_bar_h + 6.0), 1)
             for uid, unit in alive_by_uid.items():
                 if self._scene_gen != gen_start:
                     return
@@ -2245,14 +2423,21 @@ class CentralDisplay(metaclass=Singleton):
                 cfg = self._units_cfg.get(u_type, {})
                 is_air = bool(unit.get("is_air", cfg.get("is_air", False)))
 
-                shape_type, unit_w, unit_h, stroke_w, air_off = UNIT_VISUAL_SPECS.get(
+                shape_type, raw_uw, raw_uh, raw_sw, raw_air_off = UNIT_VISUAL_SPECS.get(
                     u_type, ("rectangle", 38.0, 46.0, 3.5, 108.0 if is_air else 0.0)
                 )
-                vertical_offset = air_off if is_air else 4.0
+                unit_w = round(max(12.0, raw_uw * scale), 1)
+                unit_h = round(max(14.0, raw_uh * scale), 1)
+                stroke_w = round(max(1.0, raw_sw * scale), 1)
+                vertical_offset = (raw_air_off * sy) if is_air else (4.0 * sy)
                 lunge_dx = melee_lunge_by_uid.get(uid, 0.0)
 
-                ux = round(lane_left + x_norm * lane_w + lunge_dx - unit_w / 2.0, 1)
-                uy = round(lane_y - unit_h - vertical_offset, 1)
+                center_x = lane_left + x_norm * lane_w + lunge_dx
+                ux = round(max(2.0, min(wb_w - unit_w - 2.0, center_x - unit_w / 2.0)), 1)
+                uy = round(
+                    max(unit_top_pad, min(max(unit_top_pad, wb_h - unit_h - 2.0), lane_y - unit_h - vertical_offset)),
+                    1,
+                )
                 fill = str(cfg.get("shape_color", "#FFB300"))
                 stroke = (
                     "#FFD54F"
@@ -2261,11 +2446,14 @@ class CentralDisplay(metaclass=Singleton):
                 )
                 token = f"UNIT:{uid}"
                 unit_sprite = f"unit_{u_type}_p{owner}"
-                target_sprite_h = UNIT_SPRITE_HEIGHTS.get(u_type, round(unit_h * 1.65, 1))
+                base_sprite_h = UNIT_SPRITE_HEIGHTS.get(u_type, round(raw_uh * 1.65, 1))
+                target_sprite_h = round(max(22.0, base_sprite_h * scale), 1)
                 img_w, img_h = self._sprite_aspect_size(unit_sprite, target_sprite_h)
-                center_x = lane_left + x_norm * lane_w + lunge_dx
-                img_x = round(center_x - img_w * 0.5, 1)
-                img_y = round(lane_y - vertical_offset + 6.0 - img_h, 1)
+                img_x = round(max(2.0, min(wb_w - img_w - 2.0, center_x - img_w * 0.5)), 1)
+                img_y = round(
+                    max(unit_top_pad, min(max(unit_top_pad, wb_h - img_h - 2.0), lane_y - vertical_offset + 6.0 * sy - img_h)),
+                    1,
+                )
 
                 if uid not in self._unit_ids and uid not in self._pending_units:
                     self._pending_units.add(uid)
@@ -2338,11 +2526,13 @@ class CentralDisplay(metaclass=Singleton):
                 u_hp = max(0, int(unit.get("hp", 1)))
                 u_max_hp = max(1, int(unit.get("max_hp", 1)))
                 u_ratio = max(0.0, min(1.0, u_hp / u_max_hp))
-                hp_bar_max = max(34.0, round(img_w * 0.65, 1)) if self._use_sprites else unit_w
+                hp_bar_max = max(round(max(16.0, 34.0 * scale), 1), round(img_w * 0.65, 1)) if self._use_sprites else unit_w
                 hp_w = round(max(2.0, hp_bar_max * u_ratio), 1)
                 hp_col = self._hp_bar_color(u_ratio)
-                hp_x = round(center_x - hp_bar_max * 0.5, 1) if self._use_sprites else ux
-                hp_y = round((img_y if self._use_sprites else uy) - 9.0, 1)
+                raw_hp_x = (center_x - hp_bar_max * 0.5) if self._use_sprites else ux
+                raw_hp_y = (img_y if self._use_sprites else uy) - max(5.0, 9.0 * sy)
+                hp_x = round(max(2.0, min(wb_w - hp_w - 2.0, raw_hp_x)), 1)
+                hp_y = round(max(2.0, min(wb_h - hp_bar_h - 2.0, raw_hp_y)), 1)
                 hp_tok = f"UNIT_HP:{uid}"
 
                 if uid not in self._unit_hp_ids and uid not in self._pending_unit_hp:
@@ -2353,7 +2543,7 @@ class CentralDisplay(metaclass=Singleton):
                         hp_x,
                         hp_y,
                         hp_w,
-                        6.0,
+                        hp_bar_h,
                         hp_col,
                         "#0F1520",
                         1.0,
@@ -2424,6 +2614,8 @@ class CentralDisplay(metaclass=Singleton):
                     a_sw,
                     gen_start,
                     sprite_key=a_spr,
+                    wb_w=wb_w,
+                    wb_h=wb_h,
                 )
                 if self._scene_gen != gen_start:
                     return
@@ -2467,27 +2659,28 @@ class CentralDisplay(metaclass=Singleton):
                     self._victory_stats_announced = True
                     ops_this_tick += 1
 
-                box_w = min(wb_w * 0.72, 760.0)
-                box_h = 112.0
-                box_x = round((wb_w - box_w) / 2.0, 1)
-                box_y = round(wb_h * 0.16, 1)
+                box_w = round(min(wb_w * 0.86, max(240.0, 760.0 * sx)), 1)
+                box_h = round(max(72.0, min(wb_h * 0.30, 112.0 * sy)), 1)
+                box_x = round(max(4.0, (wb_w - box_w) / 2.0), 1)
+                box_y = round(max(4.0, min(wb_h - box_h - 4.0, wb_h * 0.16)), 1)
+                txt_x = round(box_x + max(8.0, 20.0 * sx), 1)
 
                 summary_items = [
                     ("BG", "shape", box_x, box_y, box_w, box_h, "#141A26", "#FFD54F", {}),
-                    ("TITLE", "text", box_x + 20.0, box_y + 12.0, 0.0, 0.0, "#FFD54F", sum_title, {"text": sum_title}),
-                    ("P1", "text", box_x + 20.0, box_y + 46.0, 0.0, 0.0, "#42A5F5", sum_p1, {"text": sum_p1}),
-                    ("P2", "text", box_x + 20.0, box_y + 76.0, 0.0, 0.0, "#EF5350", sum_p2, {"text": sum_p2}),
+                    ("TITLE", "text", txt_x, round(box_y + box_h * 0.10, 1), 0.0, 0.0, "#FFD54F", sum_title, {"text": sum_title}),
+                    ("P1", "text", txt_x, round(box_y + box_h * 0.40, 1), 0.0, 0.0, "#42A5F5", sum_p1, {"text": sum_p1}),
+                    ("P2", "text", txt_x, round(box_y + box_h * 0.68, 1), 0.0, 0.0, "#EF5350", sum_p2, {"text": sum_p2}),
                 ]
-                for s_key, kind, sx, sy, sw, sh, col, extra, init_st in summary_items:
+                for s_key, kind, s_x, s_y, sw, sh, col, extra, init_st in summary_items:
                     tok = f"SUMMARY:{s_key}"
                     if s_key not in self._summary_ids and s_key not in self._pending_summary:
                         self._pending_summary.add(s_key)
                         if kind == "shape":
                             self._add_shape(
-                                tok, "rectangle", sx, sy, sw, sh, col, str(extra), 2.0, init_st
+                                tok, "rectangle", s_x, s_y, sw, sh, col, str(extra), sw_2, init_st
                             )
                         else:
-                            self._add_text(tok, str(extra), sx, sy, col, init_st)
+                            self._add_text(tok, str(extra), s_x, s_y, col, init_st)
                         ops_this_tick += 1
                     elif s_key in self._summary_ids and kind == "text":
                         eid = self._summary_ids[s_key]

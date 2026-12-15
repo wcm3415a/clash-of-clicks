@@ -1566,12 +1566,12 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertGreaterEqual(len(display.farm_element_ids), 3)
         self.assertEqual(len(wb.elements), display.total_tracked_elements)
 
-        # Vérifier l'agrandissement effectif des éléments addImage
+        # Vérifier l'agrandissement effectif des éléments addImage (proportionnel à 1200x600 puis pleine échelle 1440x820)
         add_imgs_by_tok = {c[2]: c[1] for c in wb.service_calls if c[0] == "addImage" and c[2]}
         self.assertGreaterEqual(float(add_imgs_by_tok["BASE_P1"][4]), 175.0)
         self.assertGreaterEqual(float(add_imgs_by_tok["TURRET:p1:0"][4]), 56.0)
         unit_img = next(v for k, v in add_imgs_by_tok.items() if k.startswith("UNIT:"))
-        self.assertGreaterEqual(float(unit_img[4]), 68.0)
+        self.assertGreaterEqual(float(unit_img[4]), 50.0)
         farm_img = add_imgs_by_tok["FARM:p1:mine_or_1"]
         self.assertGreaterEqual(float(farm_img[4]), 50.0)
 
@@ -1699,9 +1699,8 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         display: CentralDisplay = agents["display"]
         wb = MOCK_BUS.whiteboard
 
-        self.assertGreaterEqual(display.whiteboard_width, 1400)
-        self.assertGreaterEqual(display.whiteboard_height, 800)
-        self.assertEqual((display.whiteboard_width, display.whiteboard_height), (1400, 800))
+        # La toile adopte la taille réelle reportée par le Whiteboard (1200x600 dans MockWhiteboard)
+        self.assertEqual((display.whiteboard_width, display.whiteboard_height), (1200, 600))
 
         # Adaptation dynamique au-delà du minimum spacieux
         MOCK_BUS.set_active_agent("Whiteboard")
@@ -1840,6 +1839,91 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_max)
         finally:
             ui.close()
+
+    def test_whiteboard_autoscale_fits_all_screen_sizes(self) -> None:
+        """Auto-scaling Whiteboard : tous les éléments tiennent dans l'écran quelle que soit la résolution."""
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        # Peuple la scène avec tous les types d'éléments (HDV Âge 4, 6 fermes, tourelles, unités sol/air, sorts, attaques, fin de partie)
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 200000, "xp_bonus": 10000}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        for _ in range(3):
+            ctrl_p1.emit_upgrade_age()
+        for b_id in (
+            "mine_or_1",
+            "ferme_clics",
+            "cabane_ouvrier",
+            "mine_or_avancee",
+            "tresorerie_imperiale",
+            "banque_clan",
+        ):
+            ctrl_p1.emit_action_request("building", b_id)
+        ctrl_p1.emit_buy_turret("mortier", slot=0)
+        ctrl_p1.emit_buy_turret("tour_enfer", slot=1)
+        ctrl_p1.emit_action_request("troop", "golem")
+        ctrl_p1.emit_action_request("troop", "dragon")
+
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "sort_foudre"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "spell", "item_id": "pluie_meteores"}))
+        for _ in range(4):
+            engine.step(0.05)
+
+        # Force un état victoire pour tester aussi le panneau SUMMARY:*
+        with engine._lock:
+            engine._bases[2].hp = 0.0
+            engine._match_status = "p1_win"
+            engine.publish_world_state()
+
+        # Teste le redimensionnement dynamique du plus grand vers le plus petit puis inversement
+        for wb_w, wb_h in ((1920, 1080), (1280, 720), (1024, 600), (800, 480), (1280, 720)):
+            MOCK_BUS.set_active_agent("Whiteboard")
+            MOCK_BUS._dispatch_output("whiteboardWidth", MOCK_BUS.INTEGER_T, wb_w)
+            MOCK_BUS._dispatch_output("whiteboardHeight", MOCK_BUS.INTEGER_T, wb_h)
+            self.assertEqual((display.whiteboard_width, display.whiteboard_height), (wb_w, wb_h))
+
+            MOCK_BUS.set_active_agent("CentralDisplayAgent")
+            MOCK_BUS.fire_timer(display)
+
+            self.assertGreater(len(wb.elements), 0)
+            self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+            for eid, elem in wb.elements.items():
+                srv = elem["service"]
+                args = elem["args"]
+                tok = elem.get("token")
+                if srv in ("addShape", "addImage"):
+                    x = float(args[1])
+                    y = float(args[2])
+                    w = float(args[3])
+                    h = float(args[4])
+                    self.assertGreaterEqual(x, 0.0, f"{tok} ({eid}) x={x} < 0 on {wb_w}x{wb_h}")
+                    self.assertGreaterEqual(y, 0.0, f"{tok} ({eid}) y={y} < 0 on {wb_w}x{wb_h}")
+                    self.assertLessEqual(
+                        x + w, wb_w + 1.0, f"{tok} ({eid}) x+w={x + w} > {wb_w} on {wb_w}x{wb_h}"
+                    )
+                    self.assertLessEqual(
+                        y + h, wb_h + 1.0, f"{tok} ({eid}) y+h={y + h} > {wb_h} on {wb_w}x{wb_h}"
+                    )
+                elif srv == "addText":
+                    x = float(args[1])
+                    y = float(args[2])
+                    self.assertGreaterEqual(x, 0.0, f"{tok} ({eid}) text x={x} < 0 on {wb_w}x{wb_h}")
+                    self.assertGreaterEqual(y, 0.0, f"{tok} ({eid}) text y={y} < 0 on {wb_w}x{wb_h}")
+                    self.assertLess(x, float(wb_w), f"{tok} ({eid}) text x={x} >= {wb_w} on {wb_w}x{wb_h}")
+                    self.assertLess(y, float(wb_h), f"{tok} ({eid}) text y={y} >= {wb_h} on {wb_w}x{wb_h}")
+
+            # Dirty checking strict maintenu après redimensionnement
+            before_rpc = display.rpc_updates_sent
+            MOCK_BUS.fire_timer(display)
+            self.assertEqual(display.rpc_updates_sent, before_rpc)
 
 
 def _terminate_proc(proc: subprocess.Popen[Any]) -> None:
