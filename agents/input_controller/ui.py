@@ -90,11 +90,15 @@ class ClickerUI:
         port: int = 5670,
         device: str = "en0",
         enable_audio: bool | None = None,
+        broker: str | None = None,
     ) -> None:
         self._agent = agent
         self._show_menu = bool(show_menu)
         self._port = int(port)
         self._device = str(device)
+        self._broker: str | None = (
+            broker.strip() if isinstance(broker, str) and broker.strip() else None
+        )
         self._selected_mode = "solo" if self._agent.player_id == 1 else "lan"
         self._selected_difficulty = "medium"
         self._lan_role = "host" if self._agent.player_id == 1 else "join"
@@ -205,6 +209,10 @@ class ClickerUI:
     @property
     def lan_role(self) -> str:
         return self._lan_role
+
+    @property
+    def broker(self) -> str | None:
+        return self._broker
 
     @property
     def is_muted(self) -> bool:
@@ -1999,29 +2007,46 @@ class ClickerUI:
             )
             self.screen.blit(r_txt, r_txt.get_rect(center=r_rect.center))
 
-        host_cmd = f"./scripts/launch_p1_host.sh --device {self._device} --port {self._port}"
-        lan_cmd = f"./scripts/launch_p2_remote.sh --device {self._device} --port {self._port}"
+        if self._broker:
+            host_cmd = (
+                f"./scripts/launch_p1_host.sh --broker {self._broker} "
+                f"--device {self._device} --port {self._port}"
+            )
+            join_cmd = f"./scripts/launch_p2_remote.sh --broker {self._broker} --port {self._port}"
+        else:
+            host_cmd = f"./scripts/launch_p1_host.sh --device {self._device} --port {self._port}"
+            join_cmd = f"./scripts/launch_p2_remote.sh --device {self._device} --port {self._port}"
         cmd_box2 = pygame.Rect(right_x + 28, cards_y + 160, card_w - 56, 162)
         pygame.draw.rect(self.screen, (16, 22, 34), cmd_box2, border_radius=10)
         pygame.draw.rect(self.screen, GOLD_DARK, cmd_box2, width=1, border_radius=10)
         if self._lan_role == "host":
-            lines = [
-                ("1. Sur PC 1 (Hôte sans IA ni P2 local) + Whiteboard :", MUTED),
-                (host_cmd, GOLD),
-                ("2. Sur PC 2 (Joueur 2) sur le même réseau IPv4 :", MUTED),
-                (f"./scripts/launch_p2_remote.sh --device <iface> --port {self._port}", BLUE_XP),
-                ("• Même sous-réseau IPv4 (ex. 192.168.x.x) — pas de /32 ni Wi-Fi isolé", TEXT),
-            ]
+            if self._broker:
+                lines = [
+                    ("1. Sur PC 1 (Broker TCP + Whiteboard local) :", MUTED),
+                    (host_cmd, GOLD),
+                    ("2. Sur PC 2 (Joueur 2 — connexion TCP directe) :", MUTED),
+                    (join_cmd, BLUE_XP),
+                    ("• Mode Broker TCP actif (aucun broadcast UDP requis)", GREEN_OK),
+                ]
+            else:
+                lines = [
+                    ("1. Sur PC 1 (Hôte sans IA ni P2 local) + Whiteboard :", MUTED),
+                    (host_cmd, GOLD),
+                    ("2. Sur PC 2 (Joueur 2) sur le même réseau IPv4 :", MUTED),
+                    (f"./scripts/launch_p2_remote.sh --device <iface> --port {self._port}", BLUE_XP),
+                    ("• UDP bloqué ? Utilisez --broker <IP_PC1> sur les deux PC", TEXT),
+                ]
         else:
             warn_col = AMBER_WAIT if self._agent.player_id == 1 else GREEN_OK
-            warn_txt = (
-                "• Ce poste est en J1 : lancez launch_p2_remote.sh pour être J2"
-                if self._agent.player_id == 1
-                else "• Poste Joueur 2 prêt — même réseau IPv4 local que le PC 1"
-            )
+            if self._agent.player_id == 1:
+                warn_txt = "• Ce poste est en J1 : lancez launch_p2_remote.sh pour être J2"
+            elif self._broker:
+                warn_txt = f"• Connexion TCP directe au broker {self._broker}"
+            else:
+                warn_txt = "• UDP bloqué ? Passez --broker <IP_PC1> à launch_p2_remote.sh"
             lines = [
                 ("Commande PC 2 (Rejoindre l'hôte en Joueur 2) :", MUTED),
-                (lan_cmd, GOLD),
+                (join_cmd, GOLD),
                 ("Agents lancés sur PC 2 uniquement :", TEXT),
                 ("• ClickEconomyAgent_P2 & InputControllerAgent_P2", BLUE_XP),
                 (warn_txt, warn_col),

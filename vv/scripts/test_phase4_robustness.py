@@ -638,6 +638,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             self.assertIn('PORT="5670"', src)
             self.assertIn("--device", src)
             self.assertIn("--port", src)
+            self.assertIn("--broker", src)
             self.assertIn("SIGINT", src)
             self.assertIn("trap ", src)
             if script_name == "launch_p1_host.sh":
@@ -646,6 +647,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
                 self.assertIn("click_economy/main.py", src)
                 self.assertIn("input_controller/main.py", src)
                 self.assertIn("--player 1", src)
+                self.assertIn("--broker-host", src)
                 self.assertNotIn("enemy_ai/main.py", src)
                 self.assertNotIn("--player 2", src)
             elif script_name == "launch_p2_remote.sh":
@@ -2002,6 +2004,61 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             self.assertFalse(ctrl_p2.host_connected)
         finally:
             ui_p2.close()
+
+    def test_broker_mode_helpers_and_ui(self) -> None:
+        """Mode Broker TCP natif : CLI --broker/--broker-host, parsing endpoint et rendu menu."""
+        for main_path in (
+            GAME_ENGINE_DIR / "main.py",
+            CENTRAL_DISPLAY_DIR / "main.py",
+            CLICK_ECONOMY_DIR / "main.py",
+            INPUT_CONTROLLER_DIR / "main.py",
+            ENEMY_AI_DIR / "main.py",
+        ):
+            src = main_path.read_text(encoding="utf-8")
+            self.assertIn("--broker", src)
+            self.assertIn("start_with_brokers", src)
+        self.assertIn("--broker-host", (GAME_ENGINE_DIR / "main.py").read_text(encoding="utf-8"))
+        self.assertIn("--broker-relay", (CENTRAL_DISPLAY_DIR / "main.py").read_text(encoding="utf-8"))
+
+        spec = importlib.util.spec_from_file_location("ge_main_broker_test", GAME_ENGINE_DIR / "main.py")
+        assert spec is not None and spec.loader is not None
+        ge_main = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ge_main)
+
+        self.assertEqual(
+            ge_main._parse_broker_endpoint("192.168.1.24", 5670),
+            ("192.168.1.24", 5670, "tcp://192.168.1.24:5670"),
+        )
+        self.assertEqual(
+            ge_main._parse_broker_endpoint("192.168.1.24:5680", 5670),
+            ("192.168.1.24", 5680, "tcp://192.168.1.24:5680"),
+        )
+        self.assertEqual(
+            ge_main._parse_broker_endpoint("tcp://10.0.0.1:5670", 5670),
+            ("10.0.0.1", 5670, "tcp://10.0.0.1:5670"),
+        )
+        free_port = ge_main._pick_free_tcp_port(avoid=5670)
+        self.assertGreater(free_port, 0)
+        self.assertNotEqual(free_port, 5670)
+
+        agents = _wire_solo_system(MOCK_BUS)
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        ui = ClickerUI(
+            ctrl_p1,
+            show_menu=True,
+            port=5670,
+            device="en0",
+            enable_audio=False,
+            broker="192.168.1.24",
+        )
+        try:
+            self.assertEqual(ui.broker, "192.168.1.24")
+            ui.render()
+            ui.handle_click(ui.menu_lan_join_tab_rect.center)
+            self.assertEqual(ui.lan_role, "join")
+            ui.render()
+        finally:
+            ui.close()
 
 
 def _terminate_proc(proc: subprocess.Popen[Any]) -> None:

@@ -13,6 +13,7 @@ import getopt
 import json
 import os
 import signal
+import socket
 import sys
 import time
 import traceback
@@ -27,6 +28,7 @@ port = 5670
 player_id = 1
 agent_name: str | None = None
 device: str | None = None
+broker: str | None = None
 verbose = False
 auto_map = False
 headless = False
@@ -34,7 +36,7 @@ no_menu = False
 config_path: str | None = None
 is_interrupted = False
 
-short_flag = "hvip:d:n:"
+short_flag = "hvip:d:n:b:"
 long_flag = [
     "help",
     "verbose",
@@ -42,6 +44,7 @@ long_flag = [
     "port=",
     "device=",
     "name=",
+    "broker=",
     "player=",
     "config=",
     "auto-map",
@@ -62,10 +65,49 @@ def print_usage() -> None:
     print("--name agent_name : published name for this agent (default: ", default_name, ")")
     print("--player 1|2 : player identifier (default: 1)")
     print("--config path : path to config.json (default: config/config.json)")
+    print("--broker ip[:port] : connect via Ingescape TCP broker instead of UDP device")
     print("--auto-map : automatically map resources_state from ClickEconomyAgent_P<player> and world_state from GameEngineAgent")
     print("--headless : run Pygame with SDL_VIDEODRIVER=dummy")
     print("--no-menu : skip the welcome mode-selection menu on startup")
     print("--interactive_loop : enables interactive loop to pass commands in CLI (default: false)")
+
+
+def _parse_broker_endpoint(raw_broker: str, default_port: int) -> tuple[str, int, str]:
+    cleaned = raw_broker.strip()
+    if cleaned.startswith("tcp://"):
+        cleaned = cleaned[6:]
+    if ":" in cleaned:
+        host_part, port_part = cleaned.rsplit(":", 1)
+        b_port = int(port_part)
+    else:
+        host_part = cleaned
+        b_port = int(default_port)
+    b_host = host_part.strip() or "127.0.0.1"
+    return b_host, b_port, f"tcp://{b_host}:{b_port}"
+
+
+def _detect_outbound_ip(target_host: str, target_port: int) -> str:
+    if target_host in ("127.0.0.1", "localhost"):
+        return "127.0.0.1"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((target_host, target_port))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("0."):
+                return ip
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
+def _pick_free_tcp_port(avoid: int = 0) -> int:
+    for _ in range(16):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("", 0))
+            cand = int(sock.getsockname()[1])
+            if cand > 0 and cand != avoid:
+                return cand
+    raise RuntimeError("Impossible de trouver un port TCP libre.")
 
 
 def print_usage_help() -> None:
@@ -196,6 +238,8 @@ if __name__ == "__main__":
             device = a
         elif o in ("-n", "--name"):
             agent_name = a
+        elif o in ("-b", "--broker"):
+            broker = a
         elif o == "--player":
             player_id = int(a)
             player_explicit = True
@@ -231,7 +275,7 @@ if __name__ == "__main__":
 
     igs.debug(f"Ingescape version: {igs.version()} (protocol v{igs.protocol()})")
 
-    if device is None:
+    if broker is None and device is None:
         list_devices = igs.net_devices_list()
         list_addresses = igs.net_addresses_list()
         if len(list_devices) == 1:
@@ -284,7 +328,14 @@ if __name__ == "__main__":
         igs.mapping_add("resources_state", source_agent, "resources_state")
         igs.mapping_add("world_state", "GameEngineAgent", "world_state")
 
-    igs.start_with_device(device, port)
+    if broker is not None:
+        b_host, b_port, b_endpoint = _parse_broker_endpoint(broker, port)
+        igs.broker_add(b_endpoint)
+        local_ip = _detect_outbound_ip(b_host, b_port)
+        agent_port = _pick_free_tcp_port()
+        igs.start_with_brokers(f"tcp://{local_ip}:{agent_port}")
+    else:
+        igs.start_with_device(device, port)
     signal.signal(signal.SIGINT, signal_handler)
 
     timer_id = igs.timer_start(1000, 0, timer_timeout, agent)
@@ -326,6 +377,7 @@ if __name__ == "__main__":
                 show_menu=(not headless and not no_menu),
                 port=port,
                 device=device or "en0",
+                broker=broker,
             )
             while (not is_interrupted) and igs.is_started() and ui.running:
                 ui.step()

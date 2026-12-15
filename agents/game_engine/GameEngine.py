@@ -160,6 +160,7 @@ class GameEngine(metaclass=Singleton):
         self._kill_reward_p1_o: str = ""
         self._kill_reward_p2_o: str = ""
         self._paused: bool = False
+        self._resync_ticks: int = 0
 
         self._init_state()
 
@@ -737,8 +738,17 @@ class GameEngine(metaclass=Singleton):
             self.publish_world_state()
 
     # --- 1D Real-Time Simulation Step ---
+    def schedule_resync(self, ticks: int = 16) -> None:
+        with self._lock:
+            self._resync_ticks = max(self._resync_ticks, int(ticks))
+
     def timer_timeout(self) -> None:
         self.step(self._engine_tick_ms / 1000.0)
+        with self._lock:
+            if self._resync_ticks > 0:
+                self._resync_ticks -= 1
+                if self._resync_ticks in (12, 6, 0):
+                    self.publish_world_state()
 
     @staticmethod
     def _can_hit_air(unit: UnitState) -> bool:

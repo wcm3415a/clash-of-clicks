@@ -7,6 +7,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 DEVICE="en0"
 PORT="5670"
+BROKER=""
 DIFFICULTY="medium"
 AUTO_MAP=1
 HEADLESS=0
@@ -26,7 +27,8 @@ Lance les 5 agents du mode Solo (Joueur 1 vs EnemyAIAgent) :
 
 Options :
   -d, --device <iface>       Interface réseau Ingescape (défaut : en0)
-  -p, --port <port>          Port autodiscovery Ingescape (défaut : 5670)
+  -p, --port <port>          Port autodiscovery / broker Ingescape (défaut : 5670)
+  -b, --broker <ip[:port]>   Active le mode Broker TCP natif
       --difficulty <level>   Profil IA : easy | medium | hard (défaut : medium)
       --no-auto-map          Désactive --auto-map (si mappings gérés via Ingescape Circle)
       --headless             Lance Pygame avec SDL_VIDEODRIVER=dummy
@@ -45,6 +47,11 @@ while [ $# -gt 0 ]; do
     -p|--port)
       [ $# -ge 2 ] || { echo "Erreur: --port attend un argument." >&2; exit 2; }
       PORT="$2"
+      shift 2
+      ;;
+    -b|--broker)
+      [ $# -ge 2 ] || { echo "Erreur: --broker attend un argument." >&2; exit 2; }
+      BROKER="$2"
       shift 2
       ;;
     --difficulty)
@@ -133,35 +140,55 @@ cleanup() {
 
 trap cleanup SIGINT SIGTERM EXIT
 
-COMMON_ARGS=(--port "$PORT" --device "$DEVICE")
-[ "$AUTO_MAP" -eq 1 ] && COMMON_ARGS+=(--auto-map)
-[ "$VERBOSE" -eq 1 ] && COMMON_ARGS+=(--verbose)
+if [ -n "$BROKER" ]; then
+  ENGINE_ARGS=(--port "$PORT" --broker "$BROKER" --broker-host)
+  DISPLAY_ARGS=(--port "$PORT" --device "$DEVICE" --broker "$BROKER")
+  CLIENT_ARGS=(--port "$PORT" --broker "$BROKER")
+else
+  ENGINE_ARGS=(--port "$PORT" --device "$DEVICE")
+  DISPLAY_ARGS=(--port "$PORT" --device "$DEVICE")
+  CLIENT_ARGS=(--port "$PORT" --device "$DEVICE")
+fi
+if [ "$AUTO_MAP" -eq 1 ]; then
+  ENGINE_ARGS+=(--auto-map)
+  DISPLAY_ARGS+=(--auto-map)
+  CLIENT_ARGS+=(--auto-map)
+fi
+if [ "$VERBOSE" -eq 1 ]; then
+  ENGINE_ARGS+=(--verbose)
+  DISPLAY_ARGS+=(--verbose)
+  CLIENT_ARGS+=(--verbose)
+fi
 
-INPUT_ARGS=("${COMMON_ARGS[@]}")
+INPUT_ARGS=("${CLIENT_ARGS[@]}")
 [ "$HEADLESS" -eq 1 ] && INPUT_ARGS+=(--headless)
 
 echo "================================================================"
 echo "  Clash of Clicks — Mode Solo (J1 vs EnemyAI [$DIFFICULTY])"
-echo "  Device : $DEVICE | Port : $PORT | Auto-map : $AUTO_MAP"
+if [ -n "$BROKER" ]; then
+  echo "  Broker TCP : $BROKER | Port : $PORT | Whiteboard Device : $DEVICE | Auto-map : $AUTO_MAP"
+else
+  echo "  Device : $DEVICE | Port : $PORT | Auto-map : $AUTO_MAP"
+fi
 echo "  Rappel : Lancez Ingescape Whiteboard sur --device $DEVICE --port $PORT"
 echo "  Appuyez sur Ctrl+C pour arrêter proprement tous les agents."
 echo "================================================================"
 
 cd "$ROOT_DIR"
 
-"$PYTHON_BIN" "$ROOT_DIR/agents/game_engine/main.py" "${COMMON_ARGS[@]}" &
+"$PYTHON_BIN" "$ROOT_DIR/agents/game_engine/main.py" "${ENGINE_ARGS[@]}" &
 PIDS+=($!)
 sleep 0.3
 
-"$PYTHON_BIN" "$ROOT_DIR/agents/central_display/main.py" "${COMMON_ARGS[@]}" &
+"$PYTHON_BIN" "$ROOT_DIR/agents/central_display/main.py" "${DISPLAY_ARGS[@]}" &
 PIDS+=($!)
 sleep 0.3
 
-"$PYTHON_BIN" "$ROOT_DIR/agents/click_economy/main.py" --player 1 "${COMMON_ARGS[@]}" &
+"$PYTHON_BIN" "$ROOT_DIR/agents/click_economy/main.py" --player 1 "${CLIENT_ARGS[@]}" &
 PIDS+=($!)
 sleep 0.2
 
-"$PYTHON_BIN" "$ROOT_DIR/agents/enemy_ai/main.py" --difficulty "$DIFFICULTY" "${COMMON_ARGS[@]}" &
+"$PYTHON_BIN" "$ROOT_DIR/agents/enemy_ai/main.py" --difficulty "$DIFFICULTY" "${CLIENT_ARGS[@]}" &
 PIDS+=($!)
 sleep 0.2
 

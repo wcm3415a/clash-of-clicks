@@ -10,8 +10,12 @@
 from __future__ import annotations
 
 import getopt
+import json
 import signal
+import socket
+import subprocess
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -24,12 +28,14 @@ from CentralDisplay import CentralDisplay
 port = 5670
 agent_name = "CentralDisplayAgent"
 device: str | None = None
+broker: str | None = None
+broker_relay = False
 verbose = False
 auto_map = False
 config_path: str | None = None
 is_interrupted = False
 
-short_flag = "hvip:d:n:"
+short_flag = "hvip:d:n:b:"
 long_flag = [
     "help",
     "verbose",
@@ -37,6 +43,8 @@ long_flag = [
     "port=",
     "device=",
     "name=",
+    "broker=",
+    "broker-relay",
     "config=",
     "auto-map",
 ]
@@ -52,8 +60,109 @@ def print_usage() -> None:
     print("--device device_name : name of the network device to be used (useful if several devices available)")
     print("--name agent_name : published name for this agent (default: ", agent_name, ")")
     print("--config path : path to config.json (default: config/config.json)")
+    print("--broker ip[:port] : subscribe to GameEngine/InputController via Ingescape TCP broker relay")
+    print("--broker-relay : internal mode that relays broker events as JSON lines to stdout")
     print("--auto-map : automatically map inputs from GameEngineAgent, InputController and Whiteboard")
     print("--interactive_loop : enables interactive loop to pass commands in CLI (default: false)")
+
+
+def _parse_broker_endpoint(raw_broker: str, default_port: int) -> tuple[str, int, str]:
+    cleaned = raw_broker.strip()
+    if cleaned.startswith("tcp://"):
+        cleaned = cleaned[6:]
+    if ":" in cleaned:
+        host_part, port_part = cleaned.rsplit(":", 1)
+        b_port = int(port_part)
+    else:
+        host_part = cleaned
+        b_port = int(default_port)
+    b_host = host_part.strip() or "127.0.0.1"
+    return b_host, b_port, f"tcp://{b_host}:{b_port}"
+
+
+def _detect_outbound_ip(target_host: str, target_port: int) -> str:
+    if target_host in ("127.0.0.1", "localhost"):
+        return "127.0.0.1"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((target_host, target_port))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("0."):
+                return ip
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
+def _pick_free_tcp_port(avoid: int = 0) -> int:
+    for _ in range(16):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("", 0))
+            cand = int(sock.getsockname()[1])
+            if cand > 0 and cand != avoid:
+                return cand
+    raise RuntimeError("Impossible de trouver un port TCP libre.")
+
+
+def _run_broker_relay(
+    relay_name: str,
+    raw_broker: str,
+    default_port: int,
+    use_auto_map: bool,
+    use_verbose: bool,
+) -> int:
+    write_lock = threading.Lock()
+
+    def _emit_line(payload: dict[str, Any]) -> None:
+        line = json.dumps(payload, ensure_ascii=False)
+        with write_lock:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+
+    def _relay_world_state(_t: int, _n: str, _vt: int, val: Any, _m: Any) -> None:
+        if isinstance(val, str) and val:
+            _emit_line({"type": "world_state", "value": val})
+
+    def _relay_reset_game(_t: int, _n: str, _vt: int, _val: Any, _m: Any) -> None:
+        _emit_line({"type": "reset_game"})
+
+    def _relay_player_chat(_t: int, _n: str, _vt: int, val: Any, _m: Any) -> None:
+        if isinstance(val, str) and val:
+            _emit_line({"type": "player_chat", "value": val})
+
+    igs.agent_set_name(relay_name)
+    igs.definition_set_class("CentralDisplayBrokerRelay")
+    igs.log_set_console(use_verbose)
+    igs.log_set_file(False, None)
+    igs.log_set_stream(use_verbose)
+
+    igs.input_create("world_state", igs.STRING_T, None)
+    igs.observe_input("world_state", _relay_world_state, None)
+    igs.input_create("reset_game", igs.IMPULSION_T, None)
+    igs.observe_input("reset_game", _relay_reset_game, None)
+    igs.input_create("player_chat", igs.STRING_T, None)
+    igs.observe_input("player_chat", _relay_player_chat, None)
+
+    if use_auto_map:
+        igs.mapping_add("world_state", "GameEngineAgent", "world_state")
+        igs.mapping_add("reset_game", "InputControllerAgent_P1", "reset_game")
+        igs.mapping_add("reset_game", "InputControllerAgent_P2", "reset_game")
+        igs.mapping_add("player_chat", "InputControllerAgent_P1", "player_chat")
+        igs.mapping_add("player_chat", "InputControllerAgent_P2", "player_chat")
+
+    b_host, b_port, b_endpoint = _parse_broker_endpoint(raw_broker, default_port)
+    igs.broker_add(b_endpoint)
+    local_ip = _detect_outbound_ip(b_host, b_port)
+    agent_port = _pick_free_tcp_port()
+    igs.start_with_brokers(f"tcp://{local_ip}:{agent_port}")
+    signal.signal(signal.SIGINT, signal_handler)
+
+    try:
+        while (not is_interrupted) and igs.is_started():
+            time.sleep(0.1)
+    finally:
+        igs.stop()
+    return 0
 
 
 def print_usage_help() -> None:
@@ -294,12 +403,27 @@ if __name__ == "__main__":
             device = a
         elif o in ("-n", "--name"):
             agent_name = a
+        elif o in ("-b", "--broker"):
+            broker = a
+        elif o == "--broker-relay":
+            broker_relay = True
         elif o == "--config":
             config_path = a
         elif o == "--auto-map":
             auto_map = True
         else:
             assert False, "unhandled option"
+
+    if broker_relay:
+        if not broker:
+            igs.error("--broker-relay requiert --broker <ip[:port]>.")
+            sys.exit(2)
+        relay_name = (
+            "CentralDisplayAgent_BrokerRelay"
+            if agent_name == "CentralDisplayAgent"
+            else agent_name
+        )
+        sys.exit(_run_broker_relay(relay_name, broker, port, auto_map, verbose))
 
     igs.agent_set_name(agent_name)
     igs.definition_set_class("CentralDisplay")
@@ -394,6 +518,57 @@ if __name__ == "__main__":
     igs.start_with_device(device, port)
     signal.signal(signal.SIGINT, signal_handler)
 
+    relay_proc: subprocess.Popen[str] | None = None
+    if broker is not None:
+        relay_cmd = [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "--broker-relay",
+            "--broker",
+            broker,
+            "--port",
+            str(port),
+            "--name",
+            f"{agent_name}_BrokerRelay",
+        ]
+        if auto_map:
+            relay_cmd.append("--auto-map")
+        if verbose:
+            relay_cmd.append("--verbose")
+        relay_proc = subprocess.Popen(
+            relay_cmd,
+            stdout=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+
+        def _pump_relay_stdout(proc: subprocess.Popen[str], target_agent: CentralDisplay) -> None:
+            if proc.stdout is None:
+                return
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                m_type = msg.get("type")
+                if m_type == "world_state":
+                    target_agent.on_world_state(msg.get("value", ""))
+                elif m_type == "reset_game":
+                    target_agent.on_reset_game()
+                elif m_type == "player_chat":
+                    target_agent.on_player_chat(msg.get("value", ""))
+
+        threading.Thread(
+            target=_pump_relay_stdout,
+            args=(relay_proc, agent),
+            daemon=True,
+        ).start()
+
     timer_id = igs.timer_start(agent.render_tick_ms, 0, timer_timeout, agent)
 
     try:
@@ -414,5 +589,15 @@ if __name__ == "__main__":
             while (not is_interrupted) and igs.is_started():
                 time.sleep(0.1)
     finally:
+        if relay_proc is not None and relay_proc.poll() is None:
+            relay_proc.send_signal(signal.SIGINT)
+            try:
+                relay_proc.wait(timeout=1.5)
+            except subprocess.TimeoutExpired:
+                relay_proc.terminate()
+                try:
+                    relay_proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    relay_proc.kill()
         igs.timer_stop(timer_id)
         igs.stop()

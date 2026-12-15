@@ -92,6 +92,7 @@ class ClickEconomy(metaclass=Singleton):
             item["id"]: item for item in self._spells_list
         }
 
+        self._resync_pending: bool = False
         self._init_state()
 
     @staticmethod
@@ -274,22 +275,28 @@ class ClickEconomy(metaclass=Singleton):
             self._last_error = ""
             self.publish_resources_state()
 
+    def schedule_resync(self) -> None:
+        with self._lock:
+            self._resync_pending = True
+
     def timer_timeout(self) -> None:
         with self._lock:
-            if self._paused:
-                return
-            dt_sec = self._economy_tick_ms / 1000.0
             changed = False
-
-            if self._gold_per_sec > 0.0:
-                self._gold += self._gold_per_sec * dt_sec
+            if self._resync_pending:
+                self._resync_pending = False
                 changed = True
+            if not self._paused:
+                dt_sec = self._economy_tick_ms / 1000.0
 
-            spell_cfg = self._get_active_spell_cfg()
-            if spell_cfg is not None and self._spell_charge < 1.0:
-                cooldown = max(1.0, float(spell_cfg.get("cooldown_sec", 30.0)))
-                self._spell_charge = min(1.0, self._spell_charge + dt_sec / cooldown)
-                changed = True
+                if self._gold_per_sec > 0.0:
+                    self._gold += self._gold_per_sec * dt_sec
+                    changed = True
+
+                spell_cfg = self._get_active_spell_cfg()
+                if spell_cfg is not None and self._spell_charge < 1.0:
+                    cooldown = max(1.0, float(spell_cfg.get("cooldown_sec", 30.0)))
+                    self._spell_charge = min(1.0, self._spell_charge + dt_sec / cooldown)
+                    changed = True
 
             if changed:
                 self.publish_resources_state()
@@ -629,5 +636,6 @@ class ClickEconomy(metaclass=Singleton):
 
     def on_reset_game(self) -> None:
         with self._lock:
+            self._resync_pending = False
             self._init_state()
             self.publish_resources_state()

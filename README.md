@@ -46,9 +46,26 @@ Sur le **PC 2 (Rejoindre / Join)** — même sous-réseau IPv4 local (pas d'adre
 ./scripts/launch_p2_remote.sh --device en0 --port 5670
 ```
 
+### Mode Broker TCP direct (`--broker <IP_PC1>`, sans broadcast UDP)
+Si le broadcast UDP est bloqué (Wi-Fi d'école/campus, partage mobile, VPN/Tailscale), utilisez le **mode Broker TCP natif d'Ingescape** :
+* **PC 1 (Hébergeur)** — `Whiteboard` tourne en local (ex. `--device en0` ou `feth0` sur macOS), et `GameEngineAgent` héberge le broker TCP sur `<IP_PC1>` (ex. `192.168.1.24` ou IP Tailscale) :
+  ```bash
+  ./scripts/launch_p1_host.sh --broker <IP_PC1> --device en0 --port 5670
+  ```
+* **PC 2 (Rejoindre — macOS / Linux)** :
+  ```bash
+  ./scripts/launch_p2_remote.sh --broker <IP_PC1> --port 5670
+  ```
+* **PC 2 (Rejoindre — Windows PowerShell, 2 terminaux)** :
+  ```powershell
+  python agents/click_economy/main.py --player 2 --broker <IP_PC1> --port 5670 --auto-map
+  python agents/input_controller/main.py --player 2 --broker <IP_PC1> --port 5670 --auto-map
+  ```
+
 Options communes aux scripts :
 * `-d, --device <iface>` : interface réseau Ingescape (défaut : `en0`).
-* `-p, --port <port>` : port d'autodiscovery Ingescape (défaut : `5670`).
+* `-p, --port <port>` : port d'autodiscovery / broker Ingescape (défaut : `5670`).
+* `-b, --broker <ip[:port]>` : active la connexion directe par broker TCP (sans broadcast UDP).
 * `--no-auto-map` : désactive l'auto-câblage Python (à utiliser si les liens sont déployés via **Ingescape Circle**).
 * `--headless` : exécute Pygame avec `SDL_VIDEODRIVER=dummy`.
 * `-v, --verbose` : active les logs console Ingescape.

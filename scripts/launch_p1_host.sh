@@ -7,6 +7,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 DEVICE="en0"
 PORT="5670"
+BROKER=""
 AUTO_MAP=1
 HEADLESS=0
 VERBOSE=0
@@ -25,12 +26,13 @@ Lance les 4 agents du PC 1 Hébergeur (Mode 2 Joueurs LAN) :
 Le Joueur 2 doit lancer ./scripts/launch_p2_remote.sh sur son PC (même réseau IPv4 & port).
 
 Options :
-  -d, --device <iface>   Interface réseau Ingescape (défaut : en0)
-  -p, --port <port>      Port autodiscovery Ingescape (défaut : 5670)
-      --no-auto-map      Désactive --auto-map (si mappings gérés via Ingescape Circle)
-      --headless         Lance Pygame avec SDL_VIDEODRIVER=dummy
-  -v, --verbose          Active les logs console Ingescape
-  -h, --help             Affiche cette aide
+  -d, --device <iface>       Interface réseau Ingescape (défaut : en0, utilisée pour Whiteboard)
+  -p, --port <port>          Port autodiscovery / broker Ingescape (défaut : 5670)
+  -b, --broker <ip[:port]>   Active le mode Broker TCP natif (contourne les blocages UDP)
+      --no-auto-map          Désactive --auto-map (si mappings gérés via Ingescape Circle)
+      --headless             Lance Pygame avec SDL_VIDEODRIVER=dummy
+  -v, --verbose              Active les logs console Ingescape
+  -h, --help                 Affiche cette aide
 EOF
 }
 
@@ -44,6 +46,11 @@ while [ $# -gt 0 ]; do
     -p|--port)
       [ $# -ge 2 ] || { echo "Erreur: --port attend un argument." >&2; exit 2; }
       PORT="$2"
+      shift 2
+      ;;
+    -b|--broker)
+      [ $# -ge 2 ] || { echo "Erreur: --broker attend un argument." >&2; exit 2; }
+      BROKER="$2"
       shift 2
       ;;
     --no-auto-map)
@@ -119,23 +126,47 @@ cleanup() {
 
 trap cleanup SIGINT SIGTERM EXIT
 
-COMMON_ARGS=(--port "$PORT" --device "$DEVICE")
-[ "$AUTO_MAP" -eq 1 ] && COMMON_ARGS+=(--auto-map)
-[ "$VERBOSE" -eq 1 ] && COMMON_ARGS+=(--verbose)
+COMMON_ARGS=(--port "$PORT")
+if [ -n "$BROKER" ]; then
+  ENGINE_ARGS=("${COMMON_ARGS[@]}" --broker "$BROKER" --broker-host)
+  DISPLAY_ARGS=("${COMMON_ARGS[@]}" --device "$DEVICE" --broker "$BROKER")
+  CLIENT_ARGS=("${COMMON_ARGS[@]}" --broker "$BROKER")
+else
+  ENGINE_ARGS=("${COMMON_ARGS[@]}" --device "$DEVICE")
+  DISPLAY_ARGS=("${COMMON_ARGS[@]}" --device "$DEVICE")
+  CLIENT_ARGS=("${COMMON_ARGS[@]}" --device "$DEVICE")
+fi
 
-INPUT_ARGS=("${COMMON_ARGS[@]}")
+if [ "$AUTO_MAP" -eq 1 ]; then
+  ENGINE_ARGS+=(--auto-map)
+  DISPLAY_ARGS+=(--auto-map)
+  CLIENT_ARGS+=(--auto-map)
+fi
+if [ "$VERBOSE" -eq 1 ]; then
+  ENGINE_ARGS+=(--verbose)
+  DISPLAY_ARGS+=(--verbose)
+  CLIENT_ARGS+=(--verbose)
+fi
+
+INPUT_ARGS=("${CLIENT_ARGS[@]}")
 [ "$HEADLESS" -eq 1 ] && INPUT_ARGS+=(--headless)
 
 echo "================================================================"
 echo "  Clash of Clicks — Mode Hébergeur LAN (PC 1 / Joueur 1)"
 echo "  Agents : GameEngine + CentralDisplay + P1 (sans IA ni P2 local)"
-echo "  Device : $DEVICE | Port : $PORT | Auto-map : $AUTO_MAP"
-echo "  Rappel : Lancez Ingescape Whiteboard sur --device $DEVICE --port $PORT"
-echo "  Sur PC 2 (Joueur 2) : ./scripts/launch_p2_remote.sh --device <iface_pc2> --port $PORT"
+if [ -n "$BROKER" ]; then
+  echo "  Broker TCP : $BROKER | Port : $PORT | Whiteboard Device : $DEVICE | Auto-map : $AUTO_MAP"
+  echo "  Rappel : Lancez Ingescape Whiteboard sur --device $DEVICE --port $PORT"
+  echo "  Sur PC 2 (Joueur 2) : ./scripts/launch_p2_remote.sh --broker $BROKER --port $PORT"
+else
+  echo "  Device : $DEVICE | Port : $PORT | Auto-map : $AUTO_MAP"
+  echo "  Rappel : Lancez Ingescape Whiteboard sur --device $DEVICE --port $PORT"
+  echo "  Sur PC 2 (Joueur 2) : ./scripts/launch_p2_remote.sh --device <iface_pc2> --port $PORT"
+fi
 echo "  Appuyez sur Ctrl+C pour arrêter proprement tous les agents."
 echo "================================================================"
 
-if command -v ifconfig >/dev/null 2>&1; then
+if [ -z "$BROKER" ] && command -v ifconfig >/dev/null 2>&1; then
   IF_INFO="$(ifconfig "$DEVICE" 2>/dev/null || true)"
   if printf '%s\n' "$IF_INFO" | grep -q "0xffffffff"; then
     echo "[Attention] $DEVICE a un masque /32 (0xffffffff, ex. CLAT46/IPv6-only) : la découverte UDP LAN risque d'être bloquée." >&2
@@ -144,15 +175,15 @@ fi
 
 cd "$ROOT_DIR"
 
-"$PYTHON_BIN" "$ROOT_DIR/agents/game_engine/main.py" "${COMMON_ARGS[@]}" &
+"$PYTHON_BIN" "$ROOT_DIR/agents/game_engine/main.py" "${ENGINE_ARGS[@]}" &
+PIDS+=($!)
+sleep 0.4
+
+"$PYTHON_BIN" "$ROOT_DIR/agents/central_display/main.py" "${DISPLAY_ARGS[@]}" &
 PIDS+=($!)
 sleep 0.3
 
-"$PYTHON_BIN" "$ROOT_DIR/agents/central_display/main.py" "${COMMON_ARGS[@]}" &
-PIDS+=($!)
-sleep 0.3
-
-"$PYTHON_BIN" "$ROOT_DIR/agents/click_economy/main.py" --player 1 "${COMMON_ARGS[@]}" &
+"$PYTHON_BIN" "$ROOT_DIR/agents/click_economy/main.py" --player 1 "${CLIENT_ARGS[@]}" &
 PIDS+=($!)
 sleep 0.2
 
