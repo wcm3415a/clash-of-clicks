@@ -13,6 +13,7 @@ import getopt
 import json
 import os
 import signal
+import socket
 import sys
 import time
 import traceback
@@ -27,6 +28,7 @@ port = 5670
 player_id = 1
 agent_name: str | None = None
 device: str | None = None
+broker: str | None = None
 verbose = False
 auto_map = False
 headless = False
@@ -41,6 +43,7 @@ long_flag = [
     "interactive_loop",
     "port=",
     "device=",
+    "broker=",
     "name=",
     "player=",
     "config=",
@@ -59,6 +62,7 @@ def print_usage() -> None:
     print("--verbose : enable verbose mode in the application (default is disabled)")
     print("--port port_number : port used for autodiscovery between agents (default: 5670)")
     print("--device device_name : name of the network device to be used (useful if several devices available)")
+    print("--broker ip_or_endpoint : optional Ingescape TCP broker (e.g. 192.168.1.42 or tcp://192.168.1.42:5671)")
     print("--name agent_name : published name for this agent (default: ", default_name, ")")
     print("--player 1|2 : player identifier (default: 1)")
     print("--config path : path to config.json (default: config/config.json)")
@@ -194,6 +198,8 @@ if __name__ == "__main__":
             port = int(a)
         elif o in ("-d", "--device"):
             device = a
+        elif o == "--broker":
+            broker = a
         elif o in ("-n", "--name"):
             agent_name = a
         elif o == "--player":
@@ -231,7 +237,7 @@ if __name__ == "__main__":
 
     igs.debug(f"Ingescape version: {igs.version()} (protocol v{igs.protocol()})")
 
-    if device is None:
+    if broker is None and device is None:
         list_devices = igs.net_devices_list()
         list_addresses = igs.net_addresses_list()
         if len(list_devices) == 1:
@@ -284,7 +290,31 @@ if __name__ == "__main__":
         igs.mapping_add("resources_state", source_agent, "resources_state")
         igs.mapping_add("world_state", "GameEngineAgent", "world_state")
 
-    igs.start_with_device(device, port)
+    if broker is not None:
+        ep = broker.strip()
+        if not ep.startswith("tcp://"):
+            ep = f"tcp://{ep}"
+        host_port = ep[len("tcp://") :]
+        if ":" not in host_port:
+            ep = f"{ep}:5671"
+            host, bport = host_port, 5671
+        else:
+            host, p_str = host_port.rsplit(":", 1)
+            bport = int(p_str)
+        local_ip = "127.0.0.1"
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((host, bport))
+                local_ip = s.getsockname()[0]
+        except OSError:
+            pass
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("", 0))
+            local_port = s.getsockname()[1]
+        igs.broker_add(ep)
+        igs.start_with_brokers(f"tcp://{local_ip}:{local_port}")
+    else:
+        igs.start_with_device(device, port)
     signal.signal(signal.SIGINT, signal_handler)
 
     timer_id = igs.timer_start(1000, 0, timer_timeout, agent)
@@ -326,6 +356,7 @@ if __name__ == "__main__":
                 show_menu=(not headless and not no_menu),
                 port=port,
                 device=device or "en0",
+                broker=broker,
             )
             while (not is_interrupted) and igs.is_started() and ui.running:
                 ui.step()

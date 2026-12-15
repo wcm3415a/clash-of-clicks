@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import math
+import socket
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -80,6 +81,18 @@ def _hex_to_rgb(
     return fallback
 
 
+def _detect_local_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
 class ClickerUI:
     """Interface Pygame complète : Accueil 1J/2J, Mon Village, Mini-map, Clicker & Boutique."""
 
@@ -89,19 +102,32 @@ class ClickerUI:
         show_menu: bool = False,
         port: int = 5670,
         device: str = "en0",
+        broker: str | None = None,
         enable_audio: bool | None = None,
     ) -> None:
         self._agent = agent
         self._show_menu = bool(show_menu)
         self._port = int(port)
         self._device = str(device)
+        self._broker = broker
+        self._lan_ip = _detect_local_ip()
         self._selected_mode = "solo" if self._agent.player_id == 1 else "lan"
         self._selected_difficulty = "medium"
 
         pygame.init()
         pygame.font.init()
 
-        self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
+        info = pygame.display.Info()
+        win_w, win_h = WIDTH, HEIGHT
+        if info.current_w > 0 and info.current_h > 0:
+            max_w = max(640, info.current_w - 80)
+            max_h = max(480, info.current_h - 110)
+            scale = min(1.0, max_w / WIDTH, max_h / HEIGHT)
+            win_w = max(640, int(round(WIDTH * scale)))
+            win_h = max(480, int(round(HEIGHT * scale)))
+
+        self._window = pygame.display.set_mode((win_w, win_h), pygame.RESIZABLE)
+        self.screen = pygame.Surface((WIDTH, HEIGHT))
         pygame.display.set_caption(
             f"Clash of Clicks — Poste Joueur {self._agent.player_id}"
         )
@@ -668,15 +694,33 @@ class ClickerUI:
 
         return None
 
+    def _to_logical_pos(self, pos: tuple[int, int]) -> tuple[int, int]:
+        """Convert window pixel coordinates to logical (WIDTH, HEIGHT) coordinates."""
+        win_w, win_h = self._window.get_size()
+        if win_w <= 0 or win_h <= 0:
+            return pos
+        lx = int(round(pos[0] * WIDTH / win_w))
+        ly = int(round(pos[1] * HEIGHT / win_h))
+        return (max(0, min(WIDTH - 1, lx)), max(0, min(HEIGHT - 1, ly)))
+
+    def _mouse_pos(self) -> tuple[int, int]:
+        """Return the current mouse position in logical coordinates."""
+        return self._to_logical_pos(pygame.mouse.get_pos())
+
     def process_events(self) -> None:
         troop_hotkeys = (pygame.K_1, pygame.K_2, pygame.K_3)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
+            elif event.type == pygame.VIDEORESIZE:
+                new_w = max(640, int(event.w))
+                new_h = max(480, int(event.h))
+                self._window = pygame.display.set_mode((new_w, new_h), pygame.RESIZABLE)
             elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                 self._dragging_slider = None
             elif event.type == pygame.MOUSEMOTION and self._show_menu and self._dragging_slider:
-                self._apply_slider_pos(self._dragging_slider, event.pos[0])
+                lx, _ = self._to_logical_pos(event.pos)
+                self._apply_slider_pos(self._dragging_slider, lx)
             elif event.type == pygame.KEYDOWN:
                 if not self._show_menu and self._chat_focused:
                     if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
@@ -728,8 +772,9 @@ class ClickerUI:
                             self._agent.emit_action_request(category, item_id)
                             self._music.play_sfx("buy")
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                self._last_click_pos = event.pos
-                self.handle_click(event.pos)
+                logical_pos = self._to_logical_pos(event.pos)
+                self._last_click_pos = logical_pos
+                self.handle_click(logical_pos)
 
     def _poll_audio_events(self, state: dict[str, Any], world: dict[str, Any]) -> None:
         current_age = int(state.get("age", 1))
@@ -914,7 +959,7 @@ class ClickerUI:
         self.screen.blit(conn_s, (857, 25))
         self.screen.blit(mode_s, (844, 41))
 
-        mouse_pos = pygame.mouse.get_pos()
+        mouse_pos = self._mouse_pos()
 
         # Bouton Mute [M]
         muted = self._music.muted
@@ -1087,7 +1132,7 @@ class ClickerUI:
         )
         self.screen.blit(hint_s, (30, 192))
 
-        mouse_pos = pygame.mouse.get_pos()
+        mouse_pos = self._mouse_pos()
         hovered = self.chest_rect.collidepoint(mouse_pos)
         scale_offset = int(round(self._chest_pulse * 8))
         draw_rect = self.chest_rect.inflate(
@@ -1604,7 +1649,7 @@ class ClickerUI:
 
         gold = float(state.get("gold", 0))
         current_age = int(state.get("age", 1))
-        mouse_pos = pygame.mouse.get_pos()
+        mouse_pos = self._mouse_pos()
         tree_age_req = int(self._agent.troop_upgrades_config.get("age_required", 4))
         tree_unlocked = current_age >= tree_age_req
         if not tree_unlocked and self._right_tab == "tree":
@@ -1807,7 +1852,7 @@ class ClickerUI:
         self.screen.blit(subtitle, subtitle.get_rect(center=(hero.centerx, hero.y + 66)))
         self.screen.blit(hint, hint.get_rect(center=(hero.centerx, hero.y + 94)))
 
-        mouse_pos = pygame.mouse.get_pos()
+        mouse_pos = self._mouse_pos()
 
         # Carte 1 : 1 Joueur (vs IA)
         card_w = 486
@@ -1866,10 +1911,7 @@ class ClickerUI:
             self.screen.blit(lbl_s, lbl_s.get_rect(center=(d_rect.centerx, d_rect.y + 20)))
             self.screen.blit(sub_s, sub_s.get_rect(center=(d_rect.centerx, d_rect.y + 42)))
 
-        solo_cmd = (
-            f"./scripts/launch_solo.sh --device {self._device} --port {self._port} "
-            f"--difficulty {self._selected_difficulty}"
-        )
+        solo_cmd = f"python scripts/play.py solo --difficulty {self._selected_difficulty}"
         cmd_box1 = pygame.Rect(left_x + 28, cards_y + 198, card_w - 56, 98)
         pygame.draw.rect(self.screen, (16, 22, 34), cmd_box1, border_radius=10)
         pygame.draw.rect(self.screen, BORDER, cmd_box1, width=1, border_radius=10)
@@ -1902,7 +1944,7 @@ class ClickerUI:
         )
         self.screen.blit(solo_btn_s, solo_btn_s.get_rect(center=self.menu_solo_btn_rect.center))
 
-        # Carte 2 : 2 Joueurs (Réseau LAN - port 5670)
+        # Carte 2 : 2 Joueurs — Hôte / Ami (LAN ou TCP direct)
         c2_rect = pygame.Rect(right_x, cards_y, card_w, card_h)
         self._draw_panel(
             self.screen,
@@ -1912,43 +1954,64 @@ class ClickerUI:
             radius=16,
             border_width=2,
         )
-        self.screen.blit(
-            self._font_title.render(f"2 Joueurs (Réseau LAN — port {self._port})", True, GOLD),
-            (right_x + 28, cards_y + 24),
+        is_host = self._agent.player_id == 1
+        card2_title = (
+            f"2 Joueurs — Hôte / Ami (IP : {self._lan_ip})"
+            if is_host
+            else "2 Joueurs — Rejoindre un Ami (J2)"
         )
         self.screen.blit(
-            self._font_body.render(
-                "PC 1 héberge GameEngine + CentralDisplay + P1. PC 2 rejoint via LAN :",
-                True,
-                MUTED,
-            ),
+            self._font_title.render(card2_title, True, GOLD),
+            (right_x + 28, cards_y + 24),
+        )
+        role_sub = (
+            "Toi (Hôte PC 1) : Whiteboard + Moteur. Donne ton IP à ton ami :"
+            if is_host
+            else (
+                f"Mode TCP direct vers {self._broker}"
+                if self._broker
+                else f"Mode LAN (port {self._port}) — connexion à l'Hôte PC 1"
+            )
+        )
+        self.screen.blit(
+            self._font_body.render(role_sub, True, MUTED),
             (right_x + 28, cards_y + 62),
         )
 
         p2_connected = self._agent.p2_connected
         p2_col = GREEN_OK if p2_connected else AMBER_WAIT
-        p2_txt = (
-            "Joueur 2 connecté sur le bus Ingescape"
-            if p2_connected
-            else "En attente du Joueur 2 sur le réseau local"
-        )
+        if is_host:
+            p2_txt = (
+                "Ami (Joueur 2) connecté !"
+                if p2_connected
+                else "En attente de ton ami (Joueur 2)..."
+            )
+        else:
+            p2_txt = (
+                "Connecté à l'Hôte (PC 1) !"
+                if self._agent.engine_connected
+                else "En attente de connexion à l'Hôte..."
+            )
+            p2_col = GREEN_OK if self._agent.engine_connected else AMBER_WAIT
         pygame.draw.circle(self.screen, p2_col, (right_x + 36, cards_y + 98), 5)
         self.screen.blit(
             self._font_small.render(p2_txt, True, p2_col),
             (right_x + 48, cards_y + 90),
         )
 
-        lan_cmd = f"./scripts/launch_p2_remote.sh --device {self._device} --port {self._port}"
+        tcp_host_cmd = "python scripts/play.py host --tcp"
+        tcp_join_cmd = f"python3 scripts/play.py join --connect {self._lan_ip}"
+        lan_join_cmd = f"./scripts/launch_p2_remote.sh --connect {self._lan_ip}"
         cmd_box2 = pygame.Rect(right_x + 28, cards_y + 130, card_w - 56, 180)
         pygame.draw.rect(self.screen, (16, 22, 34), cmd_box2, border_radius=10)
         pygame.draw.rect(self.screen, GOLD_DARK, cmd_box2, width=1, border_radius=10)
         lines = [
-            ("Commande à lancer sur le 2e PC (Joueur 2) :", MUTED),
-            (lan_cmd, GOLD),
-            ("Agents lancés sur PC 2 uniquement :", TEXT),
-            ("• ClickEconomyAgent_P2 & InputControllerAgent_P2", BLUE_XP),
-            (f"• Même réseau local + port UDP/TCP {self._port} + --device <iface>", MUTED),
-            ("• Autodécouverte Ingescape Zyre automatique (--auto-map)", GREEN_OK),
+            ("1. Hôte (PC 1 — avec TCP direct, sans multicast) :", MUTED),
+            (tcp_host_cmd, BLUE_XP),
+            ("2. Ami (PC 2 — Mac ou Windows) :", MUTED),
+            (tcp_join_cmd, GOLD),
+            ("   Ou via script Mac/Bash :", MUTED),
+            (lan_join_cmd, GREEN_OK),
         ]
         ly = cmd_box2.y + 14
         for l_txt, l_col in lines:
@@ -1963,7 +2026,9 @@ class ClickerUI:
             border_radius=10,
         )
         lan_btn_s = self._font_heading.render(
-            "Rejoindre / Jouer en 2 Joueurs LAN", True, (14, 18, 26)
+            "Jouer en Hôte (Joueur 1)" if is_host else "Rejoindre l'Ami (Joueur 2)",
+            True,
+            (14, 18, 26),
         )
         self.screen.blit(lan_btn_s, lan_btn_s.get_rect(center=self.menu_lan_btn_rect.center))
 
@@ -2097,7 +2162,7 @@ class ClickerUI:
             )
             y_pos += 44
 
-        hover = self.play_again_rect.collidepoint(pygame.mouse.get_pos())
+        hover = self.play_again_rect.collidepoint(self._mouse_pos())
         btn_col = (76, 200, 146) if hover else GREEN_OK
         pygame.draw.rect(self.screen, btn_col, self.play_again_rect, border_radius=10)
         pygame.draw.rect(
@@ -2122,6 +2187,11 @@ class ClickerUI:
             self._draw_match_end_overlay(summary)
         if self._show_menu:
             self._draw_welcome_menu()
+        win_size = self._window.get_size()
+        if win_size == (WIDTH, HEIGHT):
+            self._window.blit(self.screen, (0, 0))
+        else:
+            pygame.transform.smoothscale(self.screen, win_size, self._window)
         pygame.display.flip()
 
     def step(self) -> None:
