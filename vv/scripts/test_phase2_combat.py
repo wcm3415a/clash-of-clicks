@@ -661,7 +661,7 @@ class TestPhase2CombatVV(unittest.TestCase):
             self.assertIn(link["destinationIO"]["name"], {i["name"] for i in dst_cls["inputs"]})
 
     def test_req06_spawn_movement_collision_and_combat(self) -> None:
-        """REQ-06: Cadence 50 ms, spawn, déplacement 1D, anti-traversée, portée et plafond unités."""
+        """REQ-06: Cadence 33 ms (30 Hz), spawn, déplacement 1D, anti-traversée, portée et plafond unités."""
         sys_agents = _wire_full_phase2_system(MOCK_BUS)
         engine: GameEngine = sys_agents["engine"]
         ctrl_p1: InputController = sys_agents["ctrl_p1"]
@@ -670,7 +670,7 @@ class TestPhase2CombatVV(unittest.TestCase):
         econ_p2: ClickEconomy = sys_agents["econ_p2"]
 
         self.assertEqual(engine.engine_tick_ms, int(self.cfg["simulation"]["engine_tick_ms"]))
-        self.assertEqual(engine.engine_tick_ms, 50)
+        self.assertEqual(engine.engine_tick_ms, 33)
         self.assertEqual(engine.get_world_state_dict()["match_status"], "waiting")
 
         # Créditer de l'Or aux deux joueurs et spawner Barbare P1 vs Archer P2

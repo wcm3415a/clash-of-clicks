@@ -785,10 +785,11 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             display.element_created(10000, "SUMMARY:BG")
             self.assertEqual(display.total_tracked_elements, 0)
 
-            # Reconstruction propre au tick suivant (12 décor + 10 statiques + 2 badges d'âge = 24)
+            # Reconstruction propre au tick suivant (4 décor illustré ou 12 repli + 10 statiques + 2 badges d'âge)
             MOCK_BUS.set_active_agent("CentralDisplayAgent")
             MOCK_BUS.fire_timer(display)
-            self.assertEqual(len(display.decor_element_ids), 12)
+            expected_decor = 4 if display.using_illustrated_bg else 12
+            self.assertEqual(len(display.decor_element_ids), expected_decor)
             self.assertEqual(len(display.static_element_ids), 10)
             self.assertEqual(len(display.age_badge_element_ids), 2)
             self.assertEqual(display.summary_element_ids, {})
@@ -1059,7 +1060,8 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             ctrl_p1.emit_action_request("troop", "archimage")
             MOCK_BUS.set_active_agent("CentralDisplayAgent")
             MOCK_BUS.fire_timer(display)
-            self.assertEqual(len(display.decor_element_ids), 12)
+            expected_decor = 4 if display.using_illustrated_bg else 12
+            self.assertEqual(len(display.decor_element_ids), expected_decor)
             self.assertEqual(len(display.unit_element_ids), 2)
             self.assertEqual(len(display.unit_hp_element_ids), 2)
             self.assertEqual(len(wb.elements), display.total_tracked_elements)
@@ -1080,7 +1082,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         """Sprites 2.5D PNG, rendu addImage sur Whiteboard avec dirty checking et repli addShape."""
         sprites_dir = ROOT_DIR / "assets" / "sprites"
         png_files = list(sprites_dir.glob("*.png"))
-        self.assertEqual(len(png_files), 68)
+        self.assertEqual(len(png_files), 69)
         for p in png_files:
             self.assertTrue(p.read_bytes().startswith(b"\x89PNG"))
 
@@ -1088,10 +1090,11 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         econ_p1: ClickEconomy = agents["econ_p1"]
         ctrl_p1: InputController = agents["ctrl_p1"]
         display: CentralDisplay = agents["display"]
+        display.set_hybrid_canvas(False)
         wb = MOCK_BUS.whiteboard
 
         self.assertTrue(display.using_sprites)
-        self.assertEqual(display.loaded_sprite_count, 68)
+        self.assertEqual(display.loaded_sprite_count, 69)
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
@@ -1102,8 +1105,8 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         MOCK_BUS.set_active_agent("CentralDisplayAgent")
         MOCK_BUS.fire_timer(display)
         add_image_calls = [c for c in wb.service_calls if c[0] == "addImage"]
-        # 2 HDV + 1 tourelle + 1 barbare = 4 appels addImage
-        self.assertEqual(len(add_image_calls), 4)
+        # 1 décor de fond + 2 HDV + 1 tourelle + 1 barbare = 5 appels addImage
+        self.assertEqual(len(add_image_calls), 5)
         self.assertEqual(len(wb.elements), display.total_tracked_elements)
 
         # Dirty checking strict en mode sprite
@@ -1274,7 +1277,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
 
         sprites_dir = ROOT_DIR / "assets" / "sprites"
         png_files = sorted(sprites_dir.glob("*.png"))
-        self.assertEqual(len(png_files), 68)
+        self.assertEqual(len(png_files), 69)
 
         natural_sizes: dict[str, tuple[int, int]] = {}
         for p in png_files:
@@ -1282,7 +1285,9 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
             nat_w, nat_h = struct.unpack(">II", raw[16:24])
             natural_sizes[p.stem] = (nat_w, nat_h)
-            if p.stem.startswith("hdv_"):
+            if p.stem == "bg_battlefield":
+                self.assertEqual((nat_w, nat_h), (1440, 820))
+            elif p.stem.startswith("hdv_"):
                 self.assertEqual((nat_w, nat_h), (256, 304))
             elif p.stem.startswith("turret_"):
                 self.assertEqual((nat_w, nat_h), (160, 160))
@@ -1298,6 +1303,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         ctrl_p1: InputController = agents["ctrl_p1"]
         econ_p1: ClickEconomy = agents["econ_p1"]
         display: CentralDisplay = agents["display"]
+        display.set_hybrid_canvas(False)
         wb = MOCK_BUS.whiteboard
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
@@ -1311,9 +1317,15 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         MOCK_BUS.fire_timer(display)
 
         add_imgs = [c for c in wb.service_calls if c[0] == "addImage"]
-        self.assertEqual(len(add_imgs), 4)
+        self.assertEqual(len(add_imgs), 5)
         for _srv, args, tok in add_imgs:
             w_arg, h_arg = float(args[3]), float(args[4])
+            if tok == "DECOR:BG_SCENE":
+                self.assertEqual(
+                    (w_arg, h_arg),
+                    (float(display.whiteboard_width), float(display.whiteboard_height)),
+                )
+                continue
             if tok == "BASE_P1":
                 nat_w, nat_h = natural_sizes["hdv_age_2_p1"]
             elif tok == "BASE_P2":
@@ -1331,6 +1343,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         ctrl_p1: InputController = agents["ctrl_p1"]
         engine: GameEngine = agents["engine"]
         display: CentralDisplay = agents["display"]
+        display.set_hybrid_canvas(False)
         wb = MOCK_BUS.whiteboard
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
@@ -1393,6 +1406,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         agents = _wire_solo_system(MOCK_BUS)
         engine: GameEngine = agents["engine"]
         display: CentralDisplay = agents["display"]
+        display.set_hybrid_canvas(False)
         wb = MOCK_BUS.whiteboard
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
@@ -1554,6 +1568,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         ai: EnemyAI = agents["ai"]
         engine: GameEngine = agents["engine"]
         display: CentralDisplay = agents["display"]
+        display.set_hybrid_canvas(False)
         wb = MOCK_BUS.whiteboard
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
@@ -1712,6 +1727,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         ctrl_p1: InputController = agents["ctrl_p1"]
         engine: GameEngine = agents["engine"]
         display: CentralDisplay = agents["display"]
+        display.set_hybrid_canvas(False)
         wb = MOCK_BUS.whiteboard
 
         # La toile adopte la taille réelle reportée par le Whiteboard (1200x600 dans MockWhiteboard)
@@ -1862,6 +1878,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         ctrl_p1: InputController = agents["ctrl_p1"]
         engine: GameEngine = agents["engine"]
         display: CentralDisplay = agents["display"]
+        display.set_hybrid_canvas(False)
         wb = MOCK_BUS.whiteboard
 
         # Peuple la scène avec tous les types d'éléments (HDV Âge 4, 6 fermes, tourelles, unités sol/air, sorts, attaques, fin de partie)
@@ -2059,6 +2076,234 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             ui.render()
         finally:
             ui.close()
+
+    def test_hybrid_webp_double_buffer_and_dirty_checking(self) -> None:
+        """Mode hybride jeu vidéo 2D : WebP base64, double-buffering sans clignotement, 0 RPC au repos et 0 fuite."""
+        import base64
+
+        agents = _wire_solo_system(MOCK_BUS)
+        econ_p1: ClickEconomy = agents["econ_p1"]
+        ctrl_p1: InputController = agents["ctrl_p1"]
+        engine: GameEngine = agents["engine"]
+        display: CentralDisplay = agents["display"]
+        wb = MOCK_BUS.whiteboard
+
+        self.assertTrue(display.hybrid_canvas)
+
+        # 1. Frame initiale + HUD natif Whiteboard (4 décor + 10 statiques + 2 badges + 1 FRAME WebP)
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        frame_calls = [c for c in wb.service_calls if c[0] == "addImage" and c[2] and c[2].startswith("FRAME:")]
+        self.assertEqual(len(frame_calls), 1)
+        raw_webp = base64.b64decode(frame_calls[0][1][0])
+        self.assertEqual(raw_webp[:4], b"RIFF")
+        self.assertEqual(raw_webp[8:12], b"WEBP")
+        self.assertEqual(len(display.decor_element_ids), 4)
+        self.assertEqual(len(display.static_element_ids), 10)
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        # 2. Dirty checking strict : 2 ticks sans changement -> 0 RPC
+        before_rpc = display.rpc_updates_sent
+        MOCK_BUS.fire_timer(display)
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(display.rpc_updates_sent, before_rpc)
+
+        # 3. Double-buffering : Frame 2 créée, Frame 1 supprimée uniquement après elementCreated
+        MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_upgrade_age()
+        ctrl_p1.emit_action_request("troop", "chevalier")
+        MOCK_BUS.set_active_agent("GameEngineAgent")
+        for _ in range(5):
+            MOCK_BUS.fire_timer(engine)
+
+        wb.service_calls.clear()
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        add_idx = next(
+            i for i, c in enumerate(wb.service_calls)
+            if c[0] == "addImage" and c[2] and c[2].startswith("FRAME:")
+        )
+        rem_idxs = [i for i, c in enumerate(wb.service_calls) if c[0] == "remove"]
+        self.assertGreaterEqual(len(rem_idxs), 1)
+        self.assertTrue(any(r > add_idx for r in rem_idxs))
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        # 4. Reset & déconnexion/reconnexion Whiteboard sans fuite
+        MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+        ctrl_p1.emit_reset_game()
+        self.assertEqual(display.total_tracked_elements, 0)
+        self.assertEqual(wb.elements, {})
+
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertGreater(display.total_tracked_elements, 0)
+
+        wb.crash()
+        MOCK_BUS.trigger_agent_event("CentralDisplayAgent", MOCK_BUS.AGENT_EXITED, "Whiteboard")
+        self.assertEqual(display.total_tracked_elements, 0)
+        wb.restart()
+        MOCK_BUS.trigger_agent_event("CentralDisplayAgent", MOCK_BUS.AGENT_KNOWS_US, "Whiteboard")
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        MOCK_BUS.fire_timer(display)
+        self.assertEqual(len(wb.elements), display.total_tracked_elements)
+
+        # 5. Triple-buffer ordonné : 2 frames en vol + callback hors-ordre nettoyé sans fuite
+        display._pending_frame_tokens = ["FRAME:901", "FRAME:902"]
+        wb.service_calls.clear()
+        display.element_created(9002, "FRAME:902")
+        self.assertEqual(display._active_frame_id, 9002)
+        self.assertEqual(display._pending_frame_tokens, [])
+        # Callback tardif de FRAME:901 -> supprimé immédiatement
+        wb.service_calls.clear()
+        display.element_created(9001, "FRAME:901")
+        self.assertTrue(any(c[0] == "remove" and c[1] == (9001,) for c in wb.service_calls))
+
+    def test_articulated_rigs_and_fallback(self) -> None:
+        """Rigs articulés 2D (12 unités × 5 membres), rendu WebP animé et repli sur sprite complet."""
+        import base64
+        from scene_renderer import RIG_PARTS, BattlefieldRenderer
+
+        rig_root = ROOT_DIR / "assets" / "sprites" / "rig"
+        unit_ids = [str(u["id"]) for u in self.cfg["units"]]
+        self.assertEqual(len(unit_ids), 12)
+        for uid in unit_ids:
+            u_dir = rig_root / uid
+            self.assertTrue(u_dir.is_dir(), f"Dossier rig manquant pour {uid}")
+            for pname in RIG_PARTS:
+                pfile = u_dir / f"{pname}.png"
+                self.assertTrue(pfile.is_file(), f"Membre manquant: {pfile}")
+                self.assertTrue(pfile.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+        renderer = BattlefieldRenderer(ROOT_DIR / "assets" / "sprites")
+        self.assertTrue(renderer.available)
+        self.assertEqual(set(renderer._rigs.keys()), set(unit_ids))
+
+        ws = {
+            "match_status": "running",
+            "bases": {
+                "p1": {"hp": 900, "max_hp": 1000, "age": 2, "turret_slots": ["canon"], "buildings": {"mine_or_1": 1}},
+                "p2": {"hp": 850, "max_hp": 1000, "age": 3, "turret_slots": ["tour_enfer"], "buildings": {}},
+            },
+            "units": [
+                {"id": "u1", "type": "barbare", "owner": 1, "x": 0.30, "hp": 80, "max_hp": 100, "state": "moving"},
+                {"id": "u2", "type": "chevalier", "owner": 1, "x": 0.45, "hp": 120, "max_hp": 150, "state": "attacking"},
+                {"id": "u3", "type": "dragon", "owner": 2, "x": 0.65, "hp": 200, "max_hp": 240, "state": "moving", "is_air": True},
+            ],
+            "attacks": [{"id": "a1", "type": "melee", "owner": 1, "source_uid": "u2", "progress": 0.5, "source_x": 0.45, "target_x": 0.5}],
+            "active_spells": [],
+        }
+        raw1 = base64.b64decode(renderer.render_webp_b64(ws, 4, ["mine_or_1"], {}))
+        self.assertEqual((raw1[:4], raw1[8:12]), (b"RIFF", b"WEBP"))
+
+        # Repli transparent sur unit_<id>_p<1|2>.png si un rig est absent
+        saved = renderer._rigs.pop("barbare")
+        try:
+            raw2 = base64.b64decode(renderer.render_webp_b64(ws, 5, ["mine_or_1"], {}))
+            self.assertEqual((raw2[:4], raw2[8:12]), (b"RIFF", b"WEBP"))
+        finally:
+            renderer._rigs["barbare"] = saved
+
+    def test_spells_keep_scene_visible_and_farms_baked_once(self) -> None:
+        """Non-régression : aucun sort ne masque la scène et les bâtiments collines sont mis en cache."""
+        import base64
+        import io
+        from PIL import Image
+        import numpy as np
+        from scene_renderer import BattlefieldRenderer
+
+        renderer = BattlefieldRenderer(ROOT_DIR / "assets" / "sprites")
+        self.assertTrue(renderer.available)
+        farm_order = [b["id"] for b in self.cfg["farm_buildings"]]
+        units_cfg = {u["id"]: u for u in self.cfg["units"]}
+        ages = {int(a["level"]): a for a in self.cfg["ages"]}
+
+        all_farms = {fid: 1 for fid in farm_order}
+        ws = {
+            "match_status": "running",
+            "elapsed_sec": 42,
+            "paused": False,
+            "bases": {
+                "p1": {"hp": 950, "max_hp": 1000, "age": 3, "turret_slots": ["canon", "mortier"], "buildings": dict(all_farms)},
+                "p2": {"hp": 880, "max_hp": 1000, "age": 2, "turret_slots": ["tourelle_archers"], "buildings": {"mine_or_1": 1, "ferme_clics": 1}},
+            },
+            "units": [
+                {"id": "u1", "type": "chevalier", "owner": 1, "x": 0.35, "hp": 150, "max_hp": 200, "state": "moving"},
+                {"id": "u2", "type": "golem", "owner": 2, "x": 0.65, "hp": 320, "max_hp": 400, "state": "moving"},
+            ],
+            "attacks": [],
+            "active_spells": [],
+        }
+        renderer.render_webp_b64(ws, 1, farm_order, units_cfg, ages_by_level=ages)
+        cached_terrain = renderer._terrain_with_farms
+        self.assertIsNotNone(cached_terrain)
+        self.assertGreaterEqual(len(renderer._drawn_farms), 8)
+
+        # Augmenter la quantité d'une ferme existante ne doit ni reconstruire le terrain ni le cache statique
+        cached_static = renderer._static_back_rgba
+        ws["bases"]["p1"]["buildings"]["mine_or_1"] = 5
+        renderer.render_webp_b64(ws, 2, farm_order, units_cfg, ages_by_level=ages)
+        self.assertIs(renderer._terrain_with_farms, cached_terrain)
+        self.assertIs(renderer._static_back_rgba, cached_static)
+
+        # Chaque sort doit conserver les détails du décor (écart-type élevé, aucun écrasement uni)
+        for sp_id in ("pluie_fleches", "sort_guerison", "sort_foudre", "pluie_meteores"):
+            ws_sp = dict(ws)
+            ws_sp["active_spells"] = [
+                {"id": sp_id, "name": sp_id, "owner": 1, "progress": 0.45, "target_xs": [0.3, 0.5, 0.7]}
+            ]
+            raw = base64.b64decode(renderer.render_webp_b64(ws_sp, 3, farm_order, units_cfg, ages_by_level=ages))
+            img = Image.open(io.BytesIO(raw)).convert("RGB")
+            arr = np.array(img, dtype=np.float32)
+            # Zone champ de bataille centrale (collines + châteaux + route)
+            mid_std = float(np.std(arr[140:380, 20:-20, :]))
+            self.assertGreater(mid_std, 28.0, f"Scène écrasée pendant le sort {sp_id} (std={mid_std:.2f})")
+
+    def test_hdv_and_turrets_baked_permanently(self) -> None:
+        """HDV et tourelles incrustés une seule fois dans le décor (cache permanent + incrémental)."""
+        from scene_renderer import BattlefieldRenderer
+
+        renderer = BattlefieldRenderer(ROOT_DIR / "assets" / "sprites")
+        self.assertTrue(renderer.available)
+        farm_order = [b["id"] for b in self.cfg["farm_buildings"]]
+        units_cfg = {u["id"]: u for u in self.cfg["units"]}
+        ages = {int(a["level"]): a for a in self.cfg["ages"]}
+
+        ws = {
+            "match_status": "running",
+            "elapsed_sec": 10,
+            "paused": False,
+            "bases": {
+                "p1": {"hp": 1000, "max_hp": 1000, "age": 3, "turret_slots": ["canon", None, None], "buildings": {"mine_or_1": 1}},
+                "p2": {"hp": 1000, "max_hp": 1000, "age": 3, "turret_slots": ["tourelle_archers", None, None], "buildings": {}},
+            },
+            "units": [],
+            "attacks": [],
+            "active_spells": [],
+        }
+        renderer.render_webp_b64(ws, 1, farm_order, units_cfg, ages_by_level=ages)
+        struct_cache = renderer._terrain_with_structures
+        self.assertIsNotNone(struct_cache)
+        self.assertEqual(renderer._drawn_turrets, {"p1:0": "canon", "p2:0": "tourelle_archers"})
+
+        # Changement de chrono et PV -> même objet _terrain_with_structures (zéro recalcul HDV/tourelles)
+        ws["elapsed_sec"] = 11
+        ws["bases"]["p1"]["hp"] = 810
+        renderer.render_webp_b64(ws, 2, farm_order, units_cfg, ages_by_level=ages)
+        self.assertIs(renderer._terrain_with_structures, struct_cache)
+
+        # Ajout d'une nouvelle tourelle sur un slot libre -> incrustation incrémentale en place
+        ws["bases"]["p1"]["turret_slots"][1] = "mortier"
+        renderer.render_webp_b64(ws, 3, farm_order, units_cfg, ages_by_level=ages)
+        self.assertIs(renderer._terrain_with_structures, struct_cache)
+        self.assertEqual(renderer._drawn_turrets.get("p1:1"), "mortier")
+
+        # Passage d'Âge -> reconstruction propre avec le nouveau château
+        ws["bases"]["p1"]["age"] = 4
+        renderer.render_webp_b64(ws, 4, farm_order, units_cfg, ages_by_level=ages)
+        self.assertIsNot(renderer._terrain_with_structures, struct_cache)
+        self.assertEqual(renderer._drawn_turrets.get("p1:1"), "mortier")
 
 
 def _terminate_proc(proc: subprocess.Popen[Any]) -> None:

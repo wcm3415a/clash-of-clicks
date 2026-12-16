@@ -5,7 +5,7 @@
     "description": "Configuration externe d'équilibrage pour les agents ClickEconomy, GameEngine, CentralDisplay et EnemyAI."
   },
   "simulation": {
-    "engine_tick_ms": 50,
+    "engine_tick_ms": 33,
     "economy_tick_ms": 1000,
     "whiteboard_fps": 15,
     "lane_length": 1000.0,

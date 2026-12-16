@@ -19,6 +19,11 @@ from typing import Any
 
 import ingescape as igs
 
+try:
+    from scene_renderer import BattlefieldRenderer
+except ImportError:  # pragma: no cover
+    BattlefieldRenderer = None  # type: ignore[misc, assignment]
+
 
 class Singleton(type):
     _instances: dict[type, Any] = {}
@@ -41,6 +46,7 @@ REF_WB_WIDTH = 1440.0
 REF_WB_HEIGHT = 820.0
 MIN_WB_WIDTH = 320
 MIN_WB_HEIGHT = 240
+MAX_INFLIGHT_FRAMES = 2
 
 STATIC_TOKENS = (
     "LANE",
@@ -56,6 +62,11 @@ STATIC_TOKENS = (
 )
 
 DECOR_TOKENS = (
+    "BG_SCENE",
+    "HUD_P1_CARD",
+    "HUD_P2_CARD",
+    "HUD_BAR",
+    "HUD_RADAR_BG",
     "SKY",
     "HORIZON",
     "GROUND",
@@ -69,6 +80,22 @@ DECOR_TOKENS = (
     "P2_GATE",
     "P2_FLAG",
 )
+
+# Cadence (rad/tick) et amplitude (px @ 820p) du cycle de marche/vol façon Age of War
+UNIT_GAIT_SPECS: dict[str, tuple[float, float]] = {
+    "gobelin": (0.65, 5.0),
+    "archer": (0.52, 4.0),
+    "chevaucheur_cochon": (0.62, 6.0),
+    "barbare": (0.48, 4.5),
+    "valkyrie": (0.50, 4.5),
+    "sorcier": (0.44, 3.5),
+    "archimage": (0.44, 3.5),
+    "chevalier": (0.42, 4.0),
+    "geant": (0.28, 3.0),
+    "pekka": (0.30, 3.0),
+    "golem": (0.24, 2.5),
+    "dragon": (0.32, 7.0),
+}
 
 # (shape_type, width, height, stroke_width, air_offset)
 UNIT_VISUAL_SPECS: dict[str, tuple[str, float, float, float, float]] = {
@@ -128,7 +155,11 @@ SPELL_COLORS: dict[str, str] = {
 class CentralDisplay(metaclass=Singleton):
     """Pilote du Whiteboard natif Ingescape (Moniteur 3) avec dirty checking à 15 FPS."""
 
-    def __init__(self, config_path: Path | str | None = None) -> None:
+    def __init__(
+        self,
+        config_path: Path | str | None = None,
+        hybrid_canvas: bool | None = None,
+    ) -> None:
         self._lock = threading.RLock()
         self._config_path: Path = (
             Path(config_path) if config_path is not None else _default_config_path()
@@ -167,11 +198,22 @@ class CentralDisplay(metaclass=Singleton):
 
         self._rpc_updates_sent: int = 0
         self._noop_ticks: int = 0
+        self._world_seq: int = 0
 
         self._sprites_b64: dict[str, bytes] = {}
         self._sprite_sizes: dict[str, tuple[int, int]] = {}
         self._load_sprites(_default_sprites_dir())
         self._use_sprites: bool = bool(self._sprites_b64)
+        self._renderer = (
+            BattlefieldRenderer(_default_sprites_dir())
+            if BattlefieldRenderer is not None
+            else None
+        )
+        renderer_ok = bool(self._renderer is not None and self._renderer.available)
+        self._hybrid_canvas: bool = (
+            renderer_ok if hybrid_canvas is None else (bool(hybrid_canvas) and renderer_ok)
+        )
+        self._frame_seq: int = 0
 
         self._title_o: str = ""
         self._background_color_o: str = ""
@@ -222,6 +264,26 @@ class CentralDisplay(metaclass=Singleton):
             return self._use_sprites
 
     @property
+    def using_illustrated_bg(self) -> bool:
+        with self._lock:
+            return self._use_sprites and ("bg_battlefield" in self._sprites_b64)
+
+    @property
+    def hybrid_canvas(self) -> bool:
+        with self._lock:
+            return self._hybrid_canvas
+
+    def set_hybrid_canvas(self, enabled: bool) -> None:
+        with self._lock:
+            renderer_ok = bool(self._renderer is not None and self._renderer.available)
+            new_val = bool(enabled) and renderer_ok
+            if new_val != self._hybrid_canvas:
+                self._hybrid_canvas = new_val
+                if self._whiteboard_connected and self._has_scene_elements():
+                    igs.service_call("Whiteboard", "clear", None, None)
+                    self.clean_ids()
+
+    @property
     def loaded_sprite_count(self) -> int:
         return len(self._sprites_b64)
 
@@ -262,6 +324,10 @@ class CentralDisplay(metaclass=Singleton):
             self._pending_summary: set[str] = set()
             self._orphaned_summary_keys: set[str] = set()
             self._last_rendered: dict[str, dict[str, Any]] = {}
+            self._active_frame_id: int | None = None
+            self._active_frame_token: str | None = None
+            self._pending_frame_tokens: list[str] = []
+            self._last_frame_sig: tuple[Any, ...] | None = None
 
     # --- Properties ---
     @property
@@ -383,6 +449,7 @@ class CentralDisplay(metaclass=Singleton):
                 + len(self._unit_ids)
                 + len(self._unit_hp_ids)
                 + len(self._summary_ids)
+                + (1 if self._active_frame_id is not None else 0)
             )
 
     @property
@@ -507,6 +574,20 @@ class CentralDisplay(metaclass=Singleton):
         with self._lock:
             if not token:
                 return
+            if token.startswith("FRAME:"):
+                if token in self._pending_frame_tokens:
+                    idx = self._pending_frame_tokens.index(token)
+                    # Retire ce token et toute frame plus ancienne encore en attente
+                    del self._pending_frame_tokens[: idx + 1]
+                    old_id = self._active_frame_id
+                    self._active_frame_id = int(element_id)
+                    self._active_frame_token = token
+                    if old_id is not None and old_id != int(element_id):
+                        igs.service_call("Whiteboard", "remove", (old_id,), None)
+                else:
+                    igs.service_call("Whiteboard", "remove", (int(element_id),), None)
+                return
+
             if token in STATIC_TOKENS:
                 if token in self._pending_static:
                     self._pending_static.discard(token)
@@ -709,6 +790,8 @@ class CentralDisplay(metaclass=Singleton):
             or self._pending_units
             or self._pending_unit_hp
             or self._pending_summary
+            or self._active_frame_id is not None
+            or bool(self._pending_frame_tokens)
         )
 
     def on_action_result(self, succeeded: bool, token: str | None = None) -> None:
@@ -781,7 +864,8 @@ class CentralDisplay(metaclass=Singleton):
                 return
             igs.error(f"[Whiteboard] ui_error: {msg}")
             low = msg.lower()
-            if any(tok in low for tok in ("image", "addimage", "base64", "png")):
+            if any(tok in low for tok in ("image", "addimage", "base64", "png", "webp")):
+                self._hybrid_canvas = False
                 self._use_sprites = False
             if self._whiteboard_connected and self._has_scene_elements():
                 igs.service_call("Whiteboard", "clear", None, None)
@@ -802,6 +886,8 @@ class CentralDisplay(metaclass=Singleton):
 
         with self._lock:
             self._world_state = data
+            if str(data.get("match_status", "")) == "running":
+                self._world_seq += 1
             for ev in data.get("events", []):
                 if isinstance(ev, dict):
                     label = str(ev.get("label", "")).strip()
@@ -1640,61 +1726,151 @@ class CentralDisplay(metaclass=Singleton):
                 self._last_bg_color = bg
                 ops_this_tick += 1
 
-            # 1. Décor structuré (ciel, horizon, sol/herbe, piste de combat et ligne médiane)
-            horizon_h = round(max(12.0, 46.0 * sy), 1)
-            sky_h = round(max(20.0, lane_y - horizon_h + 4.0 * sy), 1)
-            horizon_y = round(max(12.0, lane_y - horizon_h), 1)
-            ops_this_tick += self._ensure_decor_shape(
-                "SKY", "rectangle", 0.0, 0.0, wb_w, sky_h,
-                "#152238", "transparent", 0.0,
-            )
-            ops_this_tick += self._ensure_decor_shape(
-                "HORIZON", "rectangle", 0.0, horizon_y, wb_w, min(horizon_h, max(1.0, wb_h - horizon_y)),
-                "#233754", "transparent", 0.0,
-            )
-            ops_this_tick += self._ensure_decor_shape(
-                "GROUND", "rectangle", 0.0, lane_y, wb_w, max(1.0, wb_h - lane_y),
-                "#1E3529", "transparent", 0.0,
-            )
-
-            lane_pad = round(max(4.0, 16.0 * sx), 1)
-            lane_h = round(max(8.0, 22.0 * sy), 1)
-            lane_x = round(max(0.0, lane_left - lane_pad), 1)
-            lane_rect_w = round(min(wb_w - lane_x, lane_w + 2.0 * lane_pad), 1)
-            lane_rect_y = round(max(0.0, lane_y - max(1.5, 3.0 * sy)), 1)
-            if "LANE" not in self._static_ids and "LANE" not in self._pending_static:
-                self._pending_static.add("LANE")
-                self._add_shape(
-                    "LANE",
-                    "rectangle",
-                    lane_x,
-                    lane_rect_y,
-                    lane_rect_w,
-                    lane_h,
-                    "#4A5563",
-                    "#78909C",
-                    round(max(1.0, 2.0 * scale), 1),
-                    {},
+            if self._hybrid_canvas and self._renderer is not None and self._renderer.available:
+                ops_this_tick += self._render_hybrid_frame(
+                    wb_w, wb_h, sx, sy, scale, status, elapsed_sec, p1, p2, default_hp, gen_start
                 )
-                ops_this_tick += 1
+                if self._scene_gen != gen_start:
+                    return
+                if ops_this_tick == 0:
+                    self._noop_ticks += 1
+                return
 
-            mid_w = round(max(2.0, 4.0 * sx), 1)
-            mid_h = round(max(6.0, 16.0 * sy), 1)
-            ops_this_tick += self._ensure_decor_shape(
-                "MIDLINE", "rectangle", round(wb_w * 0.5 - mid_w * 0.5, 1), lane_y, mid_w, mid_h,
-                "#90A4AE", "transparent", 0.0,
-            )
+            # 1. Décor structuré : scène illustrée 2D "Age of War" ou repli géométrique
+            use_bg = self._use_sprites and ("bg_battlefield" in self._sprites_b64)
+            bar_pad = round(max(6.0, 12.0 * sx), 1)
+            sw_2 = round(max(1.0, 2.0 * scale), 1)
+            sw_3 = round(max(1.2, 3.0 * scale), 1)
+            hud_y = round(max(4.0, 8.0 * sy), 1)
+            hud_h = round(max(44.0, 68.0 * sy), 1)
+            hud_card_w = round(max(120.0, min(wb_w * 0.30, 340.0 * sx)), 1)
+            hud_center_w = round(max(110.0, min(wb_w * 0.28, 320.0 * sx)), 1)
+            hud_center_h = round(max(26.0, 42.0 * sy), 1)
 
-            # 2. Châteaux multi-formes, badges d'Âge & Barres de PV nettes
+            if use_bg:
+                if "BG_SCENE" not in self._decor_ids and "BG_SCENE" not in self._pending_decor:
+                    self._pending_decor.add("BG_SCENE")
+                    if self._add_image(
+                        "DECOR:BG_SCENE",
+                        "bg_battlefield",
+                        0.0,
+                        0.0,
+                        wb_w,
+                        wb_h,
+                        {"is_image": True},
+                    ):
+                        ops_this_tick += 1
+                    else:
+                        self._pending_decor.discard("BG_SCENE")
+                        use_bg = False
+
+            if use_bg:
+                ops_this_tick += self._ensure_decor_shape(
+                    "HUD_P1_CARD",
+                    "rectangle",
+                    bar_pad,
+                    hud_y,
+                    hud_card_w,
+                    hud_h,
+                    "#0E1726",
+                    "#42A5F5",
+                    sw_2,
+                )
+                ops_this_tick += self._ensure_decor_shape(
+                    "HUD_P2_CARD",
+                    "rectangle",
+                    round(wb_w - bar_pad - hud_card_w, 1),
+                    hud_y,
+                    hud_card_w,
+                    hud_h,
+                    "#0E1726",
+                    "#EF5350",
+                    sw_2,
+                )
+                ops_this_tick += self._ensure_decor_shape(
+                    "HUD_BAR",
+                    "rectangle",
+                    round((wb_w - hud_center_w) * 0.5, 1),
+                    hud_y,
+                    hud_center_w,
+                    hud_center_h,
+                    "#0E1726",
+                    "#FFD54F",
+                    sw_2,
+                )
+                mid_w = round(max(2.0, 4.0 * sx), 1)
+                mid_h = round(max(6.0, 14.0 * sy), 1)
+                if "LANE" not in self._static_ids and "LANE" not in self._pending_static:
+                    self._pending_static.add("LANE")
+                    self._add_shape(
+                        "LANE",
+                        "rectangle",
+                        round(wb_w * 0.5 - mid_w * 0.5, 1),
+                        round(max(0.0, lane_y - 2.0 * sy), 1),
+                        mid_w,
+                        mid_h,
+                        "#FFD54F",
+                        "transparent",
+                        0.0,
+                        {},
+                    )
+                    ops_this_tick += 1
+            else:
+                horizon_h = round(max(12.0, 46.0 * sy), 1)
+                sky_h = round(max(20.0, lane_y - horizon_h + 4.0 * sy), 1)
+                horizon_y = round(max(12.0, lane_y - horizon_h), 1)
+                ops_this_tick += self._ensure_decor_shape(
+                    "SKY", "rectangle", 0.0, 0.0, wb_w, sky_h,
+                    "#152238", "transparent", 0.0,
+                )
+                ops_this_tick += self._ensure_decor_shape(
+                    "HORIZON", "rectangle", 0.0, horizon_y, wb_w, min(horizon_h, max(1.0, wb_h - horizon_y)),
+                    "#233754", "transparent", 0.0,
+                )
+                ops_this_tick += self._ensure_decor_shape(
+                    "GROUND", "rectangle", 0.0, lane_y, wb_w, max(1.0, wb_h - lane_y),
+                    "#1E3529", "transparent", 0.0,
+                )
+
+                lane_pad = round(max(4.0, 16.0 * sx), 1)
+                lane_h = round(max(8.0, 22.0 * sy), 1)
+                lane_x = round(max(0.0, lane_left - lane_pad), 1)
+                lane_rect_w = round(min(wb_w - lane_x, lane_w + 2.0 * lane_pad), 1)
+                lane_rect_y = round(max(0.0, lane_y - max(1.5, 3.0 * sy)), 1)
+                if "LANE" not in self._static_ids and "LANE" not in self._pending_static:
+                    self._pending_static.add("LANE")
+                    self._add_shape(
+                        "LANE",
+                        "rectangle",
+                        lane_x,
+                        lane_rect_y,
+                        lane_rect_w,
+                        lane_h,
+                        "#4A5563",
+                        "#78909C",
+                        round(max(1.0, 2.0 * scale), 1),
+                        {},
+                    )
+                    ops_this_tick += 1
+
+                mid_w = round(max(2.0, 4.0 * sx), 1)
+                mid_h = round(max(6.0, 16.0 * sy), 1)
+                ops_this_tick += self._ensure_decor_shape(
+                    "MIDLINE", "rectangle", round(wb_w * 0.5 - mid_w * 0.5, 1), lane_y, mid_w, mid_h,
+                    "#90A4AE", "transparent", 0.0,
+                )
+
+            # 2. Châteaux, badges d'Âge & Barres de PV nettes
             base_w = round(max(28.0, wb_w * 0.075), 1)
             base_h = round(max(44.0, wb_h * 0.22), 1)
             tower_w = round(base_w * 0.34, 1)
             tower_h = round(base_h * 1.12, 1)
-            bar_w = round(max(70.0, min(wb_w * 0.22, wb_w * 0.18)), 1)
-            bar_h = round(max(10.0, 20.0 * scale), 1)
-            bar_pad = round(max(6.0, 12.0 * sx), 1)
-            sw_2 = round(max(1.0, 2.0 * scale), 1)
-            sw_3 = round(max(1.2, 3.0 * scale), 1)
+            bar_w = (
+                round(max(70.0, hud_card_w - 24.0 * sx), 1)
+                if use_bg
+                else round(max(70.0, min(wb_w * 0.22, wb_w * 0.18)), 1)
+            )
+            bar_h = round(max(10.0, (16.0 if use_bg else 20.0) * scale), 1)
 
             p1_age = int(p1.get("age", 1))
             p2_age = int(p2.get("age", 1))
@@ -1717,64 +1893,77 @@ class CentralDisplay(metaclass=Singleton):
                 age_lvl = int(bdata.get("age", 1))
                 age_name = str(age_cfg.get("name", f"Âge {age_lvl}"))
 
-                # Tours latérales & porte/bannière (créées avant le sprite HDV pour rester en arrière-plan)
-                tl_x = round(max(2.0, min(wb_w - tower_w - 2.0, bx - tower_w * 0.45)), 1)
-                tr_x = round(max(2.0, min(wb_w - tower_w - 2.0, bx + base_w - tower_w * 0.55)), 1)
-                ops_this_tick += self._ensure_decor_shape(
-                    f"{p_tag}_TOWER_L", "rectangle", tl_x, tower_y, tower_w, tower_h,
-                    bfill, bstroke, sw_2, track_fill=True,
-                )
-                ops_this_tick += self._ensure_decor_shape(
-                    f"{p_tag}_TOWER_R", "rectangle", tr_x, tower_y, tower_w, tower_h,
-                    bfill, bstroke, sw_2, track_fill=True,
-                )
+                if not use_bg:
+                    # Tours latérales & porte/bannière uniquement en mode repli géométrique
+                    tl_x = round(max(2.0, min(wb_w - tower_w - 2.0, bx - tower_w * 0.45)), 1)
+                    tr_x = round(max(2.0, min(wb_w - tower_w - 2.0, bx + base_w - tower_w * 0.55)), 1)
+                    ops_this_tick += self._ensure_decor_shape(
+                        f"{p_tag}_TOWER_L", "rectangle", tl_x, tower_y, tower_w, tower_h,
+                        bfill, bstroke, sw_2, track_fill=True,
+                    )
+                    ops_this_tick += self._ensure_decor_shape(
+                        f"{p_tag}_TOWER_R", "rectangle", tr_x, tower_y, tower_w, tower_h,
+                        bfill, bstroke, sw_2, track_fill=True,
+                    )
 
-                gate_w = round(base_w * 0.36, 1)
-                gate_h = round(base_h * 0.34, 1)
-                ops_this_tick += self._ensure_decor_shape(
-                    f"{p_tag}_GATE",
-                    "ellipse",
-                    round(bx + (base_w - gate_w) * 0.5, 1),
-                    round(max(2.0, lane_y - gate_h + 2.0 * sy), 1),
-                    gate_w,
-                    gate_h,
-                    "#1B2432",
-                    "#CFD8DC",
-                    sw_2,
-                )
+                    gate_w = round(base_w * 0.36, 1)
+                    gate_h = round(base_h * 0.34, 1)
+                    ops_this_tick += self._ensure_decor_shape(
+                        f"{p_tag}_GATE",
+                        "ellipse",
+                        round(bx + (base_w - gate_w) * 0.5, 1),
+                        round(max(2.0, lane_y - gate_h + 2.0 * sy), 1),
+                        gate_w,
+                        gate_h,
+                        "#1B2432",
+                        "#CFD8DC",
+                        sw_2,
+                    )
 
-                badge_w = round(min(base_w, base_w * (0.48 + 0.13 * age_lvl)), 1)
-                badge_h = round(max(5.0, 12.0 * scale), 1)
-                badge_x = round(max(2.0, min(wb_w - badge_w - 2.0, bx + (base_w - badge_w) / 2.0)), 1)
-                badge_y = round(max(2.0, by - 14.0 * sy), 1)
+                if use_bg:
+                    badge_h = round(max(5.0, 8.0 * scale), 1)
+                    badge_w = round(min(bar_w, bar_w * (0.35 + 0.16 * age_lvl)), 1)
+                    badge_x = round(
+                        (bar_pad + 12.0 * sx)
+                        if pid == 1
+                        else (wb_w - bar_pad - hud_card_w + 12.0 * sx),
+                        1,
+                    )
+                    badge_y = round(hud_y + hud_h - badge_h - 4.0 * sy, 1)
+                else:
+                    badge_w = round(min(base_w, base_w * (0.48 + 0.13 * age_lvl)), 1)
+                    badge_h = round(max(5.0, 12.0 * scale), 1)
+                    badge_x = round(max(2.0, min(wb_w - badge_w - 2.0, bx + (base_w - badge_w) / 2.0)), 1)
+                    badge_y = round(max(2.0, by - 14.0 * sy), 1)
 
-                flag_w = round(max(10.0, 22.0 * scale), 1)
-                flag_h = round(max(6.0, 12.0 * scale), 1)
-                flag_x = round(max(2.0, min(wb_w - flag_w - 2.0, bx + base_w * 0.5 - flag_w * 0.5)), 1)
-                flag_y = round(max(2.0, badge_y - 16.0 * sy), 1)
-                ops_this_tick += self._ensure_decor_shape(
-                    f"{p_tag}_FLAG",
-                    "rectangle",
-                    flag_x,
-                    flag_y,
-                    flag_w,
-                    flag_h,
-                    bstroke,
-                    "#FFD54F",
-                    round(max(1.0, 1.5 * scale), 1),
-                )
+                    flag_w = round(max(10.0, 22.0 * scale), 1)
+                    flag_h = round(max(6.0, 12.0 * scale), 1)
+                    flag_x = round(max(2.0, min(wb_w - flag_w - 2.0, bx + base_w * 0.5 - flag_w * 0.5)), 1)
+                    flag_y = round(max(2.0, badge_y - 16.0 * sy), 1)
+                    ops_this_tick += self._ensure_decor_shape(
+                        f"{p_tag}_FLAG",
+                        "rectangle",
+                        flag_x,
+                        flag_y,
+                        flag_w,
+                        flag_h,
+                        bstroke,
+                        "#FFD54F",
+                        round(max(1.0, 1.5 * scale), 1),
+                    )
 
                 # Donjon central (BASE_P1 / BASE_P2 : sprite 2.5D addImage agrandi au ratio exact ou repli géométrique)
                 hdv_sprite = f"hdv_age_{max(1, min(4, age_lvl))}_p{pid}"
-                hdv_img_w, hdv_img_h = self._sprite_aspect_size(hdv_sprite, round(base_h * 1.48, 1))
-                max_hdv_w = round(wb_w * 0.16, 1)
+                hdv_target_h = round(base_h * (1.65 if use_bg else 1.48), 1)
+                hdv_img_w, hdv_img_h = self._sprite_aspect_size(hdv_sprite, hdv_target_h)
+                max_hdv_w = round(wb_w * (0.175 if use_bg else 0.16), 1)
                 if hdv_img_w > max_hdv_w and hdv_img_w > 0:
                     fit = max_hdv_w / hdv_img_w
                     hdv_img_w = round(hdv_img_w * fit, 1)
                     hdv_img_h = round(hdv_img_h * fit, 1)
                 hdv_img_x, hdv_img_y, hdv_img_w, hdv_img_h = self._clamp_box(
                     bx + base_w * 0.5 - hdv_img_w * 0.5,
-                    lane_y + 6.0 * sy - hdv_img_h,
+                    lane_y + (14.0 if use_bg else 6.0) * sy - hdv_img_h,
                     hdv_img_w,
                     hdv_img_h,
                     wb_w,
@@ -1899,8 +2088,15 @@ class CentralDisplay(metaclass=Singleton):
                 for s_idx, t_id in enumerate(slot_list):
                     if t_id:
                         t_key = f"{pkey}:{s_idx}"
-                        tx = round(bx - 12.0 * scale + s_idx * t_step, 1)
-                        ty = round(max(2.0, hdv_img_y + 14.0 * sy), 1)
+                        if use_bg:
+                            if pid == 1:
+                                tx = round(bx + base_w * 0.25 + s_idx * t_step, 1)
+                            else:
+                                tx = round(bx + base_w * 0.55 - s_idx * t_step, 1)
+                            ty = round(max(hud_y + hud_h + 6.0, hdv_img_y + hdv_img_h * 0.34), 1)
+                        else:
+                            tx = round(bx - 12.0 * scale + s_idx * t_step, 1)
+                            ty = round(max(2.0, hdv_img_y + 14.0 * sy), 1)
                         active_turrets[t_key] = (str(t_id), tx, ty)
 
                 # Collecte des bâtiments de ressources actifs pour ce joueur
@@ -1918,10 +2114,20 @@ class CentralDisplay(metaclass=Singleton):
                             slot_i,
                         )
 
-                bar_x = bar_pad if pid == 1 else round(max(bar_pad, wb_w - bar_pad - bar_w), 1)
-                hp_txt_gap = round(max(14.0, 26.0 * sy), 1)
-                bar_y = round(max(hp_txt_gap + 4.0, hdv_img_y - 34.0 * sy), 1)
-                hp_txt_y = round(max(2.0, bar_y - hp_txt_gap), 1)
+                if use_bg:
+                    bar_x = round(
+                        (bar_pad + 12.0 * sx)
+                        if pid == 1
+                        else (wb_w - bar_pad - hud_card_w + 12.0 * sx),
+                        1,
+                    )
+                    hp_txt_y = round(hud_y + 4.0 * sy, 1)
+                    bar_y = round(hud_y + 26.0 * sy, 1)
+                else:
+                    bar_x = bar_pad if pid == 1 else round(max(bar_pad, wb_w - bar_pad - bar_w), 1)
+                    hp_txt_gap = round(max(14.0, 26.0 * sy), 1)
+                    bar_y = round(max(hp_txt_gap + 4.0, hdv_img_y - 34.0 * sy), 1)
+                    hp_txt_y = round(max(2.0, bar_y - hp_txt_gap), 1)
                 if hp_bg_tok not in self._static_ids and hp_bg_tok not in self._pending_static:
                     self._pending_static.add(hp_bg_tok)
                     self._add_shape(
@@ -2145,7 +2351,7 @@ class CentralDisplay(metaclass=Singleton):
                 if f_key not in active_farms:
                     self._orphaned_farm_keys.add(f_key)
 
-            ground_top = round(lane_y + max(6.0, 16.0 * sy), 1)
+            ground_top = round(lane_y + max(6.0, (24.0 if use_bg else 16.0) * sy), 1)
             bottom_pad = round(max(10.0, 16.0 * sy), 1)
             row_gap = round(max(6.0, 14.0 * sy), 1)
             avail_h = max(32.0, wb_h - ground_top - bottom_pad)
@@ -2338,11 +2544,13 @@ class CentralDisplay(metaclass=Singleton):
             banner_txt, banner_col = self._banner_for_status(status, elapsed_sec, paused=paused)
             if "BANNER" not in self._static_ids and "BANNER" not in self._pending_static:
                 self._pending_static.add("BANNER")
+                banner_x = round(wb_w * 0.5 - min(wb_w * 0.11, 118.0 * sx), 1) if use_bg else round(wb_w * 0.46, 1)
+                banner_y = round(hud_y + max(5.0, 9.0 * sy), 1) if use_bg else round(max(4.0, wb_h * 0.03), 1)
                 self._add_text(
                     "BANNER",
                     banner_txt,
-                    round(wb_w * 0.46, 1),
-                    round(max(4.0, wb_h * 0.03), 1),
+                    banner_x,
+                    banner_y,
                     banner_col,
                     {"text": banner_txt, "color": banner_col},
                 )
@@ -2431,11 +2639,29 @@ class CentralDisplay(metaclass=Singleton):
                 stroke_w = round(max(1.0, raw_sw * scale), 1)
                 vertical_offset = (raw_air_off * sy) if is_air else (4.0 * sy)
                 lunge_dx = melee_lunge_by_uid.get(uid, 0.0)
+                uid_hash = sum((idx + 1) * ord(ch) for idx, ch in enumerate(uid))
+                depth_y = ((uid_hash % 17) - 8) * (0.9 * sy) if use_bg else 0.0
+                gait_dy = 0.0
+                if status == "running":
+                    if u_state == "moving":
+                        freq, amp = UNIT_GAIT_SPECS.get(u_type, (0.45, 4.0))
+                        phase = (
+                            (self._world_seq * freq + (uid_hash % 13) * 0.45)
+                            if is_air
+                            else (x_norm * 140.0 + (uid_hash % 13) * 0.45)
+                        )
+                        gait_dy = (
+                            (math.sin(phase) * amp * sy)
+                            if is_air
+                            else (-abs(math.sin(phase)) * amp * sy)
+                        )
+                    elif u_state == "attacking":
+                        gait_dy = -abs(lunge_dx) * 0.35
 
                 center_x = lane_left + x_norm * lane_w + lunge_dx
                 ux = round(max(2.0, min(wb_w - unit_w - 2.0, center_x - unit_w / 2.0)), 1)
                 uy = round(
-                    max(unit_top_pad, min(max(unit_top_pad, wb_h - unit_h - 2.0), lane_y - unit_h - vertical_offset)),
+                    max(unit_top_pad, min(max(unit_top_pad, wb_h - unit_h - 2.0), lane_y - unit_h - vertical_offset + depth_y + gait_dy)),
                     1,
                 )
                 fill = str(cfg.get("shape_color", "#FFB300"))
@@ -2451,7 +2677,7 @@ class CentralDisplay(metaclass=Singleton):
                 img_w, img_h = self._sprite_aspect_size(unit_sprite, target_sprite_h)
                 img_x = round(max(2.0, min(wb_w - img_w - 2.0, center_x - img_w * 0.5)), 1)
                 img_y = round(
-                    max(unit_top_pad, min(max(unit_top_pad, wb_h - img_h - 2.0), lane_y - vertical_offset + 6.0 * sy - img_h)),
+                    max(unit_top_pad, min(max(unit_top_pad, wb_h - img_h - 2.0), lane_y - vertical_offset + 6.0 * sy + depth_y + gait_dy - img_h)),
                     1,
                 )
 
@@ -2621,90 +2847,469 @@ class CentralDisplay(metaclass=Singleton):
                     return
 
             # 5. Panneau statistiques de fin de partie (SUMMARY:*)
-            if status in ("p1_win", "p2_win"):
-                stats = self._world_state.get("match_stats", {})
-                if not isinstance(stats, dict):
-                    stats = {}
-                s_elapsed = int(stats.get("elapsed_sec", elapsed_sec))
-                mins, secs = s_elapsed // 60, s_elapsed % 60
-                p1_st = stats.get("p1", {}) if isinstance(stats.get("p1"), dict) else {}
-                p2_st = stats.get("p2", {}) if isinstance(stats.get("p2"), dict) else {}
-
-                p1_age_r = int(p1_st.get("age_reached", p1_age))
-                p2_age_r = int(p2_st.get("age_reached", p2_age))
-                p1_age_n = str(
-                    self._ages_by_level.get(p1_age_r, {}).get("name", f"Âge {p1_age_r}")
-                )
-                p2_age_n = str(
-                    self._ages_by_level.get(p2_age_r, {}).get("name", f"Âge {p2_age_r}")
-                )
-                p1_clicks = int(p1_st.get("clicks", 0))
-                p2_clicks = int(p2_st.get("clicks", 0))
-                p1_troops = int(p1_st.get("troops_deployed", 0))
-                p2_troops = int(p2_st.get("troops_deployed", 0))
-
-                winner_num = 1 if status == "p1_win" else 2
-                sum_title = (
-                    f"FIN DE MATCH — VICTOIRE J{winner_num} | Durée {mins:02d}:{secs:02d}"
-                )
-                sum_p1 = (
-                    f"J1 : {p1_clicks} clics | {p1_troops} troupes | Âge {p1_age_r} ({p1_age_n})"
-                )
-                sum_p2 = (
-                    f"J2 : {p2_clicks} clics | {p2_troops} troupes | Âge {p2_age_r} ({p2_age_n})"
-                )
-
-                if not self._victory_stats_announced:
-                    self.chat_message_o = f"{sum_title} — {sum_p1} — {sum_p2}"
-                    self._victory_stats_announced = True
-                    ops_this_tick += 1
-
-                box_w = round(min(wb_w * 0.86, max(240.0, 760.0 * sx)), 1)
-                box_h = round(max(72.0, min(wb_h * 0.30, 112.0 * sy)), 1)
-                box_x = round(max(4.0, (wb_w - box_w) / 2.0), 1)
-                box_y = round(max(4.0, min(wb_h - box_h - 4.0, wb_h * 0.16)), 1)
-                txt_x = round(box_x + max(8.0, 20.0 * sx), 1)
-
-                summary_items = [
-                    ("BG", "shape", box_x, box_y, box_w, box_h, "#141A26", "#FFD54F", {}),
-                    ("TITLE", "text", txt_x, round(box_y + box_h * 0.10, 1), 0.0, 0.0, "#FFD54F", sum_title, {"text": sum_title}),
-                    ("P1", "text", txt_x, round(box_y + box_h * 0.40, 1), 0.0, 0.0, "#42A5F5", sum_p1, {"text": sum_p1}),
-                    ("P2", "text", txt_x, round(box_y + box_h * 0.68, 1), 0.0, 0.0, "#EF5350", sum_p2, {"text": sum_p2}),
-                ]
-                for s_key, kind, s_x, s_y, sw, sh, col, extra, init_st in summary_items:
-                    tok = f"SUMMARY:{s_key}"
-                    if s_key not in self._summary_ids and s_key not in self._pending_summary:
-                        self._pending_summary.add(s_key)
-                        if kind == "shape":
-                            self._add_shape(
-                                tok, "rectangle", s_x, s_y, sw, sh, col, str(extra), sw_2, init_st
-                            )
-                        else:
-                            self._add_text(tok, str(extra), s_x, s_y, col, init_st)
-                        ops_this_tick += 1
-                    elif s_key in self._summary_ids and kind == "text":
-                        eid = self._summary_ids[s_key]
-                        prev = self._last_rendered.setdefault(tok, {})
-                        if prev.get("text") != str(extra):
-                            igs.service_call(
-                                "Whiteboard",
-                                "setStringProperty",
-                                (eid, "text", str(extra)),
-                                None,
-                            )
-                            prev["text"] = str(extra)
-                            self._rpc_updates_sent += 1
-                            ops_this_tick += 1
-            else:
-                self._victory_stats_announced = False
-                for s_key in list(self._summary_ids.keys()):
-                    eid = self._summary_ids.pop(s_key)
-                    self._last_rendered.pop(f"SUMMARY:{s_key}", None)
-                    igs.service_call("Whiteboard", "remove", (eid,), None)
-                    self._rpc_updates_sent += 1
-                    ops_this_tick += 1
-                for s_key in list(self._pending_summary):
-                    self._orphaned_summary_keys.add(s_key)
+            ops_this_tick += self._sync_summary_overlay(
+                wb_w, wb_h, sx, sy, sw_2, status, elapsed_sec, p1_age, p2_age
+            )
 
             if ops_this_tick == 0:
                 self._noop_ticks += 1
+
+    def _sync_summary_overlay(
+        self,
+        wb_w: float,
+        wb_h: float,
+        sx: float,
+        sy: float,
+        sw_2: float,
+        status: str,
+        elapsed_sec: int,
+        p1_age: int,
+        p2_age: int,
+        top_offset: float = 0.0,
+    ) -> int:
+        ops = 0
+        if status in ("p1_win", "p2_win"):
+            stats = self._world_state.get("match_stats", {})
+            if not isinstance(stats, dict):
+                stats = {}
+            s_elapsed = int(stats.get("elapsed_sec", elapsed_sec))
+            mins, secs = s_elapsed // 60, s_elapsed % 60
+            p1_st = stats.get("p1", {}) if isinstance(stats.get("p1"), dict) else {}
+            p2_st = stats.get("p2", {}) if isinstance(stats.get("p2"), dict) else {}
+
+            p1_age_r = int(p1_st.get("age_reached", p1_age))
+            p2_age_r = int(p2_st.get("age_reached", p2_age))
+            p1_age_n = str(self._ages_by_level.get(p1_age_r, {}).get("name", f"Âge {p1_age_r}"))
+            p2_age_n = str(self._ages_by_level.get(p2_age_r, {}).get("name", f"Âge {p2_age_r}"))
+            p1_clicks = int(p1_st.get("clicks", 0))
+            p2_clicks = int(p2_st.get("clicks", 0))
+            p1_troops = int(p1_st.get("troops_deployed", 0))
+            p2_troops = int(p2_st.get("troops_deployed", 0))
+
+            winner_num = 1 if status == "p1_win" else 2
+            sum_title = f"FIN DE MATCH — VICTOIRE J{winner_num} | Durée {mins:02d}:{secs:02d}"
+            sum_p1 = f"J1 : {p1_clicks} clics | {p1_troops} troupes | Âge {p1_age_r} ({p1_age_n})"
+            sum_p2 = f"J2 : {p2_clicks} clics | {p2_troops} troupes | Âge {p2_age_r} ({p2_age_n})"
+
+            if not self._victory_stats_announced:
+                self.chat_message_o = f"{sum_title} — {sum_p1} — {sum_p2}"
+                self._victory_stats_announced = True
+                ops += 1
+
+            box_w = round(min(wb_w * 0.86, max(240.0, 760.0 * sx)), 1)
+            box_h = round(max(72.0, min(wb_h * 0.30, 112.0 * sy)), 1)
+            box_x = round(max(4.0, (wb_w - box_w) / 2.0), 1)
+            box_y = round(max(top_offset + 8.0, min(wb_h - box_h - 4.0, wb_h * 0.18)), 1)
+            txt_x = round(box_x + max(8.0, 20.0 * sx), 1)
+
+            summary_items = [
+                ("BG", "shape", box_x, box_y, box_w, box_h, "#141A26", "#FFD54F", {}),
+                ("TITLE", "text", txt_x, round(box_y + box_h * 0.10, 1), 0.0, 0.0, "#FFD54F", sum_title, {"text": sum_title}),
+                ("P1", "text", txt_x, round(box_y + box_h * 0.40, 1), 0.0, 0.0, "#42A5F5", sum_p1, {"text": sum_p1}),
+                ("P2", "text", txt_x, round(box_y + box_h * 0.68, 1), 0.0, 0.0, "#EF5350", sum_p2, {"text": sum_p2}),
+            ]
+            for s_key, kind, s_x, s_y, sw, sh, col, extra, init_st in summary_items:
+                tok = f"SUMMARY:{s_key}"
+                if s_key not in self._summary_ids and s_key not in self._pending_summary:
+                    self._pending_summary.add(s_key)
+                    if kind == "shape":
+                        self._add_shape(tok, "rectangle", s_x, s_y, sw, sh, col, str(extra), sw_2, init_st)
+                    else:
+                        self._add_text(tok, str(extra), s_x, s_y, col, init_st)
+                    ops += 1
+                elif s_key in self._summary_ids and kind == "text":
+                    eid = self._summary_ids[s_key]
+                    prev = self._last_rendered.setdefault(tok, {})
+                    if prev.get("text") != str(extra):
+                        igs.service_call("Whiteboard", "setStringProperty", (eid, "text", str(extra)), None)
+                        prev["text"] = str(extra)
+                        self._rpc_updates_sent += 1
+                        ops += 1
+        else:
+            self._victory_stats_announced = False
+            for s_key in list(self._summary_ids.keys()):
+                eid = self._summary_ids.pop(s_key)
+                self._last_rendered.pop(f"SUMMARY:{s_key}", None)
+                igs.service_call("Whiteboard", "remove", (eid,), None)
+                self._rpc_updates_sent += 1
+                ops += 1
+            for s_key in list(self._pending_summary):
+                self._orphaned_summary_keys.add(s_key)
+        return ops
+
+    def _hybrid_frame_signature(
+        self,
+        wb_w: float,
+        wb_h: float,
+        status: str,
+        elapsed_sec: int,
+        paused: bool,
+        p1: dict[str, Any],
+        p2: dict[str, Any],
+        alive_by_uid: dict[str, dict[str, Any]],
+    ) -> tuple[Any, ...]:
+        units_sig = tuple(
+            (
+                uid,
+                round(float(u.get("x", 0.0)), 4),
+                int(u.get("hp", 0)),
+                str(u.get("state", "")),
+            )
+            for uid, u in sorted(alive_by_uid.items())
+        )
+        attacks_sig = tuple(
+            (
+                str(a.get("id", "")),
+                round(float(a.get("progress", 0.0)), 3),
+            )
+            for a in self._world_state.get("attacks", [])
+            if isinstance(a, dict)
+        )
+        spells_sig = tuple(
+            (
+                str(sp.get("id", "")),
+                int(sp.get("owner", 1)),
+                round(float(sp.get("progress", 0.0)), 3),
+            )
+            for sp in self._world_state.get("active_spells", [])
+            if isinstance(sp, dict)
+        )
+        p1_b = p1.get("buildings", {}) if isinstance(p1.get("buildings"), dict) else {}
+        p2_b = p2.get("buildings", {}) if isinstance(p2.get("buildings"), dict) else {}
+        return (
+            int(wb_w),
+            int(wb_h),
+            self._world_seq,
+            status,
+            int(elapsed_sec),
+            bool(paused),
+            int(p1.get("hp", 0)),
+            int(p1.get("age", 1)),
+            tuple(p1.get("turret_slots") or p1.get("turrets") or []),
+            tuple(sorted((str(k), int(v or 0)) for k, v in p1_b.items())),
+            int(p2.get("hp", 0)),
+            int(p2.get("age", 1)),
+            tuple(p2.get("turret_slots") or p2.get("turrets") or []),
+            tuple(sorted((str(k), int(v or 0)) for k, v in p2_b.items())),
+            units_sig,
+            attacks_sig,
+            spells_sig,
+        )
+
+    def _render_hybrid_frame(
+        self,
+        wb_w: float,
+        wb_h: float,
+        sx: float,
+        sy: float,
+        scale: float,
+        status: str,
+        elapsed_sec: int,
+        p1: dict[str, Any],
+        p2: dict[str, Any],
+        default_hp: int,
+        gen_start: int,
+    ) -> int:
+        assert self._renderer is not None
+        ops = 0
+        bar_pad = round(max(6.0, 12.0 * sx), 1)
+        sw_2 = round(max(1.0, 2.0 * scale), 1)
+        hud_y = round(max(4.0, 5.0 * sy), 1)
+        hud_h = round(max(42.0, 54.0 * sy), 1)
+        summary_top = round(hud_y + hud_h + max(4.0, 6.0 * sy), 1)
+
+        hud_card_w = round(max(130.0, min(wb_w * 0.28, 340.0 * sx)), 1)
+        hud_center_w = round(max(120.0, min(wb_w * 0.34, 420.0 * sx)), 1)
+        center_x = round((wb_w - hud_center_w) * 0.5, 1)
+        banner_h = round(hud_h * 0.64, 1)
+        radar_y = round(hud_y + banner_h + 2.0 * sy, 1)
+        radar_h = round(max(10.0, hud_h - banner_h - 2.0 * sy), 1)
+
+        # 1. Cartouches HUD haut + Mini-radar tactique natif Whiteboard
+        ops += self._ensure_decor_shape(
+            "HUD_P1_CARD", "rectangle", bar_pad, hud_y, hud_card_w, hud_h, "#0E1726", "#42A5F5", sw_2
+        )
+        ops += self._ensure_decor_shape(
+            "HUD_P2_CARD", "rectangle", round(wb_w - bar_pad - hud_card_w, 1), hud_y, hud_card_w, hud_h, "#0E1726", "#EF5350", sw_2
+        )
+        ops += self._ensure_decor_shape(
+            "HUD_BAR", "rectangle", center_x, hud_y, hud_center_w, banner_h, "#0E1726", "#FFD54F", sw_2
+        )
+        ops += self._ensure_decor_shape(
+            "HUD_RADAR_BG", "rectangle", center_x, radar_y, hud_center_w, radar_h, "#0B111C", "#3B4D6B", round(max(1.0, 1.5 * scale), 1)
+        )
+
+        radar_base_w = round(max(6.0, 8.0 * sx), 1)
+        radar_base_h = round(max(6.0, radar_h - 3.0 * sy), 1)
+        radar_lane_x = round(center_x + radar_base_w + 8.0 * sx, 1)
+        radar_lane_w = round(max(24.0, hud_center_w - 2.0 * (radar_base_w + 8.0 * sx)), 1)
+        radar_mid_y = round(radar_y + radar_h * 0.55, 1)
+
+        if "LANE" not in self._static_ids and "LANE" not in self._pending_static:
+            self._pending_static.add("LANE")
+            self._add_shape("LANE", "rectangle", radar_lane_x, radar_mid_y, radar_lane_w, round(max(2.0, 3.0 * sy), 1), "#4A5563", "transparent", 0.0, {})
+            ops += 1
+
+        p1_age = int(p1.get("age", 1))
+        p2_age = int(p2.get("age", 1))
+        bar_w = round(max(70.0, hud_card_w - 24.0 * sx), 1)
+        bar_h = round(max(10.0, 15.0 * scale), 1)
+        active_turrets: dict[str, tuple[str, float, float]] = {}
+
+        for pkey, base_tok, hp_bg_tok, hp_fill_tok, hp_txt_tok, pid, bdata, bstroke, card_x, rbx in (
+            ("p1", "BASE_P1", "HP_BG_P1", "HP_FILL_P1", "HP_TXT_P1", 1, p1, "#42A5F5", bar_pad, round(center_x + 4.0 * sx, 1)),
+            ("p2", "BASE_P2", "HP_BG_P2", "HP_FILL_P2", "HP_TXT_P2", 2, p2, "#EF5350", round(wb_w - bar_pad - hud_card_w, 1), round(center_x + hud_center_w - 4.0 * sx - radar_base_w, 1)),
+        ):
+            age_lvl = int(bdata.get("age", 1))
+            bfill = str(self._ages_by_level.get(age_lvl, {}).get("theme_color", "#8D6E63"))
+            if base_tok not in self._static_ids and base_tok not in self._pending_static:
+                self._pending_static.add(base_tok)
+                self._add_shape(base_tok, "rectangle", rbx, round(radar_y + 3.0 * sy, 1), radar_base_w, radar_base_h, bfill, bstroke, round(max(1.0, 1.5 * scale), 1), {"fill": bfill})
+                ops += 1
+            elif base_tok in self._static_ids:
+                prev = self._last_rendered.setdefault(base_tok, {})
+                if prev.get("fill") != bfill:
+                    igs.service_call("Whiteboard", "setStringProperty", (self._static_ids[base_tok], "fill", bfill), None)
+                    prev["fill"] = bfill
+                    self._rpc_updates_sent += 1
+                    ops += 1
+
+            badge_h = round(max(4.0, 6.0 * scale), 1)
+            badge_w = round(min(bar_w, bar_w * (0.35 + 0.16 * age_lvl)), 1)
+            badge_x = round(card_x + 12.0 * sx, 1)
+            badge_y = round(hud_y + hud_h - badge_h - 3.0 * sy, 1)
+            badge_tok = f"AGE_BADGE:{pkey}"
+            if pkey not in self._age_badge_ids and pkey not in self._pending_age_badges:
+                self._pending_age_badges.add(pkey)
+                self._add_shape(badge_tok, "rectangle", badge_x, badge_y, badge_w, badge_h, bfill, "#FFD54F", round(max(1.0, 1.2 * scale), 1), {"fill": bfill, "width": badge_w})
+                ops += 1
+            elif pkey in self._age_badge_ids:
+                eid = self._age_badge_ids[pkey]
+                prev = self._last_rendered.setdefault(badge_tok, {})
+                if prev.get("fill") != bfill:
+                    igs.service_call("Whiteboard", "setStringProperty", (eid, "fill", bfill), None)
+                    prev["fill"] = bfill
+                    self._rpc_updates_sent += 1
+                    ops += 1
+                if prev.get("width") != badge_w:
+                    igs.service_call("Whiteboard", "setDoubleProperty", (eid, "width", float(badge_w)), None)
+                    prev["width"] = badge_w
+                    self._rpc_updates_sent += 1
+                    ops += 1
+
+            raw_slots = bdata.get("turret_slots")
+            slot_list = list(raw_slots) if isinstance(raw_slots, list) else list(bdata.get("turrets", []))
+            for s_idx, t_id in enumerate(slot_list):
+                if t_id:
+                    tx = round(radar_lane_x + (s_idx * 8.0 * sx if pid == 1 else radar_lane_w - s_idx * 8.0 * sx - 5.0 * sx), 1)
+                    active_turrets[f"{pkey}:{s_idx}"] = (str(t_id), tx, round(radar_y + 3.0 * sy, 1))
+
+            bar_x = round(card_x + 12.0 * sx, 1)
+            hp_txt_y = round(hud_y + 3.0 * sy, 1)
+            bar_y = round(hud_y + 22.0 * sy, 1)
+            if hp_bg_tok not in self._static_ids and hp_bg_tok not in self._pending_static:
+                self._pending_static.add(hp_bg_tok)
+                self._add_shape(hp_bg_tok, "rectangle", bar_x, bar_y, bar_w, bar_h, "#17202B", "#90A4AE", round(max(1.0, 1.5 * scale), 1), {})
+                ops += 1
+
+            hp_val = max(0, int(bdata.get("hp", 0)))
+            max_hp = max(1, int(bdata.get("max_hp", default_hp)))
+            ratio = max(0.0, min(1.0, hp_val / max_hp))
+            cur_bar_w = round(max(1.0, (bar_w - 4.0) * ratio), 1)
+            cur_bar_col = self._hp_bar_color(ratio)
+            if hp_fill_tok not in self._static_ids and hp_fill_tok not in self._pending_static:
+                self._pending_static.add(hp_fill_tok)
+                self._add_shape(hp_fill_tok, "rectangle", bar_x + 2.0, bar_y + 2.0, cur_bar_w, max(4.0, bar_h - 4.0), cur_bar_col, "transparent", 0.0, {"width": cur_bar_w, "fill": cur_bar_col})
+                ops += 1
+            elif hp_fill_tok in self._static_ids:
+                eid = self._static_ids[hp_fill_tok]
+                prev = self._last_rendered.setdefault(hp_fill_tok, {})
+                if prev.get("width") != cur_bar_w:
+                    igs.service_call("Whiteboard", "setDoubleProperty", (eid, "width", float(cur_bar_w)), None)
+                    prev["width"] = cur_bar_w
+                    self._rpc_updates_sent += 1
+                    ops += 1
+                if prev.get("fill") != cur_bar_col:
+                    igs.service_call("Whiteboard", "setStringProperty", (eid, "fill", cur_bar_col), None)
+                    prev["fill"] = cur_bar_col
+                    self._rpc_updates_sent += 1
+                    ops += 1
+
+            hp_label = f"J{pid}  {hp_val}/{max_hp}"
+            if hp_txt_tok not in self._static_ids and hp_txt_tok not in self._pending_static:
+                self._pending_static.add(hp_txt_tok)
+                self._add_text(hp_txt_tok, hp_label, bar_x, hp_txt_y, bstroke, {"text": hp_label})
+                ops += 1
+            elif hp_txt_tok in self._static_ids:
+                prev = self._last_rendered.setdefault(hp_txt_tok, {})
+                if prev.get("text") != hp_label:
+                    igs.service_call("Whiteboard", "setStringProperty", (self._static_ids[hp_txt_tok], "text", hp_label), None)
+                    prev["text"] = hp_label
+                    self._rpc_updates_sent += 1
+                    ops += 1
+
+        # Tourelles sur le mini-radar
+        for t_key in list(self._turret_ids.keys()):
+            if t_key not in active_turrets:
+                eid = self._turret_ids.pop(t_key)
+                self._last_rendered.pop(f"TURRET:{t_key}", None)
+                igs.service_call("Whiteboard", "remove", (eid,), None)
+                self._rpc_updates_sent += 1
+                ops += 1
+        for t_key in list(self._pending_turrets):
+            if t_key not in active_turrets:
+                self._orphaned_turret_keys.add(t_key)
+        for t_key, (t_id, tx, ty) in active_turrets.items():
+            shape_type, t_fill = TURRET_COLORS.get(t_id, ("rectangle", "#90A4AE"))
+            t_stroke = "#42A5F5" if t_key.startswith("p1:") else "#EF5350"
+            ops += self._sync_dynamic_shape(
+                self._turret_ids, self._pending_turrets, "TURRET", t_key,
+                shape_type, tx, ty, round(max(5.0, 7.0 * scale), 1), round(max(5.0, 7.0 * scale), 1),
+                t_fill, t_stroke, 1.0, gen_start, wb_w=wb_w, wb_h=wb_h,
+            )
+            if self._scene_gen != gen_start:
+                return ops
+
+        # Sorts sur le mini-radar
+        active_spells_map: dict[str, dict[str, Any]] = {
+            f"{sp.get('owner', 1)}:{sp['id']}": sp
+            for sp in self._world_state.get("active_spells", [])
+            if isinstance(sp, dict) and sp.get("id")
+        }
+        for s_key in list(self._spell_ids.keys()):
+            if s_key not in active_spells_map:
+                eid = self._spell_ids.pop(s_key)
+                self._last_rendered.pop(f"SPELL:{s_key}", None)
+                igs.service_call("Whiteboard", "remove", (eid,), None)
+                self._rpc_updates_sent += 1
+                ops += 1
+        for s_key in list(self._pending_spells):
+            if s_key not in active_spells_map:
+                self._orphaned_spell_keys.add(s_key)
+        for s_key, sp in active_spells_map.items():
+            sp_id = str(sp.get("id", ""))
+            owner = int(sp.get("owner", 1))
+            sp_col = SPELL_COLORS.get(sp_id, "#FFD54F")
+            raw_xs = sp.get("target_xs", [])
+            x_n = max(0.0, min(1.0, float(raw_xs[0]))) if isinstance(raw_xs, list) and raw_xs else 0.5
+            sx_r = round(radar_lane_x + x_n * radar_lane_w - 8.0 * sx, 1)
+            ops += self._sync_dynamic_shape(
+                self._spell_ids, self._pending_spells, "SPELL", s_key,
+                "rectangle", sx_r, round(radar_y + 2.0 * sy, 1), round(max(12.0, 16.0 * sx), 1), round(max(4.0, 6.0 * sy), 1),
+                sp_col, "#42A5F5" if owner == 1 else "#EF5350", 1.0, gen_start, wb_w=wb_w, wb_h=wb_h,
+            )
+            if self._scene_gen != gen_start:
+                return ops
+
+        # Bannière statut dans HUD_BAR
+        paused = bool(self._world_state.get("paused", False))
+        banner_txt, banner_col = self._banner_for_status(status, elapsed_sec, paused=paused)
+        if "BANNER" not in self._static_ids and "BANNER" not in self._pending_static:
+            self._pending_static.add("BANNER")
+            self._add_text("BANNER", banner_txt, round(center_x + 18.0 * sx, 1), round(hud_y + 4.0 * sy, 1), banner_col, {"text": banner_txt, "color": banner_col})
+            ops += 1
+        elif "BANNER" in self._static_ids:
+            eid = self._static_ids["BANNER"]
+            prev = self._last_rendered.setdefault("BANNER", {})
+            if prev.get("text") != banner_txt:
+                igs.service_call("Whiteboard", "setStringProperty", (eid, "text", banner_txt), None)
+                prev["text"] = banner_txt
+                self._rpc_updates_sent += 1
+                ops += 1
+            if prev.get("color") != banner_col:
+                igs.service_call("Whiteboard", "setStringProperty", (eid, "color", banner_col), None)
+                prev["color"] = banner_col
+                self._rpc_updates_sent += 1
+                ops += 1
+
+        # Blips unités sur le mini-radar (moveTo + setDoubleProperty + setStringProperty)
+        units = [u for u in self._world_state.get("units", []) if isinstance(u, dict) and "id" in u]
+        alive_by_uid = {str(u["id"]): u for u in units}
+        for uid in list(self._unit_hp_ids.keys()):
+            if uid not in alive_by_uid:
+                eid = self._unit_hp_ids.pop(uid)
+                self._last_rendered.pop(f"UNIT_HP:{uid}", None)
+                igs.service_call("Whiteboard", "remove", (eid,), None)
+                self._rpc_updates_sent += 1
+                ops += 1
+        for uid in list(self._pending_unit_hp):
+            if uid not in alive_by_uid:
+                self._orphaned_unit_hp_uids.add(uid)
+        for uid in list(self._unit_ids.keys()):
+            if uid not in alive_by_uid:
+                eid = self._unit_ids.pop(uid)
+                self._last_rendered.pop(f"UNIT:{uid}", None)
+                igs.service_call("Whiteboard", "remove", (eid,), None)
+                self._rpc_updates_sent += 1
+                ops += 1
+        for uid in list(self._pending_units):
+            if uid not in alive_by_uid:
+                self._orphaned_unit_uids.add(uid)
+
+        blip_sz = round(max(5.0, 7.0 * scale), 1)
+        for uid, unit in alive_by_uid.items():
+            x_norm = max(0.0, min(1.0, float(unit.get("x", 0.0))))
+            owner = int(unit.get("owner", 1))
+            u_state = str(unit.get("state", "moving"))
+            bx_r = round(radar_lane_x + x_norm * radar_lane_w - blip_sz * 0.5, 1)
+            by_r = round(radar_mid_y - blip_sz * 0.6, 1)
+            b_fill = "#42A5F5" if owner == 1 else "#EF5350"
+            b_stroke = "#FFD54F" if u_state == "attacking" else "#0F1520"
+            ops += self._sync_dynamic_shape(
+                self._unit_ids, self._pending_units, "UNIT", uid,
+                "ellipse", bx_r, by_r, blip_sz, blip_sz,
+                b_fill, b_stroke, 1.0, gen_start, wb_w=wb_w, wb_h=wb_h,
+            )
+            if self._scene_gen != gen_start:
+                return ops
+            u_hp = max(0, int(unit.get("hp", 1)))
+            u_max = max(1, int(unit.get("max_hp", 1)))
+            u_ratio = max(0.0, min(1.0, u_hp / u_max))
+            hp_w = round(max(2.0, blip_sz * u_ratio), 1)
+            hp_col = self._hp_bar_color(u_ratio)
+            ops += self._sync_dynamic_shape(
+                self._unit_hp_ids, self._pending_unit_hp, "UNIT_HP", uid,
+                "rectangle", bx_r, round(by_r - 3.5, 1), hp_w, 2.0,
+                hp_col, "transparent", 0.0, gen_start, wb_w=wb_w, wb_h=wb_h,
+            )
+            if self._scene_gen != gen_start:
+                return ops
+
+        # 2. Canvas principal WebP Triple-Buffer ordonné plein écran (y = 0..wb_h, 0 RPC au repos)
+        sig = self._hybrid_frame_signature(
+            wb_w, wb_h, status, elapsed_sec, paused, p1, p2, alive_by_uid
+        )
+        if sig != self._last_frame_sig and len(self._pending_frame_tokens) < MAX_INFLIGHT_FRAMES:
+            b64_webp = self._renderer.render_webp_b64(
+                self._world_state,
+                self._world_seq,
+                self._farm_order,
+                self._units_cfg,
+                ages_by_level=self._ages_by_level,
+            )
+            if b64_webp:
+                self._frame_seq += 1
+                tok = f"FRAME:{self._frame_seq}"
+                self._pending_frame_tokens.append(tok)
+                try:
+                    igs.service_call(
+                        "Whiteboard",
+                        "addImage",
+                        (b64_webp, 0.0, 0.0, float(wb_w), float(wb_h)),
+                        tok,
+                    )
+                except Exception as exc:
+                    if tok in self._pending_frame_tokens:
+                        self._pending_frame_tokens.remove(tok)
+                    self._hybrid_canvas = False
+                    igs.warn(f"[CentralDisplay] WebP addImage indisponible, repli natif : {exc}")
+                    return ops
+                self._last_frame_sig = sig
+                self._rpc_updates_sent += 1
+                ops += 1
+
+        # 3. Overlay de fin de partie par-dessus le canvas
+        ops += self._sync_summary_overlay(
+            wb_w, wb_h, sx, sy, sw_2, status, elapsed_sec, p1_age, p2_age, top_offset=summary_top
+        )
+        return ops

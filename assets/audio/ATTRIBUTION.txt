@@ -1,0 +1,21 @@
+Clash of Clicks — Audio Attribution & Custom Track Guide
+========================================================
+
+1. Piste thématique "Age of War" :
+   - Titre : "Glorious Morning"
+   - Compositeur : Waterflame (Christian Wastesson)
+   - Licence : Creative Commons Attribution-NonCommercial-ShareAlike (CC BY-NC-SA 3.0)
+   - Source officielle : https://www.newgrounds.com/audio/listen/91476
+
+Comment activer la piste MP3/OGG originale dans le jeu :
+   Téléchargez le fichier audio depuis la page officielle Newgrounds ci-dessus
+   et enregistrez-le dans ce dossier sous le nom :
+     assets/audio/glorious_morning.mp3
+   (ou .ogg / .wav). Au démarrage, `agents/input_controller/audio.py`
+   détecte et lit automatiquement ce fichier en boucle avec fondu.
+
+2. Bande-son orchestrale intégrée (par défaut) :
+   En l'absence de fichier externe dans `assets/audio/`, le module
+   `agents/input_controller/audio.py` synthétise automatiquement 3 thèmes
+   épiques originaux inspirés d'Age of War (cordes spiccato, cuivres héroïques,
+   percussions de bataille et réverbération de salle).

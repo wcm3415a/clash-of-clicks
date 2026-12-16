@@ -1,0 +1,1280 @@
+#!/usr/bin/env python3
+# coding: utf-8
+"""Moteur de compositing 2D temps réel (Pillow -> WebP base64) pour le Whiteboard."""
+
+from __future__ import annotations
+
+import base64
+import io
+import math
+from pathlib import Path
+from typing import Any
+
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover
+    np = None  # type: ignore[assignment]
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+
+    PIL_AVAILABLE = True
+except ImportError:  # pragma: no cover - géré par repli natif dans CentralDisplay
+    Image = None  # type: ignore[assignment]
+    ImageDraw = None  # type: ignore[assignment]
+    ImageFont = None  # type: ignore[assignment]
+    PIL_AVAILABLE = False
+
+RIG_PARTS = ("torso", "arm_front", "arm_back", "leg_front", "leg_back")
+
+CANVAS_W = 864
+CANVAS_H = 492
+SCENE_SCALE = CANVAS_W / 960.0
+
+UNIT_SPRITE_HEIGHTS: dict[str, float] = {
+    "gobelin": 54.0,
+    "archer": 60.0,
+    "barbare": 65.0,
+    "sorcier": 67.0,
+    "chevaucheur_cochon": 68.0,
+    "valkyrie": 70.0,
+    "archimage": 72.0,
+    "chevalier": 74.0,
+    "dragon": 86.0,
+    "geant": 92.0,
+    "pekka": 97.0,
+    "golem": 103.0,
+}
+
+# (cadence rad/pas, amplitude rebond px, amplitude rotation degrés, squash max)
+UNIT_ANIM_SPECS: dict[str, tuple[float, float, float, float]] = {
+    "gobelin": (0.65, 4.5, 5.5, 0.05),
+    "archer": (0.52, 3.5, 4.0, 0.04),
+    "chevaucheur_cochon": (0.62, 5.0, 6.0, 0.05),
+    "barbare": (0.48, 4.0, 4.5, 0.045),
+    "valkyrie": (0.50, 4.0, 5.0, 0.045),
+    "sorcier": (0.44, 3.0, 3.5, 0.035),
+    "archimage": (0.44, 3.0, 3.5, 0.035),
+    "chevalier": (0.42, 3.5, 4.0, 0.04),
+    "geant": (0.28, 2.5, 3.0, 0.04),
+    "pekka": (0.30, 2.5, 3.0, 0.04),
+    "golem": (0.24, 2.0, 2.5, 0.035),
+    "dragon": (0.32, 6.0, 4.0, 0.03),
+}
+
+# Sockets de tourelles calibrés par Âge (1..4) en coords normalisées HDV P1 (miroir auto pour P2)
+HDV_TURRET_SOCKETS: dict[int, tuple[dict[str, Any], ...]] = {
+    1: (
+        {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
+        {"is_high": True, "rx": 0.72, "ry": 0.62, "target_h": 48.0, "fg_box": (0.58, 0.56, 0.86, 0.72)},
+        {"is_high": True, "rx": 0.28, "ry": 0.58, "target_h": 48.0, "fg_box": (0.14, 0.52, 0.42, 0.68)},
+    ),
+    2: (
+        {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
+        {"is_high": True, "rx": 0.58, "ry": 0.56, "target_h": 50.0, "fg_box": (0.43, 0.51, 0.74, 0.65)},
+        {"is_high": True, "rx": 0.33, "ry": 0.61, "target_h": 46.0, "fg_box": (0.19, 0.56, 0.47, 0.68)},
+    ),
+    3: (
+        {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
+        {"is_high": True, "rx": 0.57, "ry": 0.32, "target_h": 50.0, "fg_box": (0.43, 0.28, 0.71, 0.39)},
+        {"is_high": True, "rx": 0.83, "ry": 0.49, "target_h": 46.0, "fg_box": (0.69, 0.44, 0.96, 0.56)},
+    ),
+    4: (
+        {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
+        {"is_high": True, "rx": 0.67, "ry": 0.34, "target_h": 46.0, "fg_box": (0.56, 0.29, 0.78, 0.39)},
+        {"is_high": True, "rx": 0.28, "ry": 0.56, "target_h": 48.0, "fg_box": (0.16, 0.54, 0.39, 0.69)},
+    ),
+}
+
+
+def _hp_rgb(ratio: float) -> tuple[int, int, int, int]:
+    if ratio > 0.5:
+        return (67, 191, 135, 240)
+    if ratio > 0.25:
+        return (255, 193, 7, 240)
+    return (239, 83, 80, 245)
+
+
+class BattlefieldRenderer:
+    """Compose une scène 2D fluide (ombres, rotations, squash & stretch, FX) en WebP base64."""
+
+    def __init__(self, sprites_dir: Path) -> None:
+        self._sprites_dir = Path(sprites_dir)
+        self._available = False
+        self._bg_base: Any = None
+        self._sprites: dict[str, Any] = {}
+        self._rigs: dict[str, dict[str, Any]] = {}
+        self._scaled_cache: dict[tuple[str, int, int], Any] = {}
+        self._rig_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
+        self._rot_limb_cache: dict[tuple[int, int, float, float], tuple[Any, float, float]] = {}
+        self._terrain_with_farms: Any = None
+        self._drawn_farms: set[tuple[int, str]] = set()
+        self._terrain_with_structures: Any = None
+        self._structures_base_key: tuple[Any, ...] | None = None
+        self._drawn_turrets: dict[str, str] = {}
+        self._cached_hdv_boxes: dict[int, tuple[float, float, int, int]] = {}
+        self._cached_hdv_imgs: dict[int, Any] = {}
+        self._hdv_fg_cache: dict[tuple[int, int, int, int, int], tuple[Any, int, int]] = {}
+        self._static_sig: tuple[Any, ...] | None = None
+        self._static_back_rgba: Any = None
+        self._static_hud_strip: Any = None
+        self._static_fg_strip: Any = None
+        self._static_fg_y: int = 0
+        self._static_turret_centers: dict[str, tuple[str, float, float]] = {}
+        self._static_turret_boxes: dict[str, tuple[float, float, int, int]] = {}
+        self._static_hdv_smoke: list[tuple[float, float, int, int]] = []
+        self._font_badge: Any = None
+        self._font_hud: Any = None
+        self._font_hud_sm: Any = None
+        if not PIL_AVAILABLE:
+            return
+        self._preload()
+
+    @classmethod
+    def is_available(cls) -> bool:
+        return PIL_AVAILABLE
+
+    @property
+    def available(self) -> bool:
+        return self._available
+
+    @staticmethod
+    def _strip_baked_shadow(img: Any) -> Any:
+        """Supprime l'ombre elliptique basse intégrée aux sprites HDV/tourelles."""
+        if np is None:
+            return img
+        arr = np.array(img, dtype=np.uint8)
+        alpha = arr[:, :, 3]
+        solid_rows = np.where((alpha > 200).any(axis=1))[0]
+        if len(solid_rows) == 0:
+            return img
+        bottom_y = int(solid_rows[-1])
+        if bottom_y + 2 < arr.shape[0]:
+            arr[bottom_y + 2 :, :, 3] = 0
+        if bottom_y + 1 < arr.shape[0]:
+            low = arr[bottom_y:, :, 3] < 150
+            arr[bottom_y:, :, 3] = np.where(low, 0, arr[bottom_y:, :, 3])
+        clean = Image.fromarray(arr, mode="RGBA")
+        bbox = clean.getbbox()
+        return clean.crop(bbox) if bbox else clean
+
+    def _preload(self) -> None:
+        bg_path = self._sprites_dir / "bg_battlefield.png"
+        if not bg_path.is_file():
+            return
+        try:
+            raw_bg = Image.open(bg_path).convert("RGB")
+            self._bg_base = raw_bg.resize((CANVAS_W, CANVAS_H), Image.Resampling.LANCZOS)
+            self._terrain_with_farms = None
+            self._drawn_farms.clear()
+            self._terrain_with_structures = None
+            self._structures_base_key = None
+            self._drawn_turrets.clear()
+            self._cached_hdv_boxes.clear()
+            self._cached_hdv_imgs.clear()
+            self._hdv_fg_cache.clear()
+        except Exception:
+            self._bg_base = None
+            return
+
+        for png_path in sorted(self._sprites_dir.glob("*.png")):
+            if png_path.stem == "bg_battlefield":
+                continue
+            try:
+                im = Image.open(png_path).convert("RGBA")
+                if png_path.stem.startswith(("hdv_", "turret_", "farm_")):
+                    im = self._strip_baked_shadow(im)
+                self._sprites[png_path.stem] = im
+            except Exception:
+                continue
+
+        rig_root = self._sprites_dir / "rig"
+        if rig_root.is_dir():
+            for unit_dir in sorted(rig_root.iterdir()):
+                if not unit_dir.is_dir():
+                    continue
+                parts: dict[str, Any] = {}
+                for pname in RIG_PARTS:
+                    ppath = unit_dir / f"{pname}.png"
+                    if ppath.is_file():
+                        try:
+                            parts[pname] = Image.open(ppath).convert("RGBA")
+                        except Exception:
+                            break
+                if len(parts) == len(RIG_PARTS):
+                    self._rigs[unit_dir.name] = parts
+
+        try:
+            self._font_badge = ImageFont.truetype("arialbd.ttf", 11)
+            self._font_hud = ImageFont.truetype("arialbd.ttf", 13)
+            self._font_hud_sm = ImageFont.truetype("arialbd.ttf", 10)
+        except Exception:
+            try:
+                d_font = ImageFont.load_default()
+                self._font_badge = d_font
+                self._font_hud = d_font
+                self._font_hud_sm = d_font
+            except Exception:
+                self._font_badge = None
+                self._font_hud = None
+                self._font_hud_sm = None
+
+        self._available = True
+
+    def _get_scaled(self, key: str, target_h: float, max_w: float | None = None) -> Any | None:
+        spr = self._sprites.get(key)
+        if spr is None:
+            return None
+        nw, nh = spr.size
+        if nh <= 0 or nw <= 0:
+            return None
+        th = max(8, int(round(target_h)))
+        tw = max(8, int(round(th * (nw / float(nh)))))
+        if max_w is not None and tw > max_w:
+            fit = max_w / float(tw)
+            tw = max(8, int(round(tw * fit)))
+            th = max(8, int(round(th * fit)))
+        ck = (key, tw, th)
+        cached = self._scaled_cache.get(ck)
+        if cached is None:
+            cached = spr.resize((tw, th), Image.Resampling.BILINEAR)
+            self._scaled_cache[ck] = cached
+        return cached
+
+    @staticmethod
+    def _harmonize_team(img: Any, is_p2: bool) -> Any:
+        """Recolore le bleu d'équipe en rouge pour J2 et harmonise la lumière solaire chaude."""
+        if np is None:
+            return img
+        arr = np.array(img, dtype=np.float32)
+        rgb = arr[:, :, :3]
+        alpha = arr[:, :, 3]
+        if is_p2:
+            r, g, b = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+            blue_mask = (b > r + 16.0) & (b > g + 8.0) & (b > 55.0) & (alpha > 20.0)
+            if np.any(blue_mask):
+                new_r = np.clip(b * 0.96 + 22.0, 0.0, 255.0)
+                new_g = np.clip(g * 0.58 + r * 0.14, 0.0, 255.0)
+                new_b = np.clip(r * 0.85 + 18.0, 0.0, 255.0)
+                rgb[:, :, 0] = np.where(blue_mask, new_r, r)
+                rgb[:, :, 1] = np.where(blue_mask, new_g, g)
+                rgb[:, :, 2] = np.where(blue_mask, new_b, b)
+        # Légère harmonisation ambiante chaude (+6% lumière dorée) sur les pixels opaques
+        vis = alpha > 20.0
+        if np.any(vis):
+            warm = np.array([255.0, 240.0, 206.0], dtype=np.float32)
+            rgb[vis] = rgb[vis] * 0.94 + warm * 0.06
+        arr[:, :, :3] = np.clip(rgb, 0.0, 255.0)
+        return Image.fromarray(arr.astype(np.uint8), mode="RGBA")
+
+    def _get_rig_parts(self, unit_id: str, owner: int, target_h: float) -> dict[str, Any] | None:
+        raw_parts = self._rigs.get(unit_id)
+        if raw_parts is None:
+            return None
+        th_key = max(12, int(round(target_h)))
+        ck = (unit_id, owner, th_key)
+        cached = self._rig_cache.get(ck)
+        if cached is not None:
+            return cached
+
+        # Facteur d'échelle basé sur le sprite complet 224 px (zone solide ~190 px)
+        scale = th_key / 190.0
+        scaled: dict[str, Any] = {}
+        is_p2 = owner == 2
+        for pname, part_img in raw_parts.items():
+            pw = max(6, int(round(part_img.width * scale)))
+            ph = max(6, int(round(part_img.height * scale)))
+            p_resized = part_img.resize((pw, ph), Image.Resampling.BILINEAR)
+            if is_p2:
+                p_resized = p_resized.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            scaled[pname] = self._harmonize_team(p_resized, is_p2=is_p2)
+        self._rig_cache[ck] = scaled
+        return scaled
+
+    def _paste_rotated_limb(
+        self,
+        canvas: Any,
+        limb_img: Any,
+        anchor_x: float,
+        anchor_y: float,
+        pivot_rel_x: float,
+        pivot_rel_y: float,
+        angle_deg: float,
+    ) -> None:
+        """Fait pivoter un membre autour de son articulation (angles quantifiés à 4° en cache)."""
+        lw, lh = limb_img.size
+        q_ang = int(round(angle_deg / 4.0)) * 4
+        if q_ang == 0:
+            self._paste_rgba(canvas, limb_img, anchor_x - pivot_rel_x * lw, anchor_y - pivot_rel_y * lh)
+            return
+        ck = (id(limb_img), q_ang, round(pivot_rel_x, 2), round(pivot_rel_y, 2))
+        cached = self._rot_limb_cache.get(ck)
+        if cached is None:
+            px_local = pivot_rel_x * lw - lw * 0.5
+            py_local = pivot_rel_y * lh - lh * 0.5
+            rot_img = limb_img.rotate(float(q_ang), resample=Image.Resampling.BILINEAR, expand=True)
+            rad = math.radians(-float(q_ang))
+            cos_a, sin_a = math.cos(rad), math.sin(rad)
+            rx = px_local * cos_a - py_local * sin_a
+            ry = px_local * sin_a + py_local * cos_a
+            off_x = rot_img.width * 0.5 + rx
+            off_y = rot_img.height * 0.5 + ry
+            if len(self._rot_limb_cache) >= 512:
+                self._rot_limb_cache.clear()
+            cached = (rot_img, off_x, off_y)
+            self._rot_limb_cache[ck] = cached
+        rot_img, off_x, off_y = cached
+        self._paste_rgba(canvas, rot_img, anchor_x - off_x, anchor_y - off_y)
+
+    def _draw_articulated_unit(
+        self,
+        canvas: Any,
+        unit_id: str,
+        owner: int,
+        cx: float,
+        ground_y: float,
+        air_off: float,
+        gait_dy: float,
+        phase: float,
+        u_state: str,
+        status: str,
+        attack_prog: float | None,
+        base_h: float,
+    ) -> tuple[float, float] | None:
+        """Rend une unité articulée (5 membres) et retourne (top_y, bar_max_w), ou None si pas de rig."""
+        parts = self._get_rig_parts(unit_id, owner, base_h)
+        if parts is None:
+            return None
+
+        torso = parts["torso"]
+        arm_front = parts["arm_front"]
+        arm_back = parts["arm_back"]
+        leg_front = parts["leg_front"]
+        leg_back = parts["leg_back"]
+        tw, th = torso.size
+        is_p2 = owner == 2
+        dir_sign = -1.0 if is_p2 else 1.0
+
+        # Calcul des angles articulaires selon l'état
+        leg_f_ang = 0.0
+        leg_b_ang = 0.0
+        arm_f_ang = 0.0
+        arm_b_ang = 0.0
+        torso_ang = 0.0
+        if status == "running":
+            if unit_id == "dragon":
+                s = math.sin(phase)
+                arm_f_ang = s * 34.0 * dir_sign
+                arm_b_ang = -s * 28.0 * dir_sign
+                torso_ang = math.cos(phase) * 4.5 * dir_sign
+                leg_f_ang = s * 10.0 * dir_sign
+                leg_b_ang = -s * 10.0 * dir_sign
+            elif u_state == "moving":
+                s = math.sin(phase)
+                leg_f_ang = s * 25.0
+                leg_b_ang = -s * 25.0
+                arm_f_ang = -s * 18.0
+                arm_b_ang = s * 16.0
+                torso_ang = s * 3.0 * dir_sign
+            elif u_state == "attacking":
+                prog = 0.5 if attack_prog is None else max(0.0, min(1.0, attack_prog))
+                swing = math.sin(prog * math.pi)
+                arm_f_ang = dir_sign * (28.0 - 76.0 * swing)
+                arm_b_ang = dir_sign * (12.0 * swing)
+                torso_ang = -dir_sign * (8.0 * swing)
+                leg_f_ang = 10.0 * dir_sign
+                leg_b_ang = -10.0 * dir_sign
+
+        leg_h = max(leg_front.height, leg_back.height)
+        total_h = th + leg_h * 0.62
+        tx = cx - tw * 0.5
+        ty = max(4.0, ground_y - air_off + gait_dy - total_h)
+
+        # Points d'attache sur le torse (miroir auto pour J2)
+        def _ax(rel_x: float) -> float:
+            rx = (1.0 - rel_x) if is_p2 else rel_x
+            return tx + tw * rx
+
+        if unit_id == "dragon":
+            af_anc = (_ax(0.30), ty + th * 0.24)
+            ab_anc = (_ax(0.68), ty + th * 0.24)
+            lf_anc = (_ax(0.38), ty + th * 0.78)
+            lb_anc = (_ax(0.62), ty + th * 0.78)
+            af_piv = (0.20 if is_p2 else 0.80, 0.75)
+            ab_piv = (0.80 if is_p2 else 0.20, 0.75)
+        else:
+            ab_anc = (_ax(0.20), ty + th * 0.36)
+            af_anc = (_ax(0.80), ty + th * 0.34)
+            lb_anc = (_ax(0.38), ty + th * 0.84)
+            lf_anc = (_ax(0.62), ty + th * 0.84)
+            ab_piv = (0.25 if is_p2 else 0.75, 0.16)
+            af_piv = (0.75 if is_p2 else 0.25, 0.16)
+
+        leg_piv = (0.5, 0.14)
+
+        # Ordre de dessin 2D : arrière -> torse -> avant
+        self._paste_rotated_limb(canvas, arm_back, ab_anc[0], ab_anc[1], ab_piv[0], ab_piv[1], arm_b_ang)
+        self._paste_rotated_limb(canvas, leg_back, lb_anc[0], lb_anc[1], leg_piv[0], leg_piv[1], leg_b_ang)
+        self._paste_rotated_limb(canvas, torso, tx + tw * 0.5, ty + th * 0.5, 0.5, 0.5, torso_ang)
+        self._paste_rotated_limb(canvas, leg_front, lf_anc[0], lf_anc[1], leg_piv[0], leg_piv[1], leg_f_ang)
+        self._paste_rotated_limb(canvas, arm_front, af_anc[0], af_anc[1], af_piv[0], af_piv[1], arm_f_ang)
+
+        return ty, max(26.0, min(50.0, tw * 0.72))
+
+    def _paste_rgba(self, canvas: Any, img: Any, x: float, y: float) -> None:
+        ix = int(round(x))
+        iy = int(round(y))
+        if ix >= CANVAS_W or iy >= CANVAS_H or ix + img.width <= 0 or iy + img.height <= 0:
+            return
+        canvas.paste(img, (ix, iy), img)
+
+    def _compute_static_sig(
+        self,
+        p1: dict[str, Any],
+        p2: dict[str, Any],
+        status: str,
+        elapsed_sec: int,
+        paused: bool,
+        active_spells: list[dict[str, Any]],
+    ) -> tuple[Any, ...]:
+        p1_b = p1.get("buildings", {}) if isinstance(p1.get("buildings"), dict) else {}
+        p2_b = p2.get("buildings", {}) if isinstance(p2.get("buildings"), dict) else {}
+        p1_built = tuple(sorted(str(k) for k, v in p1_b.items() if int(v or 0) > 0))
+        p2_built = tuple(sorted(str(k) for k, v in p2_b.items() if int(v or 0) > 0))
+        ambient_spells = tuple(
+            sorted(
+                str(sp.get("id", ""))
+                for sp in active_spells
+                if str(sp.get("id", "")) in ("sort_foudre", "pluie_meteores", "sort_guerison")
+            )
+        )
+        return (
+            status,
+            int(elapsed_sec),
+            bool(paused),
+            ambient_spells,
+            int(p1.get("hp", 1000)),
+            int(p1.get("max_hp", 1000)),
+            int(p1.get("age", 1)),
+            tuple(p1.get("turret_slots") or p1.get("turrets") or []),
+            p1_built,
+            int(p2.get("hp", 1000)),
+            int(p2.get("max_hp", 1000)),
+            int(p2.get("age", 1)),
+            tuple(p2.get("turret_slots") or p2.get("turrets") or []),
+            p2_built,
+        )
+
+    def _get_terrain_with_farms(
+        self,
+        p1: dict[str, Any],
+        p2: dict[str, Any],
+        farm_order: list[str],
+        lane_y: float,
+    ) -> Any:
+        """Incruste chaque bâtiment économique une seule fois dans le décor de colline en cache."""
+        # Emplacements calibrés sur les collines vertes (hors emprise HDV et route)
+        fixed_slots: dict[str, tuple[float, float, float]] = {
+            "ferme_clics": (228.0, 238.0, 56.0),
+            "banque_clan": (278.0, 252.0, 44.0),
+            "cabane_ouvrier": (218.0, 294.0, 44.0),
+            "mine_or_1": (276.0, 308.0, 44.0),
+            "mine_or_avancee": (336.0, 286.0, 46.0),
+            "tresorerie_imperiale": (382.0, 304.0, 44.0),
+        }
+        fallback_slots = tuple(fixed_slots.values())
+
+        desired_list: list[tuple[int, str]] = []
+        for pid, bdata in ((1, p1), (2, p2)):
+            raw_blds = bdata.get("buildings", {})
+            if not isinstance(raw_blds, dict):
+                continue
+            ordered = [b for b in farm_order if int(raw_blds.get(b, 0) or 0) > 0]
+            for extra_b in sorted(raw_blds.keys()):
+                if extra_b not in ordered and int(raw_blds.get(extra_b, 0) or 0) > 0:
+                    ordered.append(str(extra_b))
+            for b_id in ordered:
+                desired_list.append((pid, b_id))
+
+        desired_set = set(desired_list)
+        if self._terrain_with_farms is None or not self._drawn_farms.issubset(desired_set):
+            self._terrain_with_farms = self._bg_base.copy()
+            self._drawn_farms.clear()
+
+        missing = [item for item in desired_list if item not in self._drawn_farms]
+        if not missing:
+            return self._terrain_with_farms
+
+        terrain = self._terrain_with_farms
+        t_draw = ImageDraw.Draw(terrain, "RGBA")
+        # Dessiner d'abord les rangées du haut (base_y plus petit) pour le recouvrement naturel
+        slot_by_order = {b: idx for idx, b in enumerate(farm_order)}
+        placed: list[tuple[float, int, str, float, float, float]] = []
+        for pid, b_id in missing:
+            if b_id in fixed_slots:
+                cx_p1, base_y, target_h = fixed_slots[b_id]
+            else:
+                idx = slot_by_order.get(b_id, 0) % len(fallback_slots)
+                cx_p1, base_y, target_h = fallback_slots[idx]
+            placed.append((base_y, pid, b_id, cx_p1, base_y, target_h))
+        placed.sort(key=lambda it: it[0])
+
+        for _by, pid, b_id, cx_p1, base_y, target_h in placed:
+            f_img = self._get_scaled(f"farm_{b_id}_p{pid}", target_h)
+            if f_img is None:
+                self._drawn_farms.add((pid, b_id))
+                continue
+            f_img = self._harmonize_team(f_img, is_p2=False)
+            cx = cx_p1 if pid == 1 else (CANVAS_W - cx_p1)
+            fx = cx - f_img.width * 0.5
+            fy = min(lane_y - 12.0, base_y) - f_img.height
+            # Ombre de contact douce fondue dans l'herbe de la colline
+            t_draw.ellipse(
+                (fx + f_img.width * 0.12, base_y - 5.0, fx + f_img.width * 0.88, base_y + 3.0),
+                fill=(24, 38, 18, 95),
+            )
+            self._paste_rgba(terrain, f_img, fx, fy)
+            # Touffes d'herbe & cailloux de premier plan au pied du bâtiment pour l'ancrer dans la colline
+            for g_i, rel in enumerate((0.14, 0.34, 0.56, 0.78)):
+                gx = fx + f_img.width * rel
+                gy = base_y + (g_i % 2) * 1.5
+                t_draw.polygon([(gx - 4, gy + 2), (gx - 1, gy - 5), (gx + 2, gy + 2)], fill=(58, 114, 42, 235))
+                t_draw.polygon([(gx, gy + 2), (gx + 3, gy - 6), (gx + 6, gy + 2)], fill=(96, 152, 56, 240))
+                if g_i % 2 == 0:
+                    t_draw.ellipse((gx - 4, gy, gx + 2, gy + 3), fill=(116, 114, 102, 215))
+            self._drawn_farms.add((pid, b_id))
+
+        return terrain
+
+    def _get_hdv_parapet_cutout(
+        self,
+        hdv_img: Any,
+        age_lvl: int,
+        pid: int,
+        s_idx: int,
+        fg_box: tuple[float, float, float, float],
+    ) -> tuple[Any, int, int] | None:
+        """Extrait et met en cache la découpe avant-plan de rempart/créneau depuis le sprite HDV."""
+        if hdv_img is None:
+            return None
+        hw, hh = hdv_img.size
+        ck = (age_lvl, pid, s_idx, hw, hh)
+        cached = self._hdv_fg_cache.get(ck)
+        if cached is not None:
+            return cached
+
+        nx0, ny0, nx1, ny1 = fg_box
+        if pid == 2:
+            nx0, nx1 = 1.0 - nx1, 1.0 - nx0
+
+        px0 = max(0, min(hw - 2, int(round(nx0 * hw))))
+        py0 = max(0, min(hh - 2, int(round(ny0 * hh))))
+        px1 = max(px0 + 2, min(hw, int(round(nx1 * hw))))
+        py1 = max(py0 + 2, min(hh, int(round(ny1 * hh))))
+
+        cut = hdv_img.crop((px0, py0, px1, py1)).convert("RGBA")
+        if np is not None:
+            arr = np.array(cut, dtype=np.float32)
+            ch, cw, _ = arr.shape
+            alpha = arr[:, :, 3]
+            feather_top = min(4, ch // 3)
+            if feather_top > 0:
+                alpha[:feather_top, :] *= np.linspace(0.15, 1.0, feather_top, dtype=np.float32)[:, None]
+            feather_side = min(4, cw // 5)
+            if feather_side > 0:
+                ramp_l = np.linspace(0.25, 1.0, feather_side, dtype=np.float32)[None, :]
+                alpha[:, :feather_side] *= ramp_l
+                alpha[:, -feather_side:] *= ramp_l[:, ::-1]
+            arr[:, :, 3] = np.clip(alpha, 0.0, 255.0)
+            cut = Image.fromarray(arr.astype(np.uint8), mode="RGBA")
+
+        res = (cut, px0, py0)
+        self._hdv_fg_cache[ck] = res
+        return res
+
+    def _bake_turret_onto_terrain(
+        self,
+        terrain: Any,
+        t_draw: Any,
+        pid: int,
+        pkey: str,
+        age_lvl: int,
+        hdv_img: Any,
+        s_idx: int,
+        t_id: str,
+        hx: float,
+        hy: float,
+        h_w: float,
+        h_h: float,
+        lane_y: float,
+    ) -> tuple[float, float, int, int, bool] | None:
+        """Incruste une tourelle sur son socket d'Âge (sol ou derrière le créneau/rempart réel)."""
+        t_key = f"{pkey}:{s_idx}"
+        age_sockets = HDV_TURRET_SOCKETS.get(age_lvl, HDV_TURRET_SOCKETS[2])
+        if s_idx < len(age_sockets):
+            spec = age_sockets[s_idx]
+            is_high = bool(spec.get("is_high", False))
+            target_h = float(spec.get("target_h", 50.0))
+            if is_high:
+                rx = float(spec["rx"])
+                ry = float(spec["ry"])
+                cx_t = hx + ((1.0 - rx) if pid == 2 else rx) * h_w
+                base_y_t = hy + ry * h_h
+                fg_box = spec.get("fg_box")
+            else:
+                off_x = float(spec.get("offset_x", 14.0))
+                cx_t = (hx + h_w + off_x) if pid == 1 else (hx - off_x)
+                base_y_t = lane_y + 5.0
+                fg_box = None
+        else:
+            is_high = False
+            target_h = 56.0
+            off_x = 14.0 + s_idx * 26.0
+            cx_t = (hx + h_w + off_x) if pid == 1 else (hx - off_x)
+            base_y_t = lane_y + 6.0
+            fg_box = None
+
+        t_img = self._get_scaled(f"turret_{t_id}_p{pid}", target_h)
+        if t_img is None:
+            return None
+        t_img = self._harmonize_team(t_img, is_p2=False)
+
+        ix = max(2.0, min(CANVAS_W - t_img.width - 2.0, cx_t - t_img.width * 0.5))
+        iy = max(4.0, min(CANVAS_H - t_img.height - 2.0, base_y_t - t_img.height))
+        tw_px, th_px = t_img.width, t_img.height
+
+        if is_high:
+            # 1. Ombre portée douce à l'intérieur de l'encastrement de tour/rempart
+            t_draw.ellipse(
+                (ix + tw_px * 0.14, base_y_t - 7.0, ix + tw_px * 0.86, base_y_t + 3.0),
+                fill=(12, 14, 20, 145),
+            )
+            # 2. Tourelle positionnée dans l'encastrement
+            self._paste_rgba(terrain, t_img, ix, iy)
+            # 3. Masque avant-plan réel du créneau/rempart extrait du sprite HDV (effet pré-assemblé)
+            if fg_box is not None and hdv_img is not None:
+                cut_res = self._get_hdv_parapet_cutout(hdv_img, age_lvl, pid, s_idx, fg_box)
+                if cut_res is not None:
+                    cut_img, off_x, off_y = cut_res
+                    self._paste_rgba(terrain, cut_img, hx + off_x, hy + off_y)
+        else:
+            # Défense au sol : ombre de contact douce + cailloux et brins d'herbe au pied
+            t_draw.ellipse(
+                (ix + 6.0, base_y_t - 5.0, ix + tw_px - 6.0, base_y_t + 4.0),
+                fill=(18, 22, 14, 125),
+            )
+            self._paste_rgba(terrain, t_img, ix, iy)
+            for k, rel in enumerate((0.20, 0.48, 0.78)):
+                gx = ix + tw_px * rel
+                gy = base_y_t + (k % 2) * 1.5
+                t_draw.ellipse((gx - 4.0, gy - 1.0, gx + 2.0, gy + 2.5), fill=(116, 112, 100, 210))
+                t_draw.polygon([(gx - 2, gy + 2), (gx + 1, gy - 4), (gx + 4, gy + 2)], fill=(72, 128, 48, 225))
+
+        self._static_turret_centers[t_key] = (t_id, ix + tw_px * 0.5, iy + th_px * 0.48)
+        self._static_turret_boxes[t_key] = (ix, iy, tw_px, th_px)
+        return (ix, iy, tw_px, th_px, is_high)
+
+    def _refresh_fg_strip_from_structures(self, lane_y: float) -> None:
+        """Met à jour la bande de premier plan (herbes/cailloux aux pieds des HDV et tourelles au sol)."""
+        fg_y0 = max(0, int(lane_y + 4))
+        fg_h = max(24, min(CANVAS_H - fg_y0, 28))
+        fg_strip = Image.new("RGBA", (CANVAS_W, fg_h), (0, 0, 0, 0))
+        hdv_items: list[tuple[Any, float, float, int, float]] = []
+        for pid, (hx, hy, hw, _hh) in self._cached_hdv_boxes.items():
+            # Seule la largeur hw est utilisée par _draw_foreground_tufts
+            hdv_items.append((hw, hx, hy, pid, 1.0))
+        self._draw_foreground_tufts(fg_strip, hdv_items, lane_y - fg_y0)
+        self._static_fg_strip = fg_strip
+        self._static_fg_y = fg_y0
+
+    def _get_terrain_with_structures(
+        self,
+        p1: dict[str, Any],
+        p2: dict[str, Any],
+        farm_order: list[str],
+        lane_y: float,
+    ) -> Any:
+        """Incruste HDV et tourelles dans le décor une seule fois (incrémental si ajout de tourelle)."""
+        terrain_farms = self._get_terrain_with_farms(p1, p2, farm_order, lane_y)
+        p1_age = max(1, min(4, int(p1.get("age", 1))))
+        p2_age = max(1, min(4, int(p2.get("age", 1))))
+
+        desired_turrets: dict[str, tuple[int, int, str]] = {}
+        for pid, pkey, bdata in ((1, "p1", p1), (2, "p2", p2)):
+            raw_slots = bdata.get("turret_slots")
+            slot_list = list(raw_slots) if isinstance(raw_slots, list) else list(bdata.get("turrets", []))
+            for s_idx, t_id in enumerate(slot_list):
+                if t_id:
+                    desired_turrets[f"{pkey}:{s_idx}"] = (pid, s_idx, str(t_id))
+
+        base_key = (id(terrain_farms), tuple(sorted(self._drawn_farms)), p1_age, p2_age)
+        all_kept = all(
+            k in desired_turrets and desired_turrets[k][2] == tid
+            for k, tid in self._drawn_turrets.items()
+        )
+
+        # Cas 1 : terrain, fermes et âges inchangés, aucune tourelle supprimée/remplacée
+        if (
+            self._terrain_with_structures is not None
+            and self._structures_base_key == base_key
+            and all_kept
+        ):
+            missing_turrets = [
+                (t_key, info)
+                for t_key, info in desired_turrets.items()
+                if t_key not in self._drawn_turrets
+            ]
+            if not missing_turrets:
+                return self._terrain_with_structures
+
+            terrain = self._terrain_with_structures
+            t_draw = ImageDraw.Draw(terrain, "RGBA")
+            need_fg = False
+            for t_key, (pid, s_idx, t_id) in missing_turrets:
+                hx, hy, h_w_i, h_h_i = self._cached_hdv_boxes.get(pid, (7.0, lane_y - 110.0, 108, 126))
+                pkey = f"p{pid}"
+                age_lvl = p1_age if pid == 1 else p2_age
+                hdv_img = self._cached_hdv_imgs.get(pid)
+                res = self._bake_turret_onto_terrain(
+                    terrain, t_draw, pid, pkey, age_lvl, hdv_img, s_idx, t_id, hx, hy, float(h_w_i), float(h_h_i), lane_y
+                )
+                self._drawn_turrets[t_key] = t_id
+                if res is not None and not res[4]:
+                    need_fg = True
+            if need_fg:
+                self._refresh_fg_strip_from_structures(lane_y)
+            return terrain
+
+        # Cas 2 : reconstruction propre depuis terrain_farms (init, nouvelle ferme, passage d'Âge ou reset)
+        terrain = terrain_farms.copy()
+        t_draw = ImageDraw.Draw(terrain, "RGBA")
+        self._drawn_turrets.clear()
+        self._cached_hdv_boxes.clear()
+        self._cached_hdv_imgs.clear()
+        self._static_turret_centers = {}
+        self._static_turret_boxes = {}
+
+        for pid, pkey, age_lvl in ((1, "p1", p1_age), (2, "p2", p2_age)):
+            hdv_img = self._get_scaled(f"hdv_age_{age_lvl}_p{pid}", 206.0, max_w=178.0)
+            if hdv_img is not None:
+                hdv_img = self._harmonize_team(hdv_img, is_p2=False)
+                hx = 7.0 if pid == 1 else (CANVAS_W - hdv_img.width - 7.0)
+                hy = max(4.0, lane_y + 16.0 - hdv_img.height)
+                h_w = float(hdv_img.width)
+                h_h = float(hdv_img.height)
+                self._cached_hdv_boxes[pid] = (hx, hy, hdv_img.width, hdv_img.height)
+                self._cached_hdv_imgs[pid] = hdv_img
+                # Ombre de contact douce sous les fondations du château
+                t_draw.ellipse(
+                    (hx + h_w * 0.06, lane_y + 8.0, hx + h_w * 0.94, lane_y + 20.0),
+                    fill=(14, 20, 14, 130),
+                )
+                self._paste_rgba(terrain, hdv_img, hx, hy)
+            else:
+                h_w, h_h = 108.0, 126.0
+                hx = 7.0 if pid == 1 else (CANVAS_W - h_w - 7.0)
+                hy = lane_y + 16.0 - h_h
+                self._cached_hdv_boxes[pid] = (hx, hy, int(h_w), int(h_h))
+                self._cached_hdv_imgs[pid] = None
+
+            for t_key, (t_pid, s_idx, t_id) in desired_turrets.items():
+                if t_pid != pid:
+                    continue
+                self._bake_turret_onto_terrain(
+                    terrain, t_draw, pid, pkey, age_lvl, hdv_img, s_idx, t_id, hx, hy, h_w, h_h, lane_y
+                )
+                self._drawn_turrets[t_key] = t_id
+
+        self._terrain_with_structures = terrain
+        self._structures_base_key = base_key
+        self._refresh_fg_strip_from_structures(lane_y)
+        return terrain
+
+    def _rebuild_static_layers(
+        self,
+        p1: dict[str, Any],
+        p2: dict[str, Any],
+        status: str,
+        elapsed_sec: int,
+        paused: bool,
+        active_spells: list[dict[str, Any]],
+        farm_order: list[str],
+        ages_by_level: dict[int, dict[str, Any]],
+        lane_y: float,
+    ) -> None:
+        """Construit et met en cache la scène de fond + bande HUD (fermes, HDV et tourelles déjà en cache)."""
+        back = self._get_terrain_with_structures(p1, p2, farm_order, lane_y).copy()
+        back_draw = ImageDraw.Draw(back, "RGBA")
+
+        # Ambiance statique de fond (sorts globaux / fin de partie) alpha-blendée proprement sur RGB
+        for sp in active_spells:
+            sp_id = str(sp.get("id", ""))
+            if sp_id == "sort_foudre":
+                back_draw.rectangle((0, 0, CANVAS_W, CANVAS_H), fill=(30, 80, 145, 44))
+            elif sp_id == "pluie_meteores":
+                back_draw.rectangle((0, 0, CANVAS_W, CANVAS_H), fill=(120, 28, 18, 48))
+            elif sp_id == "sort_guerison":
+                back_draw.rectangle((0, 0, CANVAS_W, CANVAS_H), fill=(30, 110, 60, 32))
+        if status in ("p1_win", "p2_win"):
+            back_draw.rectangle((0, 0, CANVAS_W, CANVAS_H), fill=(10, 14, 22, 62))
+
+        hdv_smoke: list[tuple[float, float, int, int]] = []
+        for pid, bdata in ((1, p1), (2, p2)):
+            hp_val = max(0, int(bdata.get("hp", 1000)))
+            max_hp = max(1, int(bdata.get("max_hp", 1000)))
+            if hp_val / float(max_hp) < 0.5 and pid in self._cached_hdv_boxes:
+                hdv_smoke.append(self._cached_hdv_boxes[pid])
+
+        hud_strip = Image.new("RGBA", (CANVAS_W, 60), (0, 0, 0, 0))
+        self._draw_medieval_hud(hud_strip, p1, p2, status, elapsed_sec, paused, ages_by_level)
+
+        self._static_back_rgba = back
+        self._static_hud_strip = hud_strip
+        self._static_hdv_smoke = hdv_smoke
+
+    def render_webp_b64(
+        self,
+        world_state: dict[str, Any],
+        world_seq: int,
+        farm_order: list[str],
+        units_cfg: dict[str, dict[str, Any]],
+        ages_by_level: dict[int, dict[str, Any]] | None = None,
+    ) -> bytes:
+        """Rend la scène 2D en 6 couches (cache statique 1-3 & 5-6 + couche dynamique 4) en WebP base64."""
+        if not self._available or self._bg_base is None:
+            return b""
+
+        lane_left = CANVAS_W * 0.145
+        lane_right = CANVAS_W * 0.855
+        lane_w = lane_right - lane_left
+        lane_y = CANVAS_H * 0.70
+
+        bases = world_state.get("bases", {})
+        p1 = bases.get("p1", {"hp": 1000, "max_hp": 1000, "age": 1})
+        p2 = bases.get("p2", {"hp": 1000, "max_hp": 1000, "age": 1})
+        status = str(world_state.get("match_status", "waiting"))
+        elapsed_sec = int(world_state.get("elapsed_sec", 0))
+        paused = bool(world_state.get("paused", False))
+        active_spells = [sp for sp in world_state.get("active_spells", []) if isinstance(sp, dict)]
+
+        static_sig = self._compute_static_sig(p1, p2, status, elapsed_sec, paused, active_spells)
+        if static_sig != self._static_sig or self._static_back_rgba is None or self._static_hud_strip is None:
+            self._rebuild_static_layers(
+                p1, p2, status, elapsed_sec, paused, active_spells, farm_order, ages_by_level or {}, lane_y
+            )
+            self._static_sig = static_sig
+
+        canvas = self._static_back_rgba.copy()
+        dyn_draw = ImageDraw.Draw(canvas, "RGBA")
+        turret_centers = self._static_turret_centers
+
+        # Attaques, élans de mêlée & flashs de tir
+        attacks = [a for a in world_state.get("attacks", []) if isinstance(a, dict) and a.get("id")]
+        melee_lunge: dict[str, float] = {}
+        attack_prog_by_uid: dict[str, float] = {}
+        firing_turrets: set[str] = set()
+        for atk in attacks:
+            if str(atk.get("type", "")) == "melee" and atk.get("source_uid"):
+                suid = str(atk["source_uid"])
+                prog = max(0.0, min(1.0, float(atk.get("progress", 0.0))))
+                sign = 1.0 if int(atk.get("owner", 1)) == 1 else -1.0
+                melee_lunge[suid] = sign * math.sin(prog * math.pi) * 9.0
+                attack_prog_by_uid[suid] = prog
+            elif str(atk.get("type", "")) == "turret":
+                prog = float(atk.get("progress", 0.0))
+                if prog < 0.25:
+                    firing_turrets.add(f"p{int(atk.get('owner', 1))}:{int(atk.get('slot', 0))}")
+
+        # Couche 4 : Unités triées par profondeur Y + ombres de contact + poussière (direct sur canvas)
+        units = [u for u in world_state.get("units", []) if isinstance(u, dict) and "id" in u]
+        unit_render_list: list[tuple[float, dict[str, Any], float, float, float, float, float, float]] = []
+        for u in units:
+            uid = str(u["id"])
+            u_type = str(u.get("type", "barbare"))
+            u_state = str(u.get("state", "moving"))
+            x_norm = max(0.0, min(1.0, float(u.get("x", 0.0))))
+            cfg = units_cfg.get(u_type, {})
+            is_air = bool(u.get("is_air", cfg.get("is_air", False)))
+
+            uid_hash = sum((i + 1) * ord(ch) for i, ch in enumerate(uid))
+            depth_y = ((uid_hash % 17) - 8) * 0.85
+            lunge_dx = melee_lunge.get(uid, 0.0)
+
+            freq, amp, max_rot, max_sq = UNIT_ANIM_SPECS.get(u_type, (0.45, 3.5, 4.0, 0.04))
+            gait_dy = 0.0
+            rot_deg = 0.0
+            squash = 0.0
+            phase = (world_seq * freq + (uid_hash % 13) * 0.45) if is_air else (x_norm * 135.0 + (uid_hash % 13) * 0.45)
+            if status == "running":
+                if u_state == "moving":
+                    sin_p = math.sin(phase)
+                    gait_dy = (sin_p * amp) if is_air else (-abs(sin_p) * amp)
+                    rot_deg = sin_p * max_rot
+                    squash = (1.0 - abs(sin_p)) * max_sq
+                elif u_state == "attacking":
+                    gait_dy = -abs(lunge_dx) * 0.35
+                    sign = 1.0 if int(u.get("owner", 1)) == 1 else -1.0
+                    rot_deg = -sign * (abs(lunge_dx) * 0.9)
+                    squash = 0.04 if abs(lunge_dx) > 2.0 else 0.0
+
+            cx = lane_left + x_norm * lane_w + lunge_dx
+            ground_y = lane_y + 4.0 + depth_y
+            sort_key = (ground_y + 200.0) if is_air else ground_y
+            unit_render_list.append((sort_key, u, cx, ground_y, gait_dy, rot_deg, squash, phase))
+
+            owner = int(u.get("owner", 1))
+            air_off = 68.0 if is_air else 0.0
+            lift = (air_off - gait_dy) / 80.0
+            sh_rx = max(12.0, 24.0 * (1.0 - 0.3 * min(1.0, max(0.0, lift))))
+            sh_ry = max(4.0, 7.0 * (1.0 - 0.25 * min(1.0, max(0.0, lift))))
+            sh_alpha = int(round(105 * (1.0 - 0.45 * min(1.0, max(0.0, lift)))))
+            ring_col = (66, 165, 245, 165) if owner == 1 else (239, 83, 80, 165)
+            dyn_draw.ellipse(
+                (cx - sh_rx, ground_y - sh_ry, cx + sh_rx, ground_y + sh_ry),
+                fill=(10, 16, 12, sh_alpha),
+                outline=ring_col if not is_air else None,
+                width=2,
+            )
+            if status == "running" and not is_air and u_state == "moving" and abs(math.sin(phase)) < 0.32:
+                trail_dir = -1.0 if owner == 1 else 1.0
+                for d_i in range(3):
+                    dx = cx + trail_dir * (10.0 + d_i * 7.5 + (uid_hash % 5))
+                    dy = ground_y + (d_i - 1) * 2.5
+                    dr = 5.0 - d_i * 1.1
+                    dyn_draw.ellipse((dx - dr, dy - dr * 0.65, dx + dr, dy + dr * 0.65), fill=(204, 174, 130, 115 - d_i * 25))
+
+        unit_render_list.sort(key=lambda item: item[0])
+
+        for _sk, u, cx, ground_y, gait_dy, rot_deg, squash, phase in unit_render_list:
+            uid = str(u["id"])
+            u_type = str(u.get("type", "barbare"))
+            u_state = str(u.get("state", "moving"))
+            owner = int(u.get("owner", 1))
+            cfg = units_cfg.get(u_type, {})
+            is_air = bool(u.get("is_air", cfg.get("is_air", False)))
+            air_off = 68.0 if is_air else 0.0
+
+            base_h = UNIT_SPRITE_HEIGHTS.get(u_type, 54.0)
+            rig_res = self._draw_articulated_unit(
+                canvas,
+                u_type,
+                owner,
+                cx,
+                ground_y,
+                air_off,
+                gait_dy,
+                phase,
+                u_state,
+                status,
+                attack_prog_by_uid.get(uid),
+                base_h,
+            )
+            if rig_res is not None:
+                top_y, bar_max_w = rig_res
+            else:
+                spr = self._get_scaled(f"unit_{u_type}_p{owner}", base_h)
+                if spr is not None:
+                    sw_px = max(8, int(round(spr.width * (1.0 + squash))))
+                    sh_px = max(8, int(round(spr.height * (1.0 - squash))))
+                    anim_spr = spr if (sw_px == spr.width and sh_px == spr.height) else spr.resize((sw_px, sh_px), Image.Resampling.BILINEAR)
+                    if abs(rot_deg) >= 0.6:
+                        anim_spr = anim_spr.rotate(rot_deg, resample=Image.Resampling.BILINEAR, expand=True)
+                    ix = cx - anim_spr.width * 0.5
+                    iy = max(4.0, ground_y - air_off + gait_dy - anim_spr.height)
+                    self._paste_rgba(canvas, anim_spr, ix, iy)
+                    top_y = iy
+                    bar_max_w = max(24.0, min(46.0, spr.width * 0.62))
+                else:
+                    col = (66, 165, 245, 255) if owner == 1 else (239, 83, 80, 255)
+                    ix, iy = cx - 14.0, ground_y - air_off + gait_dy - 32.0
+                    dyn_draw.rounded_rectangle((ix, iy, ix + 28, iy + 32), radius=6, fill=col, outline=(255, 213, 79, 255), width=2)
+                    top_y = iy
+                    bar_max_w = 28.0
+
+            u_hp = max(0, int(u.get("hp", 1)))
+            u_max = max(1, int(u.get("max_hp", 1)))
+            ratio = max(0.0, min(1.0, u_hp / float(u_max)))
+            bx1 = cx - bar_max_w * 0.5
+            by1 = max(2.0, top_y - 8.0)
+            dyn_draw.rectangle((bx1 - 1, by1 - 1, bx1 + bar_max_w + 1, by1 + 5), fill=(12, 16, 24, 225))
+            fill_w = max(2.0, bar_max_w * ratio)
+            dyn_draw.rectangle((bx1, by1, bx1 + fill_w, by1 + 4), fill=_hp_rgb(ratio))
+
+        # FX dynamiques dessinés directement sur canvas (zéro allocation plein écran)
+        if self._static_hdv_smoke or firing_turrets or attacks or active_spells:
+            for hx, hy, hw, hh in self._static_hdv_smoke:
+                smoke_r = 9.0 + (world_seq % 5) * 2.0
+                sx = hx + hw * 0.5 + math.sin(world_seq * 0.5) * 5.0
+                sy = hy + hh * 0.2 - (world_seq % 6) * 2.2
+                dyn_draw.ellipse((sx - smoke_r, sy - smoke_r * 0.6, sx + smoke_r, sy + smoke_r * 0.6), fill=(60, 64, 72, 110))
+            for t_key in firing_turrets:
+                if t_key in self._static_turret_boxes:
+                    ix, iy, tw, th = self._static_turret_boxes[t_key]
+                    fcx = ix + tw * 0.5
+                    fcy = iy + th * 0.35
+                    dyn_draw.ellipse((fcx - 18, fcy - 18, fcx + 18, fcy + 18), fill=(255, 196, 60, 175))
+                    dyn_draw.ellipse((fcx - 8, fcy - 8, fcx + 8, fcy + 8), fill=(255, 248, 200, 235))
+            if attacks:
+                self._draw_attacks_fx(dyn_draw, canvas, attacks, lane_left, lane_w, lane_y, turret_centers)
+            if active_spells:
+                self._draw_spells_fx(dyn_draw, canvas, active_spells, lane_left, lane_w, lane_y, world_seq)
+
+        # Couches 5 & 6 pré-rendues par bandes compactes (herbes devant fondations + HUD médiéval)
+        canvas.paste(self._static_fg_strip, (0, self._static_fg_y), self._static_fg_strip)
+        canvas.paste(self._static_hud_strip, (0, 0), self._static_hud_strip)
+
+        buf = io.BytesIO()
+        canvas.save(buf, format="WEBP", quality=68, method=0)
+        return base64.b64encode(buf.getvalue())
+
+    def _draw_foreground_tufts(
+        self,
+        canvas: Any,
+        hdv_items: list[tuple[Any, float, float, int, float]],
+        lane_y: float,
+    ) -> None:
+        """Dessine des touffes d'herbe et pierres discrètes devant le pied des fondations HDV."""
+        fg_draw = ImageDraw.Draw(canvas)
+        base_y = lane_y + 13.0
+        for hdv_ref, hx, _hy, _pid, _hp_r in hdv_items:
+            h_w = float(hdv_ref if isinstance(hdv_ref, (int, float)) else hdv_ref.width)
+            for idx, (rel, sc) in enumerate(((0.08, 0.9), (0.24, 1.0), (0.48, 0.8), (0.72, 1.0), (0.90, 0.9))):
+                gx = hx + h_w * rel
+                gy = base_y + (idx % 2) * 2.0
+                fg_draw.polygon(
+                    [(gx - 4 * sc, gy + 2), (gx - 1.5 * sc, gy - 5 * sc), (gx + 1 * sc, gy + 2)],
+                    fill=(54, 106, 42, 235),
+                )
+                fg_draw.polygon(
+                    [(gx - 1 * sc, gy + 2), (gx + 2 * sc, gy - 6 * sc), (gx + 5 * sc, gy + 2)],
+                    fill=(84, 144, 54, 240),
+                )
+                if idx % 2 == 0:
+                    fg_draw.ellipse(
+                        (gx - 5 * sc, gy, gx + 1 * sc, gy + 3.5),
+                        fill=(114, 112, 102, 220),
+                        outline=(56, 56, 52, 190),
+                        width=1,
+                    )
+
+    def _draw_medieval_hud(
+        self,
+        canvas: Any,
+        p1: dict[str, Any],
+        p2: dict[str, Any],
+        status: str,
+        elapsed_sec: int,
+        paused: bool,
+        ages_by_level: dict[int, dict[str, Any]],
+    ) -> None:
+        """Dessine les cadres médiévaux bois/pierre/or, jauges de vie et blason central."""
+        d = ImageDraw.Draw(canvas)
+        romans = {1: "I", 2: "II", 3: "III", 4: "IV"}
+        card_w, card_h = 274, 48
+        top_y = 6
+
+        for pid, bdata, x0, accent, dark_acc in (
+            (1, p1, 10, (66, 165, 245, 255), (26, 74, 136, 255)),
+            (2, p2, CANVAS_W - 10 - card_w, (239, 83, 80, 255), (138, 34, 34, 255)),
+        ):
+            age_lvl = max(1, min(4, int(bdata.get("age", 1))))
+            age_name = str(ages_by_level.get(age_lvl, {}).get("name", f"Âge {age_lvl}"))
+            hp_val = max(0, int(bdata.get("hp", 1000)))
+            max_hp = max(1, int(bdata.get("max_hp", 1000)))
+            ratio = max(0.0, min(1.0, hp_val / float(max_hp)))
+
+            # Cadre bois sculpté + double bordure or forgé + rivets d'angle
+            d.rounded_rectangle((x0 + 2, top_y + 3, x0 + card_w + 2, top_y + card_h + 3), radius=7, fill=(8, 10, 14, 165))
+            d.rounded_rectangle((x0, top_y, x0 + card_w, top_y + card_h), radius=7, fill=(40, 28, 18, 240), outline=(224, 176, 70, 255), width=2)
+            d.rounded_rectangle((x0 + 3, top_y + 3, x0 + card_w - 3, top_y + card_h - 3), radius=5, outline=(102, 74, 42, 230), width=1)
+            for rx, ry in ((x0 + 6, top_y + 6), (x0 + card_w - 8, top_y + 6), (x0 + 6, top_y + card_h - 8), (x0 + card_w - 8, top_y + card_h - 8)):
+                d.ellipse((rx, ry, rx + 3, ry + 3), fill=(255, 224, 130, 255))
+
+            # Écusson de faction (avec chiffre romain de l'Âge)
+            crest_x = (x0 + 9) if pid == 1 else (x0 + card_w - 41)
+            crest_y = top_y + 7
+            d.polygon(
+                [(crest_x, crest_y), (crest_x + 32, crest_y), (crest_x + 32, crest_y + 20), (crest_x + 16, crest_y + 33), (crest_x, crest_y + 20)],
+                fill=dark_acc,
+                outline=(236, 188, 82, 255),
+                width=2,
+            )
+            r_txt = romans.get(age_lvl, str(age_lvl))
+            d.text((crest_x + 12 if len(r_txt) == 1 else crest_x + 9, crest_y + 7), r_txt, fill=(255, 240, 180, 255), font=self._font_hud)
+
+            # Libellé joueur + Jauge de PV biseautée
+            bx = (x0 + 48) if pid == 1 else (x0 + 12)
+            bw = card_w - 60
+            d.text((bx, top_y + 5), f"J{pid} • {hp_val}/{max_hp}", fill=accent, font=self._font_hud)
+            d.text((bx + bw - 82, top_y + 7), age_name[:14], fill=(235, 214, 168, 245), font=self._font_hud_sm)
+
+            bar_y = top_y + 25
+            bar_h = 14
+            d.rounded_rectangle((bx, bar_y, bx + bw, bar_y + bar_h), radius=4, fill=(16, 18, 24, 245), outline=(146, 118, 64, 240), width=1)
+            fill_w = max(4, int(round((bw - 4) * ratio)))
+            hp_col = _hp_rgb(ratio)
+            d.rounded_rectangle((bx + 2, bar_y + 2, bx + 2 + fill_w, bar_y + bar_h - 2), radius=3, fill=hp_col)
+            d.line((bx + 4, bar_y + 4, bx + fill_w, bar_y + 4), fill=(255, 255, 255, 95), width=2)
+
+        # Blason central (épées croisées + chrono/statut)
+        cw, ch = 206, 40
+        cx0 = (CANVAS_W - cw) // 2
+        d.rounded_rectangle((cx0 + 2, top_y + 3, cx0 + cw + 2, top_y + ch + 3), radius=9, fill=(8, 10, 14, 170))
+        d.rounded_rectangle((cx0, top_y, cx0 + cw, top_y + ch), radius=9, fill=(32, 24, 18, 242), outline=(224, 176, 70, 255), width=2)
+        ex, ey = cx0 + 20, top_y + ch // 2
+        d.line((ex - 8, ey + 8, ex + 8, ey - 8), fill=(210, 222, 236, 255), width=2)
+        d.line((ex - 8, ey - 8, ex + 8, ey + 8), fill=(210, 222, 236, 255), width=2)
+        d.ellipse((ex - 3, ey - 3, ex + 3, ey + 3), fill=(247, 201, 72, 255))
+
+        mins, secs = max(0, elapsed_sec) // 60, max(0, elapsed_sec) % 60
+        if status == "p1_win":
+            st_txt, st_col = "VICTOIRE J1", (100, 190, 255, 255)
+        elif status == "p2_win":
+            st_txt, st_col = "VICTOIRE J2", (255, 110, 106, 255)
+        elif paused:
+            st_txt, st_col = f"PAUSE  {mins:02d}:{secs:02d}", (255, 193, 7, 255)
+        elif status == "running":
+            st_txt, st_col = f"COMBAT  {mins:02d}:{secs:02d}", (255, 226, 138, 255)
+        else:
+            st_txt, st_col = "EN ATTENTE", (214, 222, 236, 255)
+        d.text((cx0 + 38, top_y + 11), st_txt, fill=st_col, font=self._font_hud)
+
+    def _draw_attacks_fx(
+        self,
+        fx_draw: Any,
+        fx_layer: Any,
+        attacks: list[dict[str, Any]],
+        lane_left: float,
+        lane_w: float,
+        lane_y: float,
+        turret_centers: dict[str, tuple[str, float, float]],
+    ) -> None:
+        for atk in attacks:
+            a_type = str(atk.get("type", ""))
+            style = str(atk.get("style", "arrow"))
+            owner = int(atk.get("owner", 1))
+            prog = max(0.0, min(1.0, float(atk.get("progress", 0.0))))
+            src_x = lane_left + max(0.0, min(1.0, float(atk.get("source_x", 0.0)))) * lane_w
+            dst_x = lane_left + max(0.0, min(1.0, float(atk.get("target_x", 0.0)))) * lane_w
+            src_y = lane_y - (70.0 if atk.get("source_air") else 22.0)
+            dst_y = lane_y - (70.0 if atk.get("target_air") else 22.0)
+
+            if a_type == "melee":
+                if prog > 0.72:
+                    continue
+                sx = src_x + (dst_x - src_x) * 0.45
+                sy = (src_y + dst_y) * 0.5
+                spr = self._get_scaled(f"fx_slash_p{owner}", 34.0)
+                if spr is not None:
+                    self._paste_rgba(fx_layer, spr, sx - spr.width * 0.5, sy - spr.height * 0.5)
+                else:
+                    fx_draw.ellipse((sx - 12, sy - 12, sx + 12, sy + 12), fill=(255, 224, 130, 200))
+                continue
+
+            if a_type == "turret":
+                t_key = f"p{owner}:{int(atk.get('slot', 0))}"
+                if t_key in turret_centers:
+                    _, src_x, src_y = turret_centers[t_key]
+
+            if style == "inferno":
+                beam_col = (255, 82, 82, 210) if owner == 2 else (255, 167, 38, 210)
+                fx_draw.line((src_x, src_y, dst_x, dst_y), fill=beam_col, width=5)
+                fx_draw.line((src_x, src_y, dst_x, dst_y), fill=(255, 241, 118, 235), width=2)
+                fx_draw.ellipse((dst_x - 10, dst_y - 10, dst_x + 10, dst_y + 10), fill=(255, 213, 79, 210))
+                continue
+
+            arc = 62.0 if style == "mortar" else (28.0 if style in ("arrow", "cannonball") else 18.0)
+            px = src_x + (dst_x - src_x) * prog
+            py = src_y + (dst_y - src_y) * prog - math.sin(prog * math.pi) * arc
+            prev_p = max(0.0, prog - 0.08)
+            tx = src_x + (dst_x - src_x) * prev_p
+            ty = src_y + (dst_y - src_y) * prev_p - math.sin(prev_p * math.pi) * arc
+
+            if style == "mortar":
+                if prog >= 0.85:
+                    exp_idx = 1 if prog < 0.90 else (2 if prog < 0.95 else 3)
+                    spr = self._get_scaled(f"fx_explosion_{exp_idx}", 64.0)
+                    if spr is not None:
+                        self._paste_rgba(fx_layer, spr, dst_x - spr.width * 0.5, dst_y - spr.height * 0.5)
+                    continue
+                fx_draw.line((tx, ty, px, py), fill=(255, 140, 40, 170), width=4)
+                fx_draw.ellipse((px - 15, py - 15, px + 15, py + 15), fill=(255, 130, 30, 85))
+                spr = self._get_scaled("fx_mortar_shell", 28.0)
+            elif style == "cannonball":
+                fx_draw.line((tx, ty, px, py), fill=(180, 195, 210, 160), width=3)
+                fx_draw.ellipse((px - 12, py - 12, px + 12, py + 12), fill=(255, 200, 110, 75))
+                spr = self._get_scaled("fx_cannonball", 24.0)
+            elif style == "fireball":
+                fx_draw.line((tx, ty, px, py), fill=(255, 120, 20, 180), width=4)
+                fx_draw.ellipse((px - 16, py - 16, px + 16, py + 16), fill=(255, 160, 40, 95))
+                spr = self._get_scaled(f"fx_fireball_p{owner}", 30.0)
+            elif style == "arcane":
+                fx_draw.line((tx, ty, px, py), fill=(186, 104, 200, 180), width=3)
+                fx_draw.ellipse((px - 15, py - 15, px + 15, py + 15), fill=(128, 222, 234, 95))
+                spr = self._get_scaled("fx_arcane_orb", 26.0)
+            else:
+                fx_draw.line((tx, ty, px, py), fill=(255, 225, 130, 160), width=2)
+                fx_draw.ellipse((px - 8, py - 8, px + 8, py + 8), fill=(255, 235, 150, 70))
+                spr = self._get_scaled(f"fx_arrow_p{owner}", 14.0)
+
+            if spr is not None:
+                self._paste_rgba(fx_layer, spr, px - spr.width * 0.5, py - spr.height * 0.5)
+            else:
+                fx_draw.ellipse((px - 6, py - 6, px + 6, py + 6), fill=(255, 213, 79, 230))
+
+    def _draw_spells_fx(
+        self,
+        fx_draw: Any,
+        fx_layer: Any,
+        active_spells: list[dict[str, Any]],
+        lane_left: float,
+        lane_w: float,
+        lane_y: float,
+        world_seq: int,
+    ) -> None:
+        for sp in active_spells:
+            sp_id = str(sp.get("id", ""))
+            owner = int(sp.get("owner", 1))
+            prog = max(0.0, min(1.0, float(sp.get("progress", 0.0))))
+            raw_xs = sp.get("target_xs", [])
+            xs = [max(0.0, min(1.0, float(v))) for v in raw_xs] if isinstance(raw_xs, list) else []
+
+            if sp_id == "pluie_fleches":
+                spr = self._get_scaled(f"fx_arrow_p{owner}", 16.0)
+                for idx, x_n in enumerate(xs[:6]):
+                    fx = lane_left + x_n * lane_w
+                    fy = 20.0 + ((prog + idx * 0.14) % 1.0) * (lane_y - 20.0)
+                    if spr is not None:
+                        self._paste_rgba(fx_layer, spr.rotate(-70 if owner == 1 else -110, expand=True), fx - 12, fy - 12)
+                    else:
+                        fx_draw.line((fx, fy - 14, fx, fy + 6), fill=(255, 213, 79, 230), width=3)
+            elif sp_id == "sort_guerison":
+                center_x = lane_left + (xs[0] if xs else 0.5) * lane_w
+                rad = 54.0 + math.sin(world_seq * 0.4) * 6.0
+                fx_draw.ellipse((center_x - rad, lane_y - rad * 0.7, center_x + rad, lane_y + 16), fill=(67, 191, 135, 75), outline=(165, 214, 167, 220), width=3)
+                spr = self._get_scaled("fx_heal_aura", 66.0)
+                if spr is not None:
+                    self._paste_rgba(fx_layer, spr, center_x - spr.width * 0.5, lane_y - spr.height * 0.7)
+            elif sp_id == "sort_foudre":
+                for x_n in xs[:4]:
+                    bx = lane_left + x_n * lane_w
+                    fx_draw.line((bx - 12, 0, bx + 10, lane_y * 0.45, bx - 8, lane_y * 0.72, bx + 4, lane_y), fill=(128, 222, 234, 240), width=5)
+                    spr = self._get_scaled("fx_lightning_bolt", 160.0)
+                    if spr is not None:
+                        self._paste_rgba(fx_layer, spr, bx - spr.width * 0.5, max(0.0, lane_y - spr.height))
+            elif sp_id == "pluie_meteores":
+                for idx, x_n in enumerate(xs[:4]):
+                    fall = max(0.0, min(1.0, (prog * 1.4) - idx * 0.12))
+                    mx = lane_left + x_n * lane_w - (1.0 - fall) * 70.0
+                    my = 10.0 + fall * (lane_y - 10.0)
+                    if fall >= 0.85:
+                        exp_idx = 2 if fall < 0.93 else 3
+                        spr = self._get_scaled(f"fx_explosion_{exp_idx}", 72.0)
+                        if spr is not None:
+                            self._paste_rgba(fx_layer, spr, lane_left + x_n * lane_w - spr.width * 0.5, lane_y - spr.height * 0.7)
+                    else:
+                        spr = self._get_scaled("fx_meteor", 56.0)
+                        if spr is not None:
+                            self._paste_rgba(fx_layer, spr, mx - spr.width * 0.5, my - spr.height * 0.5)
+                        else:
+                            fx_draw.ellipse((mx - 18, my - 18, mx + 18, my + 18), fill=(255, 87, 34, 230))
