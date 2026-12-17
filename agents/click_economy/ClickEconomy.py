@@ -66,7 +66,7 @@ class ClickEconomy(metaclass=Singleton):
         self._max_units_per_player: int = int(sim.get("max_units_per_player", 25))
 
         tu_cfg = self._config.get("troop_upgrades", {})
-        self._troop_upgrade_age_req: int = int(tu_cfg.get("age_required", 4))
+        self._troop_upgrade_age_req: int = int(tu_cfg.get("age_required", 5))
         self._troop_upgrade_max_level: int = int(tu_cfg.get("max_level", 5))
         self._troop_upgrade_cost_mult: float = float(tu_cfg.get("base_cost_multiplier", 6.0))
         self._troop_upgrade_min_cost: int = int(tu_cfg.get("min_base_cost", 400))

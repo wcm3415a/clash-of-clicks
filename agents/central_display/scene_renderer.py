@@ -32,57 +32,68 @@ CANVAS_H = 492
 SCENE_SCALE = CANVAS_W / 960.0
 
 UNIT_SPRITE_HEIGHTS: dict[str, float] = {
-    "gobelin": 36.0,
-    "archer": 40.0,
-    "barbare": 43.0,
-    "sorcier": 44.0,
-    "chevaucheur_cochon": 46.0,
-    "valkyrie": 46.0,
-    "archimage": 48.0,
-    "chevalier": 50.0,
-    "dragon": 58.0,
-    "geant": 64.0,
-    "pekka": 66.0,
-    "golem": 70.0,
+    "velociraptor": 40.0,
+    "dilophosaure": 42.0,
+    "trex": 68.0,
+    "asterix": 38.0,
+    "panoramix": 44.0,
+    "obelix": 64.0,
+    "aragorn": 46.0,
+    "legolas": 44.0,
+    "troll": 68.0,
+    "captain_america": 46.0,
+    "iron_man": 50.0,
+    "hulk": 70.0,
+    "jedi": 46.0,
+    "mandalorien": 48.0,
+    "at_st": 72.0,
 }
 
 # (cadence rad/pas, amplitude rebond px, amplitude rotation degrés, squash max)
 UNIT_ANIM_SPECS: dict[str, tuple[float, float, float, float]] = {
-    "gobelin": (0.65, 4.5, 5.5, 0.05),
-    "archer": (0.52, 3.5, 4.0, 0.04),
-    "chevaucheur_cochon": (0.62, 5.0, 6.0, 0.05),
-    "barbare": (0.48, 4.0, 4.5, 0.045),
-    "valkyrie": (0.50, 4.0, 5.0, 0.045),
-    "sorcier": (0.44, 3.0, 3.5, 0.035),
-    "archimage": (0.44, 3.0, 3.5, 0.035),
-    "chevalier": (0.42, 3.5, 4.0, 0.04),
-    "geant": (0.28, 2.5, 3.0, 0.04),
-    "pekka": (0.30, 2.5, 3.0, 0.04),
-    "golem": (0.24, 2.0, 2.5, 0.035),
-    "dragon": (0.32, 6.0, 4.0, 0.03),
+    "velociraptor": (0.64, 4.5, 5.5, 0.05),
+    "dilophosaure": (0.52, 3.5, 4.0, 0.04),
+    "trex": (0.26, 2.5, 3.0, 0.04),
+    "asterix": (0.56, 4.2, 4.8, 0.045),
+    "panoramix": (0.44, 3.0, 3.5, 0.035),
+    "obelix": (0.28, 2.5, 3.0, 0.04),
+    "aragorn": (0.48, 4.0, 4.5, 0.045),
+    "legolas": (0.52, 3.5, 4.0, 0.04),
+    "troll": (0.26, 2.5, 3.0, 0.04),
+    "captain_america": (0.50, 4.0, 4.5, 0.045),
+    "iron_man": (0.36, 5.5, 4.0, 0.03),
+    "hulk": (0.25, 2.5, 3.0, 0.04),
+    "jedi": (0.50, 4.0, 4.5, 0.045),
+    "mandalorien": (0.38, 5.0, 4.0, 0.03),
+    "at_st": (0.24, 2.2, 2.5, 0.035),
 }
 
-# Sockets de tourelles calibrés par Âge (1..4) en coords normalisées HDV P1 (miroir auto pour P2)
+# 3 sockets de défense dédiés par Âge (1..5) en coords normalisées HDV P1 (miroir auto pour P2)
 HDV_TURRET_SOCKETS: dict[int, tuple[dict[str, Any], ...]] = {
     1: (
-        {"is_high": False, "offset_x": 14.0, "target_h": 56.0},
-        {"is_high": True, "rx": 0.20, "ry": 0.74, "target_h": 46.0, "fg_box": (0.06, 0.65, 0.34, 0.85)},
-        {"is_high": True, "rx": 0.84, "ry": 0.74, "target_h": 46.0, "fg_box": (0.70, 0.65, 0.96, 0.85)},
+        {"is_high": True, "rx": 0.80, "ry": 0.78, "target_h": 44.0},
+        {"is_high": True, "rx": 0.42, "ry": 0.56, "target_h": 44.0},
+        {"is_high": True, "rx": 0.40, "ry": 0.24, "target_h": 42.0},
     ),
     2: (
-        {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
-        {"is_high": True, "rx": 0.80, "ry": 0.50, "target_h": 50.0, "fg_box": (0.65, 0.44, 0.94, 0.56)},
-        {"is_high": True, "rx": 0.50, "ry": 0.64, "target_h": 46.0, "fg_box": (0.37, 0.55, 0.63, 0.70)},
+        {"is_high": True, "rx": 0.82, "ry": 0.57, "target_h": 44.0},
+        {"is_high": True, "rx": 0.52, "ry": 0.51, "target_h": 44.0},
+        {"is_high": True, "rx": 0.52, "ry": 0.19, "target_h": 42.0},
     ),
     3: (
-        {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
-        {"is_high": True, "rx": 0.52, "ry": 0.47, "target_h": 50.0, "fg_box": (0.37, 0.40, 0.66, 0.52)},
-        {"is_high": True, "rx": 0.79, "ry": 0.38, "target_h": 46.0, "fg_box": (0.70, 0.31, 0.88, 0.44)},
+        {"is_high": True, "rx": 0.82, "ry": 0.62, "target_h": 44.0},
+        {"is_high": True, "rx": 0.50, "ry": 0.44, "target_h": 44.0},
+        {"is_high": True, "rx": 0.27, "ry": 0.14, "target_h": 42.0},
     ),
     4: (
-        {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
-        {"is_high": True, "rx": 0.52, "ry": 0.61, "target_h": 52.0, "fg_box": (0.38, 0.53, 0.66, 0.67)},
-        {"is_high": True, "rx": 0.77, "ry": 0.43, "target_h": 46.0, "fg_box": (0.69, 0.36, 0.90, 0.49)},
+        {"is_high": True, "rx": 0.78, "ry": 0.82, "target_h": 44.0},
+        {"is_high": True, "rx": 0.74, "ry": 0.60, "target_h": 44.0},
+        {"is_high": True, "rx": 0.72, "ry": 0.37, "target_h": 42.0},
+    ),
+    5: (
+        {"is_high": True, "rx": 0.76, "ry": 0.68, "target_h": 44.0},
+        {"is_high": True, "rx": 0.52, "ry": 0.46, "target_h": 44.0},
+        {"is_high": True, "rx": 0.52, "ry": 0.24, "target_h": 42.0},
     ),
 }
 
@@ -101,6 +112,8 @@ class BattlefieldRenderer:
     def __init__(self, sprites_dir: Path) -> None:
         self._sprites_dir = Path(sprites_dir)
         self._available = False
+        self._bg_srcs_492: dict[int, Any] = {}
+        self._current_bg_age: int = 1
         self._bg_src_492: Any = None
         self._bg_base: Any = None
         self._canvas_h: int = CANVAS_H
@@ -111,7 +124,7 @@ class BattlefieldRenderer:
         self._rig_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
         self._rot_limb_cache: dict[tuple[int, int, float, float], tuple[Any, float, float]] = {}
         self._terrain_with_farms: Any = None
-        self._drawn_farms: set[tuple[int, str]] = set()
+        self._drawn_farms: set[tuple[int, str, int]] = set()
         self._terrain_with_structures: Any = None
         self._structures_base_key: tuple[Any, ...] | None = None
         self._drawn_turrets: dict[str, str] = {}
@@ -163,12 +176,24 @@ class BattlefieldRenderer:
         return clean.crop(bbox) if bbox else clean
 
     def _preload(self) -> None:
-        bg_path = self._sprites_dir / "bg_battlefield.png"
-        if not bg_path.is_file():
-            return
+        fallback_bg_path = self._sprites_dir / "bg_battlefield.png"
         try:
-            raw_bg = Image.open(bg_path).convert("RGB")
-            self._bg_src_492 = raw_bg.resize((CANVAS_W, CANVAS_H), Image.Resampling.LANCZOS)
+            fallback_bg: Any = None
+            if fallback_bg_path.is_file():
+                fallback_bg = Image.open(fallback_bg_path).convert("RGB").resize((CANVAS_W, CANVAS_H), Image.Resampling.LANCZOS)
+            self._bg_srcs_492.clear()
+            for age_lvl in range(1, 6):
+                age_bg_path = self._sprites_dir / f"bg_age_{age_lvl}.png"
+                if age_bg_path.is_file():
+                    self._bg_srcs_492[age_lvl] = (
+                        Image.open(age_bg_path).convert("RGB").resize((CANVAS_W, CANVAS_H), Image.Resampling.LANCZOS)
+                    )
+                elif fallback_bg is not None:
+                    self._bg_srcs_492[age_lvl] = fallback_bg
+            if not self._bg_srcs_492:
+                return
+            self._current_bg_age = 1
+            self._bg_src_492 = self._bg_srcs_492.get(1) or next(iter(self._bg_srcs_492.values()))
             self._bg_base = self._bg_src_492.copy()
             self._canvas_h = CANVAS_H
             self._bg_offset_y = 0
@@ -185,11 +210,11 @@ class BattlefieldRenderer:
             return
 
         for png_path in sorted(self._sprites_dir.glob("*.png")):
-            if png_path.stem == "bg_battlefield":
+            if png_path.stem == "bg_battlefield" or png_path.stem.startswith("bg_age_"):
                 continue
             try:
                 im = Image.open(png_path).convert("RGBA")
-                if png_path.stem.startswith(("hdv_", "turret_", "farm_", "unit_dragon")):
+                if png_path.stem.startswith(("hdv_", "turret_", "farm_", "unit_iron_man", "unit_mandalorien")):
                     im = self._strip_baked_shadow(im)
                 self._sprites[png_path.stem] = im
             except Exception:
@@ -369,13 +394,13 @@ class BattlefieldRenderer:
         arm_b_ang = 0.0
         torso_ang = 0.0
         if status == "running":
-            if unit_id == "dragon":
+            if unit_id in ("iron_man", "mandalorien"):
                 s = math.sin(phase)
-                arm_f_ang = s * 34.0 * dir_sign
-                arm_b_ang = -s * 28.0 * dir_sign
-                torso_ang = math.cos(phase) * 4.5 * dir_sign
-                leg_f_ang = s * 10.0 * dir_sign
-                leg_b_ang = -s * 10.0 * dir_sign
+                arm_f_ang = s * 10.0 * dir_sign
+                arm_b_ang = -s * 12.0 * dir_sign
+                torso_ang = dir_sign * (4.0 + math.cos(phase) * 2.5)
+                leg_f_ang = -dir_sign * (8.0 + s * 5.0)
+                leg_b_ang = -dir_sign * (6.0 - s * 5.0)
             elif u_state == "moving":
                 s = math.sin(phase)
                 leg_f_ang = s * 25.0
@@ -402,20 +427,12 @@ class BattlefieldRenderer:
             rx = (1.0 - rel_x) if is_p2 else rel_x
             return tx + tw * rx
 
-        if unit_id == "dragon":
-            af_anc = (_ax(0.30), ty + th * 0.24)
-            ab_anc = (_ax(0.68), ty + th * 0.24)
-            lf_anc = (_ax(0.38), ty + th * 0.78)
-            lb_anc = (_ax(0.62), ty + th * 0.78)
-            af_piv = (0.20 if is_p2 else 0.80, 0.75)
-            ab_piv = (0.80 if is_p2 else 0.20, 0.75)
-        else:
-            ab_anc = (_ax(0.20), ty + th * 0.36)
-            af_anc = (_ax(0.80), ty + th * 0.34)
-            lb_anc = (_ax(0.38), ty + th * 0.84)
-            lf_anc = (_ax(0.62), ty + th * 0.84)
-            ab_piv = (0.25 if is_p2 else 0.75, 0.16)
-            af_piv = (0.75 if is_p2 else 0.25, 0.16)
+        ab_anc = (_ax(0.20), ty + th * 0.36)
+        af_anc = (_ax(0.80), ty + th * 0.34)
+        lb_anc = (_ax(0.38), ty + th * 0.84)
+        lf_anc = (_ax(0.62), ty + th * 0.84)
+        ab_piv = (0.25 if is_p2 else 0.75, 0.16)
+        af_piv = (0.75 if is_p2 else 0.25, 0.16)
 
         leg_piv = (0.5, 0.14)
 
@@ -435,8 +452,13 @@ class BattlefieldRenderer:
             return
         canvas.paste(img, (ix, iy), img)
 
-    def _ensure_canvas_height(self, target_w: float, target_h: float) -> tuple[int, int]:
-        """Adapte la hauteur du canvas au ratio Whiteboard pour un plein écran sans bandes noires ni déformation."""
+    def _ensure_canvas_height(self, target_w: float, target_h: float, bg_age: int = 1) -> tuple[int, int]:
+        """Adapte la hauteur et le fond d'âge (max J1/J2) du canvas pour un plein écran dynamique."""
+        clamped_age = max(1, min(5, int(bg_age)))
+        if clamped_age != self._current_bg_age and clamped_age in self._bg_srcs_492:
+            self._current_bg_age = clamped_age
+            self._bg_src_492 = self._bg_srcs_492[clamped_age]
+            self._bg_base = None
         if self._bg_src_492 is None:
             return (CANVAS_H, 0)
         if target_w <= 0 or target_h <= 0:
@@ -498,21 +520,26 @@ class BattlefieldRenderer:
             sorted(
                 str(sp.get("id", ""))
                 for sp in active_spells
-                if str(sp.get("id", "")) in ("sort_foudre", "pluie_meteores", "sort_guerison")
+                if str(sp.get("id", ""))
+                in ("eruption_volcan", "potion_magique", "foudre_gandalf", "frappe_thor", "etoile_mort")
             )
         )
+        p1_age = max(1, min(5, int(p1.get("age", 1))))
+        p2_age = max(1, min(5, int(p2.get("age", 1))))
+        highest_age = max(p1_age, p2_age)
         p1_low = int(p1.get("hp", 1000)) < max(1, int(p1.get("max_hp", 1000))) * 0.5
         p2_low = int(p2.get("hp", 1000)) < max(1, int(p2.get("max_hp", 1000))) * 0.5
         return (
             self._canvas_h,
+            highest_age,
             status in ("p1_win", "p2_win"),
             ambient_spells,
             p1_low,
             p2_low,
-            int(p1.get("age", 1)),
+            p1_age,
             tuple(p1.get("turret_slots") or p1.get("turrets") or []),
             p1_built,
-            int(p2.get("age", 1)),
+            p2_age,
             tuple(p2.get("turret_slots") or p2.get("turrets") or []),
             p2_built,
         )
@@ -556,8 +583,9 @@ class BattlefieldRenderer:
         }
         fallback_slots = tuple(fixed_slots.values())
 
-        desired_list: list[tuple[int, str]] = []
+        desired_list: list[tuple[int, str, int]] = []
         for pid, bdata in ((1, p1), (2, p2)):
+            age_lvl = max(1, min(5, int(bdata.get("age", 1))))
             raw_blds = bdata.get("buildings", {})
             if not isinstance(raw_blds, dict):
                 continue
@@ -566,7 +594,7 @@ class BattlefieldRenderer:
                 if extra_b not in ordered and int(raw_blds.get(extra_b, 0) or 0) > 0:
                     ordered.append(str(extra_b))
             for b_id in ordered:
-                desired_list.append((pid, b_id))
+                desired_list.append((pid, b_id, age_lvl))
 
         desired_set = set(desired_list)
         if self._terrain_with_farms is None or not self._drawn_farms.issubset(desired_set):
@@ -581,41 +609,39 @@ class BattlefieldRenderer:
         t_draw = ImageDraw.Draw(terrain, "RGBA")
         # Dessiner d'abord les rangées du haut (base_y plus petit) pour le recouvrement naturel
         slot_by_order = {b: idx for idx, b in enumerate(farm_order)}
-        placed: list[tuple[float, int, str, float, float, float]] = []
-        for pid, b_id in missing:
+        placed: list[tuple[float, int, str, int, float, float, float]] = []
+        for pid, b_id, age_lvl in missing:
             if b_id in fixed_slots:
                 cx_p1, base_y, target_h = fixed_slots[b_id]
             else:
                 idx = slot_by_order.get(b_id, 0) % len(fallback_slots)
                 cx_p1, base_y, target_h = fallback_slots[idx]
             base_y = base_y + self._bg_offset_y
-            placed.append((base_y, pid, b_id, cx_p1, base_y, target_h))
+            placed.append((base_y, pid, b_id, age_lvl, cx_p1, base_y, target_h))
         placed.sort(key=lambda it: it[0])
 
-        for _by, pid, b_id, cx_p1, base_y, target_h in placed:
-            f_img = self._get_scaled(f"farm_{b_id}_p{pid}", target_h)
+        for _by, pid, b_id, age_lvl, cx_p1, base_y, target_h in placed:
+            age_key = f"farm_{b_id}_age_{age_lvl}_p{pid}"
+            f_img = self._get_scaled(age_key, target_h)
             if f_img is None:
-                self._drawn_farms.add((pid, b_id))
+                f_img = self._get_scaled(f"farm_{b_id}_p{pid}", target_h)
+            if f_img is None:
+                self._drawn_farms.add((pid, b_id, age_lvl))
                 continue
             f_img = self._harmonize_team(f_img, is_p2=False)
             cx = cx_p1 if pid == 1 else (CANVAS_W - cx_p1)
             fx = cx - f_img.width * 0.5
             fy = min(lane_y - 12.0, base_y) - f_img.height
-            # Ombre de contact douce fondue dans l'herbe de la colline
+            # Ombre de contact douce fondue dans le sol selon l'ère
+            shadow_col = (14, 18, 28, 120) if age_lvl >= 4 else (24, 38, 18, 95)
             t_draw.ellipse(
                 (fx + f_img.width * 0.12, base_y - 5.0, fx + f_img.width * 0.88, base_y + 3.0),
-                fill=(24, 38, 18, 95),
+                fill=shadow_col,
             )
             self._paste_rgba(terrain, f_img, fx, fy)
-            # Touffes d'herbe & cailloux de premier plan au pied du bâtiment pour l'ancrer dans la colline
-            for g_i, rel in enumerate((0.14, 0.34, 0.56, 0.78)):
-                gx = fx + f_img.width * rel
-                gy = base_y + (g_i % 2) * 1.5
-                t_draw.polygon([(gx - 4, gy + 2), (gx - 1, gy - 5), (gx + 2, gy + 2)], fill=(58, 114, 42, 235))
-                t_draw.polygon([(gx, gy + 2), (gx + 3, gy - 6), (gx + 6, gy + 2)], fill=(96, 152, 56, 240))
-                if g_i % 2 == 0:
-                    t_draw.ellipse((gx - 4, gy, gx + 2, gy + 3), fill=(116, 114, 102, 215))
-            self._drawn_farms.add((pid, b_id))
+            # Détails d'ancrage au pied du bâtiment adaptés à l'âge du joueur
+            self._draw_ground_anchors(t_draw, fx, f_img.width, base_y, age_lvl)
+            self._drawn_farms.add((pid, b_id, age_lvl))
 
         return terrain
 
@@ -769,8 +795,8 @@ class BattlefieldRenderer:
     ) -> Any:
         """Incruste HDV et tourelles dans le décor une seule fois (incrémental si ajout de tourelle)."""
         terrain_farms = self._get_terrain_with_farms(p1, p2, farm_order, lane_y)
-        p1_age = max(1, min(4, int(p1.get("age", 1))))
-        p2_age = max(1, min(4, int(p2.get("age", 1))))
+        p1_age = max(1, min(5, int(p1.get("age", 1))))
+        p2_age = max(1, min(5, int(p2.get("age", 1))))
 
         desired_turrets: dict[str, tuple[int, int, str]] = {}
         for pid, pkey, bdata in ((1, "p1", p1), (2, "p2", p2)):
@@ -881,12 +907,14 @@ class BattlefieldRenderer:
         ch = self._canvas_h
         for sp in active_spells:
             sp_id = str(sp.get("id", ""))
-            if sp_id == "sort_foudre":
+            if sp_id in ("foudre_gandalf", "frappe_thor"):
                 back_draw.rectangle((0, 0, CANVAS_W, ch), fill=(30, 80, 145, 44))
-            elif sp_id == "pluie_meteores":
+            elif sp_id == "eruption_volcan":
                 back_draw.rectangle((0, 0, CANVAS_W, ch), fill=(120, 28, 18, 48))
-            elif sp_id == "sort_guerison":
+            elif sp_id == "potion_magique":
                 back_draw.rectangle((0, 0, CANVAS_W, ch), fill=(30, 110, 60, 32))
+            elif sp_id == "etoile_mort":
+                back_draw.rectangle((0, 0, CANVAS_W, ch), fill=(10, 46, 22, 56))
         if status in ("p1_win", "p2_win"):
             back_draw.rectangle((0, 0, CANVAS_W, ch), fill=(10, 14, 22, 62))
 
@@ -927,15 +955,16 @@ class BattlefieldRenderer:
         if not self._available or self._bg_base is None:
             return b""
 
-        self._ensure_canvas_height(target_w, target_h)
+        bases = world_state.get("bases", {})
+        p1 = bases.get("p1", {"hp": 1000, "max_hp": 1000, "age": 1})
+        p2 = bases.get("p2", {"hp": 1000, "max_hp": 1000, "age": 1})
+        highest_age = max(1, min(5, max(int(p1.get("age", 1)), int(p2.get("age", 1)))))
+        self._ensure_canvas_height(target_w, target_h, bg_age=highest_age)
         lane_left = CANVAS_W * 0.145
         lane_right = CANVAS_W * 0.855
         lane_w = lane_right - lane_left
         lane_y = CANVAS_H * 0.70 + self._bg_offset_y
 
-        bases = world_state.get("bases", {})
-        p1 = bases.get("p1", {"hp": 1000, "max_hp": 1000, "age": 1})
-        p2 = bases.get("p2", {"hp": 1000, "max_hp": 1000, "age": 1})
         status = str(world_state.get("match_status", "waiting"))
         elapsed_sec = int(world_state.get("elapsed_sec", 0))
         paused = bool(world_state.get("paused", False))
@@ -980,7 +1009,7 @@ class BattlefieldRenderer:
         unit_render_list: list[tuple[float, dict[str, Any], float, float, float, float, float, float]] = []
         for u in units:
             uid = str(u["id"])
-            u_type = str(u.get("type", "barbare"))
+            u_type = str(u.get("type", "velociraptor"))
             u_state = str(u.get("state", "moving"))
             x_norm = max(0.0, min(1.0, float(u.get("x", 0.0))))
             cfg = units_cfg.get(u_type, {})
@@ -1040,7 +1069,7 @@ class BattlefieldRenderer:
 
         for _sk, u, cx, ground_y, gait_dy, rot_deg, squash, phase in unit_render_list:
             uid = str(u["id"])
-            u_type = str(u.get("type", "barbare"))
+            u_type = str(u.get("type", "velociraptor"))
             u_state = str(u.get("state", "moving"))
             owner = int(u.get("owner", 1))
             cfg = units_cfg.get(u_type, {})
@@ -1048,7 +1077,7 @@ class BattlefieldRenderer:
             air_off = 54.0 if is_air else 0.0
 
             base_h = UNIT_SPRITE_HEIGHTS.get(u_type, 44.0)
-            rig_res = None if u_type == "dragon" else self._draw_articulated_unit(
+            rig_res = self._draw_articulated_unit(
                 canvas,
                 u_type,
                 owner,
@@ -1067,24 +1096,14 @@ class BattlefieldRenderer:
             else:
                 spr = self._get_scaled(f"unit_{u_type}_p{owner}", base_h)
                 if spr is not None:
-                    if u_type == "dragon":
-                        flap = math.sin(phase * 2.0) if status == "running" else 0.0
-                        sw_px = max(8, int(round(spr.width * (1.0 - flap * 0.045))))
-                        sh_px = max(8, int(round(spr.height * (1.0 + flap * 0.07))))
-                    else:
-                        sw_px = max(8, int(round(spr.width * (1.0 + squash))))
-                        sh_px = max(8, int(round(spr.height * (1.0 - squash))))
+                    sw_px = max(8, int(round(spr.width * (1.0 + squash))))
+                    sh_px = max(8, int(round(spr.height * (1.0 - squash))))
                     anim_spr = spr if (sw_px == spr.width and sh_px == spr.height) else spr.resize((sw_px, sh_px), Image.Resampling.BILINEAR)
                     if abs(rot_deg) >= 0.6:
                         anim_spr = anim_spr.rotate(rot_deg, resample=Image.Resampling.BILINEAR, expand=True)
                     ix = cx - anim_spr.width * 0.5
                     iy = max(4.0, ground_y - air_off + gait_dy - anim_spr.height)
                     self._paste_rgba(canvas, anim_spr, ix, iy)
-                    if u_type == "dragon" and u_state == "attacking" and status == "running":
-                        mx = cx + (17.0 if owner == 1 else -17.0)
-                        my = iy + anim_spr.height * 0.45
-                        dyn_draw.ellipse((mx - 7, my - 6, mx + 7, my + 6), fill=(255, 160, 32, 145))
-                        dyn_draw.ellipse((mx - 3, my - 3, mx + 3, my + 3), fill=(255, 240, 150, 220))
                     top_y = iy
                     bar_max_w = max(24.0, min(46.0, spr.width * 0.62))
                 else:
@@ -1130,29 +1149,91 @@ class BattlefieldRenderer:
         canvas.save(buf, format="WEBP", quality=60, method=0)
         return base64.b64encode(buf.getvalue())
 
+    def _draw_ground_anchors(
+        self,
+        draw: Any,
+        fx: float,
+        width: float,
+        base_y: float,
+        age_lvl: int,
+    ) -> None:
+        """Dessine des détails d'ancrage au sol adaptés à l'ère (herbe, pierre, trottoir ou métal)."""
+        if age_lvl <= 2:
+            c_dark = (58, 114, 42, 235)
+            c_light = (96, 152, 56, 240)
+            for g_i, rel in enumerate((0.14, 0.34, 0.56, 0.78)):
+                gx = fx + width * rel
+                gy = base_y + (g_i % 2) * 1.5
+                draw.polygon([(gx - 4, gy + 2), (gx - 1, gy - 5), (gx + 2, gy + 2)], fill=c_dark)
+                draw.polygon([(gx, gy + 2), (gx + 3, gy - 6), (gx + 6, gy + 2)], fill=c_light)
+                if g_i % 2 == 0:
+                    draw.ellipse((gx - 4, gy, gx + 2, gy + 3), fill=(116, 114, 102, 215))
+        elif age_lvl == 3:
+            for g_i, rel in enumerate((0.14, 0.34, 0.56, 0.78)):
+                gx = fx + width * rel
+                gy = base_y + (g_i % 2) * 1.5
+                draw.ellipse((gx - 5, gy - 1, gx + 3, gy + 3), fill=(104, 108, 114, 225))
+                if g_i % 2 == 1:
+                    draw.polygon([(gx - 2, gy + 2), (gx + 1, gy - 4), (gx + 4, gy + 2)], fill=(72, 96, 54, 220))
+        elif age_lvl == 4:
+            draw.rounded_rectangle(
+                (fx + width * 0.08, base_y - 2, fx + width * 0.92, base_y + 3),
+                radius=2,
+                fill=(96, 106, 124, 200),
+            )
+            for rel in (0.16, 0.82):
+                gx = fx + width * rel
+                draw.ellipse((gx - 5, base_y - 4, gx + 5, base_y + 2), fill=(52, 108, 62, 220))
+        else:
+            draw.rounded_rectangle(
+                (fx + width * 0.08, base_y - 2, fx + width * 0.92, base_y + 3),
+                radius=2,
+                fill=(58, 68, 84, 220),
+            )
+            for rel in (0.18, 0.50, 0.82):
+                gx = fx + width * rel
+                draw.ellipse((gx - 2, base_y - 1, gx + 2, base_y + 2), fill=(96, 212, 248, 190))
+
     def _draw_foreground_tufts(
         self,
         canvas: Any,
         hdv_items: list[tuple[Any, float, float, int, float]],
         lane_y: float,
     ) -> None:
-        """Dessine des touffes d'herbe et pierres discrètes devant la ligne de fondation horizontale des HDV."""
+        """Dessine des détails de sol discrets devant la fondation des HDV selon l'âge affiché."""
         fg_draw = ImageDraw.Draw(canvas)
         base_y = lane_y + 14.0
+        age_lvl = max(1, min(5, int(self._current_bg_age)))
         for hdv_ref, hx, _hy, _pid, _hp_r in hdv_items:
             h_w = float(hdv_ref if isinstance(hdv_ref, (int, float)) else hdv_ref.width)
             for idx, (rel, sc) in enumerate(((0.06, 0.9), (0.24, 1.0), (0.45, 0.8), (0.68, 1.0), (0.90, 0.9))):
                 gx = hx + h_w * rel
                 gy = base_y + (idx % 2) * 1.5
-                fg_draw.polygon(
-                    [(gx - 4 * sc, gy + 2), (gx - 1.5 * sc, gy - 4.5 * sc), (gx + 1 * sc, gy + 2)],
-                    fill=(54, 106, 42, 235),
-                )
-                fg_draw.polygon(
-                    [(gx - 1 * sc, gy + 2), (gx + 2 * sc, gy - 5.5 * sc), (gx + 5 * sc, gy + 2)],
-                    fill=(84, 144, 54, 240),
-                )
-                if idx % 2 == 0:
+                if age_lvl <= 2:
+                    fg_draw.polygon(
+                        [(gx - 4 * sc, gy + 2), (gx - 1.5 * sc, gy - 4.5 * sc), (gx + 1 * sc, gy + 2)],
+                        fill=(54, 106, 42, 235),
+                    )
+                    fg_draw.polygon(
+                        [(gx - 1 * sc, gy + 2), (gx + 2 * sc, gy - 5.5 * sc), (gx + 5 * sc, gy + 2)],
+                        fill=(84, 144, 54, 240),
+                    )
+                elif age_lvl == 3:
+                    fg_draw.ellipse(
+                        (gx - 4 * sc, gy - 1, gx + 4 * sc, gy + 3),
+                        fill=(96, 102, 110, 220),
+                    )
+                elif age_lvl == 4:
+                    fg_draw.rectangle(
+                        (gx - 4 * sc, gy - 1, gx + 4 * sc, gy + 3),
+                        fill=(88, 98, 116, 200),
+                    )
+                else:
+                    fg_draw.ellipse(
+                        (gx - 2.5 * sc, gy - 1, gx + 2.5 * sc, gy + 2.5),
+                        fill=(86, 198, 240, 175),
+                    )
+                if idx % 2 == 0 and age_lvl <= 3:
                     fg_draw.ellipse(
                         (gx - 5 * sc, gy - 0.5, gx + 1.5 * sc, gy + 3.0),
                         fill=(116, 112, 102, 220),
@@ -1172,7 +1253,7 @@ class BattlefieldRenderer:
     ) -> None:
         """Dessine les cadres médiévaux bois/pierre/or, jauges de vie et blason central."""
         d = ImageDraw.Draw(canvas)
-        romans = {1: "I", 2: "II", 3: "III", 4: "IV"}
+        romans = {1: "I", 2: "II", 3: "III", 4: "IV", 5: "V"}
         card_w, card_h = 274, 48
         top_y = 6
 
@@ -1180,7 +1261,7 @@ class BattlefieldRenderer:
             (1, p1, 10, (66, 165, 245, 255), (26, 74, 136, 255)),
             (2, p2, CANVAS_W - 10 - card_w, (239, 83, 80, 255), (138, 34, 34, 255)),
         ):
-            age_lvl = max(1, min(4, int(bdata.get("age", 1))))
+            age_lvl = max(1, min(5, int(bdata.get("age", 1))))
             age_name = str(ages_by_level.get(age_lvl, {}).get("name", f"Âge {age_lvl}"))
             hp_val = max(0, int(bdata.get("hp", 1000)))
             max_hp = max(1, int(bdata.get("max_hp", 1000)))
@@ -1327,13 +1408,18 @@ class BattlefieldRenderer:
                     continue
                 sx = src_x + (dst_x - src_x) * 0.45
                 sy = (src_y + dst_y) * 0.5
+                if style == "lightsaber":
+                    saber_outer = (56, 186, 255, 220) if owner == 1 else (255, 72, 72, 220)
+                    fx_draw.arc((sx - 20, sy - 24, sx + 20, sy + 20), -60, 75, fill=saber_outer, width=6)
+                    fx_draw.arc((sx - 18, sy - 22, sx + 18, sy + 18), -55, 70, fill=(242, 252, 255, 245), width=2)
+                    continue
                 if style == "aoe_cleave":
-                    wave_r = 12.0 + prog * 28.0
-                    alpha_w = int(round(200 * (1.0 - prog / 0.75)))
+                    wave_r = 14.0 + prog * 30.0
+                    alpha_w = int(round(210 * (1.0 - prog / 0.75)))
                     fx_draw.ellipse(
                         (sx - wave_r, sy - wave_r * 0.55, sx + wave_r, sy + wave_r * 0.55),
-                        outline=(255, 198, 72, max(40, alpha_w)),
-                        width=3,
+                        outline=(118, 242, 92, max(40, alpha_w)),
+                        width=4,
                     )
                 spr = self._get_scaled(f"fx_slash_p{owner}", 34.0)
                 if spr is not None:
@@ -1349,74 +1435,57 @@ class BattlefieldRenderer:
                 if t_key in turret_centers:
                     _, src_x, src_y = turret_centers[t_key]
 
+            if style == "electric":
+                mx1 = src_x + (dst_x - src_x) * 0.35
+                my1 = src_y + (dst_y - src_y) * 0.30 - 12.0 * math.sin(prog * 14.0)
+                mx2 = src_x + (dst_x - src_x) * 0.70
+                my2 = src_y + (dst_y - src_y) * 0.72 + 10.0 * math.cos(prog * 14.0)
+                fx_draw.line((src_x, src_y, mx1, my1, mx2, my2, dst_x, dst_y), fill=(64, 214, 255, 215), width=5)
+                fx_draw.line((src_x, src_y, mx1, my1, mx2, my2, dst_x, dst_y), fill=(232, 252, 255, 245), width=2)
+                fx_draw.ellipse((dst_x - 10, dst_y - 10, dst_x + 10, dst_y + 10), fill=(116, 232, 255, 190))
+                continue
+
             if style in ("inferno", "inferno_beam"):
-                outer_col = (255, 72, 62, 165) if owner == 2 else (255, 152, 32, 165)
-                mid_col = (255, 132, 52, 225) if owner == 2 else (255, 196, 64, 225)
+                outer_col = (62, 232, 92, 165)
+                mid_col = (142, 255, 148, 230)
                 fx_draw.line((src_x, src_y, dst_x, dst_y), fill=outer_col, width=8)
                 fx_draw.line((src_x, src_y, dst_x, dst_y), fill=mid_col, width=4)
-                fx_draw.line((src_x, src_y, dst_x, dst_y), fill=(255, 248, 175, 245), width=2)
-                fx_draw.ellipse((dst_x - 13, dst_y - 13, dst_x + 13, dst_y + 13), fill=(255, 140, 40, 150))
-                fx_draw.ellipse((dst_x - 7, dst_y - 7, dst_x + 7, dst_y + 7), fill=(255, 242, 140, 235))
+                fx_draw.line((src_x, src_y, dst_x, dst_y), fill=(242, 255, 244, 250), width=2)
+                fx_draw.ellipse((dst_x - 14, dst_y - 14, dst_x + 14, dst_y + 14), fill=(72, 238, 108, 155))
+                fx_draw.ellipse((dst_x - 7, dst_y - 7, dst_x + 7, dst_y + 7), fill=(232, 255, 236, 235))
                 continue
 
-            if style == "dragon_fire":
-                # Jet de flammes animé craché depuis la gueule du dragon vers la cible
-                mouth_x = src_x + (18.0 if owner == 1 else -18.0)
-                mouth_y = src_y - 4.0
-                dx = dst_x - mouth_x
-                dy = dst_y - mouth_y
-                dist = math.hypot(dx, dy)
-                if dist < 1e-3:
-                    ux, uy = (1.0 if owner == 1 else -1.0), 0.0
+            if style in ("repulsor", "laser"):
+                px = src_x + (dst_x - src_x) * prog
+                py = src_y + (dst_y - src_y) * prog
+                prev_p = max(0.0, prog - 0.14)
+                tx_b = src_x + (dst_x - src_x) * prev_p
+                ty_b = src_y + (dst_y - src_y) * prev_p
+                if style == "repulsor":
+                    b_col, b_core = (62, 214, 255, 230), (236, 252, 255, 255)
                 else:
-                    ux, uy = dx / dist, dy / dist
-                nx, ny = -uy, ux
-
-                reach = min(1.0, 0.28 + prog * 1.15)
-                alpha_sc = 1.0 if prog < 0.78 else max(0.25, (1.0 - prog) / 0.22)
-                tip_x = mouth_x + dx * reach
-                tip_y = mouth_y + dy * reach
-                wobble = math.sin(prog * 18.0) * 3.5
-
-                # Cône de flammes en 3 couches (rouge -> orange vif -> cœur incandescent)
-                cone_specs = (
-                    (3.5, 16.0, (235, 58, 22, int(175 * alpha_sc))),
-                    (2.5, 10.5, (255, 142, 28, int(215 * alpha_sc))),
-                    (1.5, 5.0, (255, 242, 140, int(245 * alpha_sc))),
-                )
-                for r0, r1, col in cone_specs:
-                    poly = [
-                        (mouth_x + nx * r0, mouth_y + ny * r0),
-                        (tip_x + nx * (r1 + wobble * 0.4), tip_y + ny * (r1 + wobble * 0.4)),
-                        (tip_x + ux * 6.0, tip_y + uy * 6.0 + wobble * 0.3),
-                        (tip_x - nx * (r1 - wobble * 0.4), tip_y - ny * (r1 - wobble * 0.4)),
-                        (mouth_x - nx * r0, mouth_y - ny * r0),
-                    ]
-                    fx_draw.polygon(poly, fill=col)
-
-                # Langues de feu roulantes & braises le long du jet
-                for k in range(5):
-                    frac = (0.18 + k * 0.20) * reach
-                    px_f = mouth_x + dx * frac + nx * math.sin(prog * 14.0 + k * 1.7) * 3.2
-                    py_f = mouth_y + dy * frac + ny * math.sin(prog * 14.0 + k * 1.7) * 3.2
-                    pr = 4.0 + k * 1.4
-                    fx_draw.ellipse((px_f - pr, py_f - pr, px_f + pr, py_f + pr), fill=(255, 130, 24, int(185 * alpha_sc)))
-                    fx_draw.ellipse((px_f - pr * 0.45, py_f - pr * 0.45, px_f + pr * 0.45, py_f + pr * 0.45), fill=(255, 236, 130, int(230 * alpha_sc)))
-
-                if reach >= 0.65:
-                    ir = 12.0 + math.sin(prog * 12.0) * 3.0
-                    fx_draw.ellipse((dst_x - ir, dst_y - ir * 0.75, dst_x + ir, dst_y + ir * 0.75), fill=(255, 110, 20, int(145 * alpha_sc)))
-                    fx_draw.ellipse((dst_x - ir * 0.5, dst_y - ir * 0.4, dst_x + ir * 0.5, dst_y + ir * 0.4), fill=(255, 232, 110, int(210 * alpha_sc)))
+                    b_col = (72, 242, 106, 235) if owner == 1 else (255, 76, 72, 235)
+                    b_core = (242, 255, 244, 255)
+                fx_draw.line((tx_b, ty_b, px, py), fill=b_col, width=6)
+                fx_draw.line((tx_b, ty_b, px, py), fill=b_core, width=2)
+                fx_draw.ellipse((px - 5, py - 5, px + 5, py + 5), fill=b_core)
                 continue
 
-            is_mortar = style in ("mortar", "mortar_shell")
-            arc = 64.0 if is_mortar else (26.0 if style in ("arrow", "cannonball") else 18.0)
+            is_mortar = style in ("mortar", "mortar_shell", "menhir")
+            arc = 64.0 if style in ("mortar", "mortar_shell") else (48.0 if style == "menhir" else (26.0 if style in ("arrow", "cannonball", "venom", "potion") else 18.0))
             px = src_x + (dst_x - src_x) * prog
             py = src_y + (dst_y - src_y) * prog - math.sin(prog * math.pi) * arc
             prev_p = max(0.0, prog - 0.08)
             tx = src_x + (dst_x - src_x) * prev_p
             ty = src_y + (dst_y - src_y) * prev_p - math.sin(prev_p * math.pi) * arc
 
+            if style == "menhir":
+                if prog >= 0.85:
+                    fx_draw.ellipse((dst_x - 16, dst_y - 10, dst_x + 16, dst_y + 10), fill=(168, 162, 148, 185))
+                else:
+                    fx_draw.line((tx, ty, px, py), fill=(182, 188, 198, 130), width=3)
+                    fx_draw.polygon([(px - 5, py - 9), (px + 5, py - 9), (px + 8, py + 8), (px - 8, py + 8)], fill=(138, 144, 158, 255), outline=(28, 32, 42, 240))
+                continue
             if is_mortar:
                 if prog >= 0.82:
                     exp_idx = 1 if prog < 0.88 else (2 if prog < 0.94 else 3)
@@ -1427,6 +1496,15 @@ class BattlefieldRenderer:
                 fx_draw.line((tx, ty, px, py), fill=(255, 140, 40, 175), width=4)
                 fx_draw.ellipse((px - 15, py - 15, px + 15, py + 15), fill=(255, 130, 30, 85))
                 spr = self._get_scaled("fx_mortar_shell", 28.0)
+            elif style == "venom":
+                fx_draw.line((tx, ty, px, py), fill=(124, 244, 54, 185), width=4)
+                fx_draw.ellipse((px - 7, py - 7, px + 7, py + 7), fill=(148, 252, 64, 245))
+                fx_draw.ellipse((px - 3, py - 3, px + 3, py + 3), fill=(238, 255, 196, 255))
+                continue
+            elif style == "potion":
+                fx_draw.line((tx, ty, px, py), fill=(96, 246, 138, 180), width=4)
+                fx_draw.ellipse((px - 7, py - 7, px + 7, py + 7), fill=(72, 232, 118, 245), outline=(255, 214, 72, 235))
+                continue
             elif style == "cannonball":
                 fx_draw.line((tx, ty, px, py), fill=(180, 195, 210, 165), width=3)
                 fx_draw.ellipse((px - 12, py - 12, px + 12, py + 12), fill=(255, 200, 110, 80))
@@ -1462,37 +1540,11 @@ class BattlefieldRenderer:
     ) -> None:
         for sp in active_spells:
             sp_id = str(sp.get("id", ""))
-            owner = int(sp.get("owner", 1))
             prog = max(0.0, min(1.0, float(sp.get("progress", 0.0))))
             raw_xs = sp.get("target_xs", [])
             xs = [max(0.0, min(1.0, float(v))) for v in raw_xs] if isinstance(raw_xs, list) else []
 
-            if sp_id == "pluie_fleches":
-                vx = 0.35 if owner == 1 else -0.35
-                vy = 1.0
-                for idx, x_n in enumerate(xs[:6]):
-                    fall = (prog + idx * 0.14) % 1.0
-                    shift_x = (fall - 0.5) * (28.0 if owner == 1 else -28.0)
-                    fx = lane_left + x_n * lane_w + shift_x
-                    fy = 20.0 + fall * (lane_y - 14.0)
-                    self._draw_arrow_fx(fx_draw, fx, fy, vx, vy, owner, length=22.0)
-                    if fall >= 0.88:
-                        fx_draw.ellipse((fx - 6, lane_y - 2, fx + 6, lane_y + 4), fill=(214, 184, 134, 175))
-            elif sp_id == "sort_guerison":
-                center_x = lane_left + (xs[0] if xs else 0.5) * lane_w
-                rad = 54.0 + math.sin(world_seq * 0.4) * 6.0
-                fx_draw.ellipse((center_x - rad, lane_y - rad * 0.7, center_x + rad, lane_y + 16), fill=(67, 191, 135, 75), outline=(165, 214, 167, 220), width=3)
-                spr = self._get_scaled("fx_heal_aura", 66.0)
-                if spr is not None:
-                    self._paste_rgba(fx_layer, spr, center_x - spr.width * 0.5, lane_y - spr.height * 0.7)
-            elif sp_id == "sort_foudre":
-                for x_n in xs[:4]:
-                    bx = lane_left + x_n * lane_w
-                    fx_draw.line((bx - 12, 0, bx + 10, lane_y * 0.45, bx - 8, lane_y * 0.72, bx + 4, lane_y), fill=(128, 222, 234, 240), width=5)
-                    spr = self._get_scaled("fx_lightning_bolt", 160.0)
-                    if spr is not None:
-                        self._paste_rgba(fx_layer, spr, bx - spr.width * 0.5, max(0.0, lane_y - spr.height))
-            elif sp_id == "pluie_meteores":
+            if sp_id == "eruption_volcan":
                 for idx, x_n in enumerate(xs[:4]):
                     fall = max(0.0, min(1.0, (prog * 1.4) - idx * 0.12))
                     mx = lane_left + x_n * lane_w - (1.0 - fall) * 70.0
@@ -1508,3 +1560,31 @@ class BattlefieldRenderer:
                             self._paste_rgba(fx_layer, spr, mx - spr.width * 0.5, my - spr.height * 0.5)
                         else:
                             fx_draw.ellipse((mx - 18, my - 18, mx + 18, my + 18), fill=(255, 87, 34, 230))
+            elif sp_id == "potion_magique":
+                center_x = lane_left + (xs[0] if xs else 0.5) * lane_w
+                rad = 54.0 + math.sin(world_seq * 0.4) * 6.0
+                fx_draw.ellipse((center_x - rad, lane_y - rad * 0.7, center_x + rad, lane_y + 16), fill=(67, 191, 135, 75), outline=(165, 214, 167, 220), width=3)
+                spr = self._get_scaled("fx_heal_aura", 66.0)
+                if spr is not None:
+                    self._paste_rgba(fx_layer, spr, center_x - spr.width * 0.5, lane_y - spr.height * 0.7)
+            elif sp_id in ("foudre_gandalf", "frappe_thor"):
+                for x_n in xs[:4]:
+                    bx = lane_left + x_n * lane_w
+                    bolt_col = (128, 222, 234, 240) if sp_id == "foudre_gandalf" else (112, 236, 255, 245)
+                    fx_draw.line((bx - 12, 0, bx + 10, lane_y * 0.45, bx - 8, lane_y * 0.72, bx + 4, lane_y), fill=bolt_col, width=5)
+                    if sp_id == "frappe_thor":
+                        fx_draw.ellipse((bx - 26, lane_y - 14, bx + 26, lane_y + 10), outline=(180, 242, 255, 220), width=3)
+                    spr = self._get_scaled("fx_lightning_bolt", 160.0)
+                    if spr is not None:
+                        self._paste_rgba(fx_layer, spr, bx - spr.width * 0.5, max(0.0, lane_y - spr.height))
+            elif sp_id == "etoile_mort":
+                beam_x = lane_left + (xs[0] if xs else 0.78) * lane_w
+                beam_w = 42.0 + math.sin(prog * math.pi) * 26.0
+                fx_draw.rectangle((beam_x - beam_w * 0.5, 0.0, beam_x + beam_w * 0.5, lane_y + 10.0), fill=(56, 236, 98, 130))
+                fx_draw.rectangle((beam_x - beam_w * 0.24, 0.0, beam_x + beam_w * 0.24, lane_y + 8.0), fill=(168, 255, 184, 215))
+                fx_draw.rectangle((beam_x - beam_w * 0.08, 0.0, beam_x + beam_w * 0.08, lane_y + 6.0), fill=(246, 255, 246, 245))
+                shock_r = 34.0 + prog * 68.0
+                fx_draw.ellipse((beam_x - shock_r, lane_y - shock_r * 0.35, beam_x + shock_r, lane_y + shock_r * 0.35), outline=(134, 255, 158, 220), width=4)
+                spr = self._get_scaled("fx_explosion_2", 96.0)
+                if spr is not None:
+                    self._paste_rgba(fx_layer, spr, beam_x - spr.width * 0.5, lane_y - spr.height * 0.7)

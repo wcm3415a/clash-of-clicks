@@ -814,14 +814,18 @@ class GameEngine(metaclass=Singleton):
         is_ranged = unit.range >= 100.0
         attack_type = "ranged" if is_ranged else "melee"
         duration = 0.38 if is_ranged else 0.28
-        if unit.unit_type == "archer":
+        if unit.unit_type == "dilophosaure":
+            style = "venom"
+        elif unit.unit_type == "panoramix":
+            style = "potion"
+        elif unit.unit_type == "legolas":
             style = "arrow"
-        elif unit.unit_type == "sorcier":
-            style = "fireball"
-        elif unit.unit_type == "archimage":
-            style = "arcane"
-        elif unit.unit_type == "dragon":
-            style = "dragon_fire"
+        elif unit.unit_type == "iron_man":
+            style = "repulsor"
+        elif unit.unit_type in ("mandalorien", "at_st"):
+            style = "laser"
+        elif unit.unit_type == "jedi":
+            style = "lightsaber"
         elif unit.aoe_radius > 0.0:
             style = "aoe_cleave"
         else:
@@ -832,10 +836,11 @@ class GameEngine(metaclass=Singleton):
         self, dt_sec: float, unit_damage: dict[str, float]
     ) -> None:
         turret_visuals = {
-            "tour_archers": ("turret_archer", "arrow", 0.30),
-            "canon": ("turret_canon", "cannonball", 0.42),
-            "mortier": ("turret_mortier", "mortar_shell", 0.72),
-            "tour_enfer": ("turret_enfer", "inferno_beam", 0.50),
+            "tour_jurassic": ("turret_archer", "electric", 0.32),
+            "catapulte_gauloise": ("turret_canon", "menhir", 0.48),
+            "trebuchet_lotr": ("turret_mortier", "mortar_shell", 0.72),
+            "tourelle_stark": ("turret_canon", "repulsor", 0.34),
+            "turbolaser_sw": ("turret_enfer", "inferno_beam", 0.50),
         }
         for pid in (1, 2):
             base = self._bases[pid]
@@ -858,7 +863,7 @@ class GameEngine(metaclass=Singleton):
                 if not eligible:
                     turret.current_target_uid = None
                     turret.consecutive_hits = 0
-                    if turret.turret_id == "tour_enfer":
+                    if turret.ramp_up_multiplier > 1.0:
                         beam_id = f"atk-enfer-p{pid}-s{turret.slot}"
                         self._active_attacks = [
                             a for a in self._active_attacks if a.attack_id != beam_id
@@ -905,7 +910,7 @@ class GameEngine(metaclass=Singleton):
                 atk_type, atk_style, atk_dur = turret_visuals.get(
                     turret.turret_id, ("turret_canon", "cannonball", 0.42)
                 )
-                if turret.turret_id == "tour_enfer":
+                if turret.ramp_up_multiplier > 1.0:
                     atk_id = f"atk-enfer-p{pid}-s{turret.slot}"
                     replace = True
                 else:
@@ -990,7 +995,7 @@ class GameEngine(metaclass=Singleton):
                         if spell.owner == 1
                         else [0.75, 0.55, 0.35, 0.15]
                     )
-                if spell.spell_id == "pluie_meteores" or not targeted:
+                if spell.spell_id == "etoile_mort" or not targeted:
                     base_damage[enemy_owner] += tick_dmg * 0.20
             elif spell.effect_type == "ally_heal" and step_dt > 0.0:
                 ratio = step_dt / max(0.1, spell.duration_sec)

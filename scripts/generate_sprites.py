@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 # coding: utf-8
 
-"""Génère les 40 sprites PNG RGBA HD (détourage chroma-key de assets/sprites_raw/ + repli 2.5D) dans assets/sprites/."""
+"""Génère les sprites PNG RGBA HD (détourage chroma-key de assets/sprites_raw/ + peintres 2.5D) dans assets/sprites/."""
 
 from __future__ import annotations
 
 from collections import deque
+import json
 import math
 from pathlib import Path
 from typing import Iterable
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
+
+from svg_art import build_farm_svg, build_turret_svg, build_unit_svg, render_svg_to_image
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 RAW_DIR = ROOT_DIR / "assets" / "sprites_raw"
@@ -468,19 +471,59 @@ def _proc_hdv(age: int, player_id: int) -> Image.Image:
     _draw_shadow(img, (10, 128, 118, 146))
     d = ImageDraw.Draw(img)
     team_col = P1_ACCENT if player_id == 1 else P2_ACCENT
-    wall_col = {1: WOOD_MID, 2: (108, 128, 148, 255), 3: (68, 122, 188, 255), 4: (106, 56, 148, 255)}[age]
+    wall_col = {
+        1: WOOD_MID,
+        2: (162, 118, 72, 255),
+        3: (116, 124, 138, 255),
+        4: (82, 118, 168, 255),
+        5: (64, 72, 88, 255),
+    }.get(age, IRON_MID)
     _iso_box(d, 22, 48, 76, 86, 12, wall_col)
     _draw_poly(d, [(20, 48), (60, 16), (100, 48)], team_col)
     return _finalize_proc(img, w, h, flip_x=(player_id == 2))
 
 
+def _paint_turbolaser_sw(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    hull = (76, 84, 98, 255)
+    hull_dark = (48, 54, 66, 255)
+    hull_light = (134, 146, 164, 255)
+    laser_green = (78, 248, 124, 255)
+    # Lueur énergie verte aux bouches des canons
+    _draw_glow(canvas, 446 / SCALE, 198 / SCALE, 44 / SCALE, laser_green, alpha=170, blur_radius=10.0)
+    d = ImageDraw.Draw(canvas)
+    # Socle octogonal impérial blindé + bande d'équipe bleu royal
+    d.polygon([(112, 424), (146, 330), (358, 330), (394, 424)], fill=hull_dark, outline=DARK_OUTLINE, width=4)
+    _draw_shaded_round_rect(d, 102, 404, 302, 46, hull, radius=12, width=4)
+    d.rectangle([132, 368, 372, 390], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    # Évents lumineux verts
+    for vx in (176, 238, 300):
+        d.rounded_rectangle([vx, 342, vx + 30, 358], radius=4, fill=laser_green, outline=hull_dark, width=2)
+    # Corps principal pivotant (tourelle anguleuse Star Wars)
+    d.polygon([(134, 330), (154, 174), (318, 166), (346, 330)], fill=hull, outline=DARK_OUTLINE, width=4)
+    d.polygon([(164, 186), (308, 180), (324, 250), (154, 250)], fill=hull_light, outline=DARK_OUTLINE, width=3)
+    # Plaque d'équipe latérale
+    d.polygon([(182, 260), (294, 260), (282, 314), (194, 314)], fill=TEAM_BLUE, outline=hull_light, width=3)
+    # Canons jumelés turbolaser pointés vers la droite
+    for cy in (184, 224):
+        _draw_shaded_round_rect(d, 308, cy, 134, 24, hull_dark, radius=6, width=3)
+        _draw_shaded_round_rect(d, 420, cy + 3, 28, 18, hull_light, radius=4, width=3)
+        d.ellipse([438, cy + 4, 456, cy + 20], fill=laser_green)
+    # Antenne radar supérieure
+    d.line([(208, 172), (186, 98)], fill=hull_light, width=8)
+    _draw_shaded_ellipse(d, 186, 92, 14, 14, TEAM_BLUE_LIGHT, outline=DARK_OUTLINE, width=3)
+
+
 def _proc_turret(turret_id: str, player_id: int) -> Image.Image:
     w, h = TARGET_SIZES["turret"]
+    if turret_id == "turbolaser_sw":
+        master = render_svg_to_image(build_turret_svg(turret_id), size=1024)
+        return _compose_final_sprite(master, w, h, player_id, is_air=False)
     img, d = _new_canvas(80, 80)
     _draw_shadow(img, (12, 62, 68, 75))
     d = ImageDraw.Draw(img)
     team_col = P1_ACCENT if player_id == 1 else P2_ACCENT
-    _iso_box(d, 18, 36, 38, 34, 8, IRON_MID if turret_id != "tour_archers" else WOOD_MID)
+    _iso_box(d, 18, 36, 38, 34, 8, IRON_MID)
     _draw_circle(d, 38, 24, 12, team_col)
     return _finalize_proc(img, w, h, flip_x=(player_id == 2))
 
@@ -682,379 +725,480 @@ def _draw_boots(
         draw.line([(fx - bw * 0.32, fy + bh * 0.48), (fx + bw * 0.60, fy + bh * 0.48)], fill=(38, 24, 16, 255), width=4)
 
 
-def _paint_gobelin(canvas: Image.Image) -> None:
-    d = ImageDraw.Draw(canvas)
-    skin = (118, 206, 86, 255)
-    skin_dark = (74, 152, 54, 255)
-    leather = (132, 76, 42, 255)
-    # Jambe arrière & avant
-    _draw_shaded_limb(d, (218, 366), (192, 434), 26, skin_dark)
-    _draw_shaded_limb(d, (268, 366), (298, 434), 28, skin)
-    _draw_boots(d, [(188, 444), (298, 444)], scale_x=0.92)
-    # Gros sac d'or sur le dos (arrière-plan)
-    _draw_shaded_ellipse(d, 168, 286, 62, 68, (186, 134, 62, 255), width=3)
-    for cx, cy in [(144, 232), (166, 222), (186, 232), (156, 246), (176, 246)]:
-        _draw_shaded_ellipse(d, cx, cy, 13, 10, GOLD, outline=GOLD_DARK, width=2)
-    _draw_shaded_round_rect(d, 154, 246, 36, 12, WOOD_DARK, radius=5, width=2)
-    # Torse & gilet cuir avec laçage
-    _draw_shaded_ellipse(d, 246, 304, 54, 64, leather, width=3)
-    d.polygon([(256, 260), (274, 260), (268, 324), (256, 324)], fill=skin)
-    for ly in (274, 290, 306):
-        d.line([(252, ly), (274, ly + 4)], fill=GOLD_DARK, width=3)
-    _draw_belt_and_buckle(d, 198, 336, 98, 18, TEAM_BLUE, 0.68)
-    # Bras tenant la dague en avant + bras tenant le sac
-    _draw_shaded_limb(d, (212, 272), (168, 294), 22, skin)
-    _draw_shaded_ellipse(d, 164, 296, 14, 13, skin)
-    _draw_shaded_limb(d, (282, 274), (344, 308), 23, skin)
-    # Dague courbe brillante
-    d.polygon([(352, 296), (434, 244), (416, 286), (362, 314)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=3)
-    d.line([(360, 298), (422, 256)], fill=(245, 250, 255, 255), width=3)
-    _draw_shaded_round_rect(d, 338, 288, 14, 34, GOLD, radius=4, width=3)
-    _draw_shaded_ellipse(d, 348, 308, 15, 13, skin)
-    # Grandes oreilles pointues nervurées
-    d.polygon([(206, 184), (112, 148), (194, 214)], fill=skin, outline=DARK_OUTLINE, width=3)
-    d.polygon([(196, 190), (138, 166), (190, 206)], fill=(90, 166, 66, 255))
-    d.polygon([(296, 182), (378, 146), (306, 212)], fill=skin, outline=DARK_OUTLINE, width=3)
-    d.polygon([(304, 188), (354, 166), (308, 204)], fill=(90, 166, 66, 255))
-    # Tête + nez crochu + sourire malicieux
-    _draw_shaded_ellipse(d, 254, 194, 58, 54, skin, width=3)
-    d.polygon([(266, 196), (318, 204), (274, 220)], fill=_shade(skin, 0.94), outline=DARK_OUTLINE, width=3)
-    d.arc([232, 212, 298, 240], 10, 165, fill=DARK_OUTLINE, width=4)
-    d.polygon([(248, 224), (254, 236), (260, 224)], fill=(250, 248, 236, 255))
-    d.polygon([(276, 224), (282, 236), (288, 224)], fill=(250, 248, 236, 255))
-    # Bandana bleu royal avec pans flottants
-    d.polygon([(206, 160), (154, 128), (176, 152)], fill=TEAM_BLUE_DARK, outline=DARK_OUTLINE, width=3)
-    d.polygon([(202, 164), (144, 158), (186, 178)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
-    _draw_shaded_ellipse(d, 252, 152, 56, 24, TEAM_BLUE, width=3)
-    # Grands yeux jaunes expressifs
-    _draw_cartoon_eye(d, 244, 184, 12, 13, (250, 196, 28, 255), skin_dark, brow_tilt=-4.0)
-    _draw_cartoon_eye(d, 284, 182, 11, 12, (250, 196, 28, 255), skin_dark, brow_tilt=3.0)
+# --- Âge 1 : Jurassic Park ---
 
 
-def _paint_geant(canvas: Image.Image) -> None:
+def _paint_velociraptor(canvas: Image.Image) -> None:
     d = ImageDraw.Draw(canvas)
-    skin = (236, 184, 142, 255)
-    tunic = (158, 86, 46, 255)
-    beard = (212, 102, 34, 255)
+    skin = (92, 168, 74, 255)
+    skin_dark = (58, 114, 48, 255)
+    belly = (206, 214, 138, 255)
+    stripe = (42, 72, 34, 255)
+    # Queue tendue à l'arrière avec rayures
+    d.polygon([(224, 276), (62, 214), (78, 246), (218, 308)], fill=skin_dark, outline=DARK_OUTLINE, width=3)
+    for sx in (110, 146, 182):
+        d.polygon([(sx, 232), (sx + 14, 238), (sx + 8, 266), (sx - 6, 258)], fill=stripe)
+    # Pattes arrières puissantes + griffe en faucille
+    _draw_shaded_limb(d, (218, 318), (194, 424), 28, skin_dark)
+    _draw_shaded_limb(d, (268, 318), (294, 424), 30, skin)
+    for fx in (194, 294):
+        d.polygon([(fx - 12, 424), (fx + 44, 442), (fx + 10, 446)], fill=skin_dark, outline=DARK_OUTLINE, width=3)
+        d.polygon([(fx + 16, 424), (fx + 42, 398), (fx + 26, 428)], fill=(246, 242, 224, 255), outline=DARK_OUTLINE, width=2)
+    # Corps agile incliné + ventre clair + harnais équipe
+    _draw_shaded_ellipse(d, 248, 278, 72, 50, skin, width=3)
+    _draw_shaded_ellipse(d, 256, 300, 52, 26, belly, width=2)
+    d.polygon([(218, 232), (244, 230), (266, 316), (238, 320)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    # Patte avant griffue (arm_front / arm_back)
+    _draw_shaded_limb(d, (214, 266), (176, 324), 18, skin_dark)
+    _draw_shaded_limb(d, (292, 264), (350, 294), 20, skin)
+    d.polygon([(350, 286), (378, 298), (352, 308)], fill=(246, 242, 224, 255), outline=DARK_OUTLINE, width=2)
+    # Cou + tête effilée + mâchoire entrouverte avec dents
+    d.polygon([(274, 252), (318, 168), (354, 186), (310, 276)], fill=skin, outline=DARK_OUTLINE, width=3)
+    d.polygon([(322, 164), (438, 182), (424, 206), (332, 202)], fill=skin, outline=DARK_OUTLINE, width=3)
+    d.polygon([(334, 206), (422, 228), (410, 242), (326, 222)], fill=skin_dark, outline=DARK_OUTLINE, width=3)
+    for tx in range(348, 420, 16):
+        d.polygon([(tx, 200), (tx + 6, 214), (tx + 12, 202)], fill=(252, 250, 240, 255))
+    _draw_cartoon_eye(d, 356, 178, 10, 9, (250, 184, 34, 255), stripe, brow_tilt=-4.0)
+
+
+def _paint_dilophosaure(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    skin = (46, 164, 144, 255)
+    skin_dark = (28, 108, 96, 255)
+    venom = (148, 252, 56, 255)
+    # Queue + halo venin
+    _draw_glow(canvas, 428 / SCALE, 198 / SCALE, 38 / SCALE, venom, alpha=170, blur_radius=10.0)
+    d = ImageDraw.Draw(canvas)
+    d.polygon([(216, 290), (68, 260), (88, 296), (222, 326)], fill=skin_dark, outline=DARK_OUTLINE, width=3)
+    # Pattes
+    _draw_shaded_limb(d, (214, 324), (192, 426), 26, skin_dark)
+    _draw_shaded_limb(d, (272, 324), (300, 426), 28, skin)
+    _draw_boots(d, [(188, 438), (298, 438)], boot_col=skin_dark, cuff_col=skin, scale_x=0.88)
+    # Corps + collier d'équipe
+    _draw_shaded_ellipse(d, 246, 288, 66, 54, skin, width=3)
+    _draw_shaded_round_rect(d, 214, 244, 72, 24, TEAM_BLUE, radius=10, width=3)
+    # Patte avant droite levée
+    _draw_shaded_limb(d, (286, 266), (344, 298), 18, skin)
+    _draw_shaded_limb(d, (206, 270), (168, 320), 18, skin_dark)
+    # Grande collerette déployée derrière la tête (bandes équipe & or)
+    d.polygon([(242, 134), (274, 82), (330, 102), (344, 178), (302, 232), (242, 210)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    for ang_y in (112, 146, 180):
+        d.line([(264, 158), (332, ang_y)], fill=GOLD, width=6)
+    # Tête + double crête + jet de venin acide
+    _draw_shaded_ellipse(d, 330, 182, 48, 32, skin, width=3)
+    d.polygon([(304, 154), (328, 120), (356, 154)], fill=GOLD, outline=DARK_OUTLINE, width=3)
+    d.polygon([(364, 182), (454, 166), (446, 214), (360, 202)], fill=venom, outline=(68, 158, 22, 255), width=2)
+    _draw_cartoon_eye(d, 340, 172, 9, 9, (255, 220, 48, 255), skin_dark, brow_tilt=-3.5)
+
+
+def _paint_trex(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    skin = (146, 86, 54, 255)
+    skin_dark = (96, 54, 34, 255)
+    belly = (214, 174, 124, 255)
+    # Lourde queue
+    d.polygon([(192, 266), (44, 202), (56, 256), (188, 334)], fill=skin_dark, outline=DARK_OUTLINE, width=4)
+    # Pattes massives
+    _draw_shaded_limb(d, (206, 316), (182, 424), 48, skin_dark)
+    _draw_shaded_limb(d, (278, 316), (308, 424), 50, skin)
+    for fx in (176, 304):
+        _draw_shaded_round_rect(d, fx - 18, 412, 68, 34, skin_dark, radius=10, width=3)
+    # Corps colossale + ventre + selle/plastron de guerre équipe bleu royal
+    _draw_shaded_ellipse(d, 238, 264, 96, 82, skin, width=4)
+    _draw_shaded_ellipse(d, 254, 294, 72, 42, belly, width=2)
+    d.polygon([(176, 206), (254, 198), (272, 286), (192, 298)], fill=TEAM_BLUE, outline=GOLD, width=3)
+    # Minuscules pattes avant emblématiques
+    _draw_shaded_limb(d, (194, 258), (168, 298), 20, skin_dark)
+    _draw_shaded_limb(d, (316, 252), (366, 276), 22, skin)
+    # Énorme tête de T-Rex + mâchoire ouverte armée de crocs
+    d.polygon([(274, 114), (446, 122), (434, 184), (294, 186)], fill=skin, outline=DARK_OUTLINE, width=4)
+    d.polygon([(304, 192), (424, 224), (402, 254), (288, 220)], fill=skin_dark, outline=DARK_OUTLINE, width=4)
+    for tx in range(324, 426, 22):
+        d.polygon([(tx, 180), (tx + 9, 206), (tx + 18, 182)], fill=(252, 248, 232, 255), outline=DARK_OUTLINE, width=2)
+        d.polygon([(tx + 6, 222), (tx + 13, 202), (tx + 20, 224)], fill=(252, 248, 232, 255), outline=DARK_OUTLINE, width=2)
+    _draw_cartoon_eye(d, 344, 146, 12, 11, (255, 196, 36, 255), skin_dark, brow_tilt=-4.5)
+
+
+# --- Âge 2 : Astérix & Obélix ---
+
+
+def _paint_asterix(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    skin = SKIN_LIGHT
+    vest = (38, 42, 54, 255)
+    wing_col = (244, 248, 255, 255)
+    # Cape flottante bleu royal
+    d.polygon([(208, 222), (126, 348), (222, 356), (254, 236)], fill=TEAM_BLUE_DARK, outline=DARK_OUTLINE, width=3)
+    # Jambes & braies équipe bleu royal + sandales
+    _draw_shaded_limb(d, (224, 342), (200, 428), 28, TEAM_BLUE)
+    _draw_shaded_limb(d, (278, 342), (304, 428), 28, TEAM_BLUE_LIGHT)
+    _draw_boots(d, [(194, 442), (300, 442)], boot_col=WOOD_MID, cuff_col=WOOD_LIGHT, scale_x=0.95)
+    # Gourde dorée à la ceinture + glaive
+    _draw_shaded_ellipse(d, 196, 336, 20, 22, GOLD, outline=WOOD_DARK, width=3)
+    d.polygon([(344, 272), (434, 186), (446, 200), (358, 286)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_round_rect(d, 330, 266, 36, 14, GOLD, radius=5, width=3)
+    # Torse gilet noir + ceinture jaune/or
+    _draw_shaded_ellipse(d, 250, 282, 52, 62, vest, width=3)
+    _draw_belt_and_buckle(d, 200, 314, 102, 20, GOLD_DARK, 0.62)
+    # Bras
+    _draw_shaded_limb(d, (206, 244), (170, 310), 22, skin)
+    _draw_shaded_limb(d, (292, 244), (344, 284), 24, skin)
+    _draw_shaded_ellipse(d, 348, 286, 16, 15, skin, width=3)
+    # Tête expressive + gros nez gaulois + épaisse moustache blonde
+    _draw_shaded_ellipse(d, 254, 184, 52, 50, skin, width=3)
+    _draw_cartoon_eye(d, 242, 174, 10, 10, (78, 156, 224, 255), GOLD_DARK, brow_tilt=-3.5)
+    _draw_cartoon_eye(d, 280, 174, 10, 10, (78, 156, 224, 255), GOLD_DARK, brow_tilt=3.5)
+    _draw_shaded_ellipse(d, 264, 190, 18, 14, (242, 182, 148, 255), width=2)
+    d.polygon([(206, 210), (242, 198), (264, 208), (288, 198), (324, 210), (296, 232), (264, 220), (232, 232)], fill=GOLD_LIGHT, outline=DARK_OUTLINE, width=3)
+    # Casque gaulois à grandes ailes blanches
+    _draw_shaded_ellipse(d, 252, 144, 54, 34, IRON_MID, width=3)
+    d.polygon([(204, 142), (144, 88), (170, 148), (208, 158)], fill=wing_col, outline=DARK_OUTLINE, width=3)
+    d.polygon([(296, 142), (358, 86), (330, 148), (294, 158)], fill=wing_col, outline=DARK_OUTLINE, width=3)
+
+
+def _paint_panoramix(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    robe = (238, 240, 248, 255)
+    beard = (248, 250, 255, 255)
+    potion_green = (96, 246, 128, 255)
+    _draw_glow(canvas, 374 / SCALE, 236 / SCALE, 44 / SCALE, potion_green, alpha=180, blur_radius=10.0)
+    d = ImageDraw.Draw(canvas)
+    # Longue cape rouge/bleu équipe
+    d.polygon([(192, 212), (138, 424), (248, 424), (272, 224)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    # Longue robe blanche de druide
+    d.polygon([(192, 214), (296, 214), (324, 434), (168, 434)], fill=robe, outline=DARK_OUTLINE, width=3)
+    _draw_boots(d, [(204, 444), (278, 444)], boot_col=WOOD_MID, cuff_col=WOOD_LIGHT)
+    _draw_belt_and_buckle(d, 196, 300, 98, 18, TEAM_BLUE_DARK, 0.58)
+    # Bras gauche tenant serpe d'or + bras droit levant fiole explosive
+    _draw_shaded_limb(d, (200, 236), (162, 310), 24, robe)
+    d.arc([124, 266, 178, 322], 120, 320, fill=GOLD, width=10)
+    _draw_shaded_limb(d, (288, 234), (354, 264), 24, robe)
+    # Fiole lumineuse
+    _draw_shaded_ellipse(d, 376, 246, 26, 28, potion_green, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_round_rect(d, 368, 206, 16, 20, (216, 246, 255, 255), radius=4, width=3)
+    # Tête + immense barbe blanche + capuche druide
+    _draw_shaded_ellipse(d, 254, 164, 44, 46, SKIN_LIGHT, width=3)
+    d.polygon([(208, 178), (218, 312), (254, 344), (290, 310), (298, 178)], fill=beard, outline=DARK_OUTLINE, width=3)
+    _draw_cartoon_eye(d, 244, 152, 8, 8, (76, 148, 212, 255), beard, brow_tilt=-2.0)
+    _draw_cartoon_eye(d, 276, 152, 8, 8, (76, 148, 212, 255), beard, brow_tilt=2.0)
+    _draw_shaded_ellipse(d, 252, 126, 48, 22, TEAM_BLUE, width=3)
+
+
+def _paint_obelix(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    skin = SKIN_LIGHT
+    braid = (214, 92, 34, 255)
+    # Jambes & gros pantalon à rayures équipe / blanches
+    _draw_shaded_limb(d, (206, 352), (186, 434), 46, TEAM_BLUE)
+    _draw_shaded_limb(d, (292, 352), (314, 434), 46, TEAM_BLUE)
+    _draw_boots(d, [(182, 444), (314, 444)], boot_col=WOOD_MID, cuff_col=WOOD_LIGHT, scale_x=1.2)
+    # Énorme menhir porté sur le dos / épaule droite
+    d.polygon([(112, 142), (184, 86), (256, 144), (232, 342), (118, 330)], fill=(142, 148, 162, 255), outline=DARK_OUTLINE, width=4)
+    d.line([(152, 140), (144, 294)], fill=(108, 114, 128, 255), width=5)
+    # Ventre énorme à rayures blanches et TEAM_BLUE + ceinture verte
+    _draw_shaded_ellipse(d, 260, 296, 102, 92, (244, 246, 252, 255), width=4)
+    for sx in (188, 224, 260, 296, 332):
+        d.rectangle([sx - 10, 224, sx + 10, 366], fill=TEAM_BLUE)
+    _draw_shaded_ellipse(d, 260, 296, 102, 92, (0, 0, 0, 0), outline=DARK_OUTLINE, width=4)
+    _draw_belt_and_buckle(d, 168, 256, 184, 24, (64, 148, 68, 255), 0.62)
+    # Torse nu & gros bras
+    _draw_shaded_ellipse(d, 258, 206, 62, 48, skin, width=3)
+    _draw_shaded_limb(d, (194, 204), (154, 276), 40, skin)
+    _draw_shaded_limb(d, (324, 206), (374, 286), 42, skin)
+    _draw_shaded_ellipse(d, 382, 296, 25, 24, skin, width=3)
+    # Tête + tresses rousses + petit casque
+    _draw_shaded_ellipse(d, 262, 134, 46, 46, skin, width=3)
+    _draw_shaded_ellipse(d, 212, 152, 14, 26, braid, width=3)
+    _draw_shaded_ellipse(d, 312, 152, 14, 26, braid, width=3)
+    _draw_cartoon_eye(d, 250, 126, 8, 8, (76, 148, 212, 255), braid, brow_tilt=-2.0)
+    _draw_cartoon_eye(d, 284, 126, 8, 8, (76, 148, 212, 255), braid, brow_tilt=2.0)
+    _draw_shaded_ellipse(d, 262, 96, 36, 18, IRON_MID, width=3)
+
+
+# --- Âge 3 : Le Seigneur des Anneaux ---
+
+
+def _paint_aragorn(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    cloak = (48, 62, 54, 255)
+    hair = (58, 42, 34, 255)
+    # Cape de rôdeur derrière
+    d.polygon([(204, 202), (118, 412), (242, 418), (274, 218)], fill=cloak, outline=DARK_OUTLINE, width=3)
+    # Jambes
+    _draw_shaded_limb(d, (224, 342), (204, 434), 28, IRON_DARK)
+    _draw_shaded_limb(d, (278, 342), (302, 434), 28, WOOD_DARK)
+    _draw_boots(d, [(198, 444), (298, 444)], boot_col=WOOD_DARK, cuff_col=WOOD_MID)
+    # Grande épée Andúril brillante vers l'avant
+    d.polygon([(344, 282), (452, 114), (464, 126), (362, 294)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=3)
+    d.line([(356, 280), (454, 122)], fill=(255, 255, 255, 255), width=4)
+    _draw_shaded_round_rect(d, 326, 272, 46, 12, IRON_LIGHT, radius=4, width=3)
+    # Tunique sombre + tabard Gondor/équipe bleu royal
+    _draw_shaded_round_rect(d, 204, 210, 96, 134, (44, 48, 58, 255), radius=20, width=3)
+    d.polygon([(224, 218), (282, 218), (290, 344), (218, 344)], fill=TEAM_BLUE, outline=GOLD_LIGHT, width=2)
+    _draw_belt_and_buckle(d, 202, 304, 100, 18, WOOD_DARK, 0.58)
+    # Bras
+    _draw_shaded_limb(d, (200, 236), (170, 308), 24, cloak)
+    _draw_shaded_limb(d, (296, 236), (344, 282), 24, cloak)
+    # Tête barbue + cheveux longs bruns
+    d.polygon([(204, 152), (186, 224), (222, 220)], fill=hair, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_ellipse(d, 254, 162, 44, 46, SKIN_TAN, width=3)
+    d.polygon([(214, 140), (254, 110), (296, 140), (282, 152), (224, 152)], fill=hair, outline=DARK_OUTLINE, width=3)
+    d.polygon([(222, 182), (254, 214), (288, 182)], fill=hair, outline=DARK_OUTLINE, width=2)
+    _draw_cartoon_eye(d, 244, 156, 8, 8, (76, 116, 148, 255), hair, brow_tilt=-3.0)
+    _draw_cartoon_eye(d, 278, 156, 8, 8, (76, 116, 148, 255), hair, brow_tilt=3.0)
+
+
+def _paint_legolas(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    tunic = (58, 108, 66, 255)
+    hair = GOLD_LIGHT
+    # Carquois sur le dos + flèches
+    d.polygon([(176, 194), (218, 178), (236, 294), (194, 304)], fill=WOOD_MID, outline=DARK_OUTLINE, width=3)
+    # Jambes agiles
+    _draw_shaded_limb(d, (226, 336), (196, 434), 24, WOOD_DARK)
+    _draw_shaded_limb(d, (274, 336), (304, 434), 24, WOOD_MID)
+    _draw_boots(d, [(190, 444), (300, 444)], boot_col=(68, 92, 54, 255), cuff_col=GOLD_DARK, scale_x=0.92)
+    # Tunique elfique + écharpe équipe bleu royal
+    _draw_shaded_round_rect(d, 212, 208, 80, 128, tunic, radius=18, width=3)
+    d.polygon([(216, 210), (242, 210), (288, 332), (260, 336)], fill=TEAM_BLUE, outline=GOLD, width=2)
+    # Grand arc elfique doré bandé vers la droite
+    d.arc([284, 124, 384, 344], -75, 75, fill=GOLD, width=10)
+    d.line([(336, 134), (336, 334)], fill=(236, 244, 255, 255), width=3)
+    d.line([(304, 236), (424, 236)], fill=WOOD_LIGHT, width=6)
+    d.polygon([(414, 224), (448, 236), (414, 248)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=2)
+    # Bras
+    _draw_shaded_limb(d, (216, 232), (298, 236), 20, tunic)
+    _draw_shaded_limb(d, (284, 232), (356, 236), 20, tunic)
+    # Tête elfe + longs cheveux blonds
+    d.polygon([(210, 136), (186, 244), (222, 242), (246, 152)], fill=hair, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_ellipse(d, 254, 158, 40, 44, SKIN_LIGHT, width=3)
+    d.polygon([(214, 136), (254, 108), (294, 136), (280, 148), (224, 148)], fill=hair, outline=DARK_OUTLINE, width=3)
+    _draw_cartoon_eye(d, 248, 154, 8, 8, (64, 168, 224, 255), GOLD_DARK, brow_tilt=-2.5)
+    _draw_cartoon_eye(d, 278, 154, 8, 8, (64, 168, 224, 255), GOLD_DARK, brow_tilt=2.5)
+
+
+def _paint_troll(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    skin = (108, 114, 126, 255)
+    skin_dark = (72, 78, 90, 255)
     # Jambes massives
-    _draw_shaded_limb(d, (214, 348), (192, 434), 48, (96, 58, 34, 255))
-    _draw_shaded_limb(d, (292, 348), (314, 434), 48, (112, 68, 40, 255))
-    _draw_boots(d, [(188, 444), (314, 444)], scale_x=1.22)
-    # Bras arrière
-    _draw_shaded_limb(d, (336, 220), (386, 304), 44, skin)
-    _draw_shaded_round_rect(d, 354, 276, 40, 24, WOOD_MID, radius=6, width=3)
-    _draw_shaded_ellipse(d, 392, 326, 26, 25, skin, width=3)
-    # Torse colossal + écharpe équipe bleu royal
-    _draw_shaded_ellipse(d, 252, 268, 98, 102, tunic, width=3)
-    d.polygon([(176, 194), (218, 184), (324, 322), (288, 340)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
-    _draw_shaded_ellipse(d, 182, 206, 34, 22, TEAM_BLUE_LIGHT, width=3)
-    _draw_shaded_ellipse(d, 322, 206, 34, 22, TEAM_BLUE, width=3)
-    _draw_belt_and_buckle(d, 162, 324, 180, 26, WOOD_DARK, 0.56)
-    # Grosse tête + nez rougeaud + barbe touffue sculptée
-    _draw_shaded_ellipse(d, 256, 134, 52, 52, skin, width=3)
-    _draw_shaded_ellipse(d, 272, 144, 13, 10, (226, 136, 112, 255), width=2)
-    _draw_cartoon_eye(d, 244, 124, 9, 9, (64, 128, 188, 255), _shade(beard, 0.85), brow_tilt=-3.5)
-    _draw_cartoon_eye(d, 282, 124, 9, 9, (64, 128, 188, 255), _shade(beard, 0.85), brow_tilt=3.5)
-    # Barbe sculptée en mèches
-    d.polygon([(204, 146), (216, 232), (256, 268), (298, 232), (308, 146), (278, 158), (256, 154), (234, 158)], fill=beard, outline=DARK_OUTLINE, width=3)
-    d.polygon([(234, 180), (256, 248), (278, 180)], fill=_shade(beard, 1.15))
-    d.arc([240, 156, 282, 176], 15, 165, fill=(248, 244, 236, 255), width=4)
-    # Bras avant + énorme poing serré
-    _draw_shaded_limb(d, (172, 220), (144, 314), 46, skin)
-    _draw_shaded_round_rect(d, 128, 282, 42, 24, WOOD_LIGHT, radius=6, width=3)
-    _draw_shaded_ellipse(d, 142, 336, 29, 27, skin, width=3)
+    _draw_shaded_limb(d, (200, 342), (178, 434), 52, skin_dark)
+    _draw_shaded_limb(d, (300, 342), (324, 434), 52, skin)
+    _draw_shaded_round_rect(d, 150, 418, 66, 32, skin_dark, radius=10, width=3)
+    _draw_shaded_round_rect(d, 294, 418, 66, 32, skin_dark, radius=10, width=3)
+    # Corps bossu colossale + pagne équipe bleu royal
+    _draw_shaded_ellipse(d, 248, 258, 106, 102, skin, width=4)
+    d.polygon([(176, 304), (324, 304), (308, 364), (192, 364)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    # Bras gauche massif + bras droit armé d'une énorme massue cloutée
+    _draw_shaded_limb(d, (166, 220), (130, 322), 46, skin_dark)
+    _draw_shaded_limb(d, (324, 220), (376, 296), 48, skin)
+    d.polygon([(364, 308), (434, 124), (464, 138), (394, 320)], fill=WOOD_MID, outline=DARK_OUTLINE, width=4)
+    for sx, sy in [(420, 156), (446, 174), (402, 206)]:
+        _draw_shaded_ellipse(d, sx, sy, 10, 10, IRON_LIGHT, width=2)
+    # Tête trapue encastrée + défenses
+    _draw_shaded_ellipse(d, 256, 152, 54, 48, skin, width=4)
+    d.polygon([(224, 176), (234, 154), (244, 178)], fill=(246, 242, 224, 255), outline=DARK_OUTLINE, width=2)
+    d.polygon([(276, 176), (286, 154), (296, 178)], fill=(246, 242, 224, 255), outline=DARK_OUTLINE, width=2)
+    _draw_cartoon_eye(d, 242, 144, 9, 8, (255, 168, 36, 255), skin_dark, brow_tilt=-4.5)
+    _draw_cartoon_eye(d, 280, 144, 9, 8, (255, 168, 36, 255), skin_dark, brow_tilt=4.5)
 
 
-def _paint_chevalier(canvas: Image.Image) -> None:
+# --- Âge 4 : Marvel ---
+
+
+def _paint_captain_america(canvas: Image.Image) -> None:
     d = ImageDraw.Draw(canvas)
-    # Cape bleu royal derrière
-    d.polygon([(216, 206), (124, 374), (242, 386), (264, 224)], fill=TEAM_BLUE_DARK, outline=DARK_OUTLINE, width=3)
+    suit = TEAM_BLUE
+    # Jambes & bottes rouges/équipe
+    _draw_shaded_limb(d, (226, 336), (202, 434), 30, suit)
+    _draw_shaded_limb(d, (278, 336), (304, 434), 30, suit)
+    _draw_boots(d, [(196, 444), (300, 444)], boot_col=(186, 42, 42, 255), cuff_col=(224, 62, 62, 255))
+    # Torse tactique bleu + bande blanche/rouge + étoile blanche poitrail
+    _draw_shaded_round_rect(d, 202, 208, 100, 130, suit, radius=22, width=3)
+    d.rectangle([206, 284, 298, 316], fill=(244, 248, 255, 255))
+    for rx in (224, 252, 280):
+        d.rectangle([rx - 7, 284, rx + 7, 316], fill=(208, 46, 46, 255))
+    _draw_shaded_ellipse(d, 252, 248, 16, 16, (248, 250, 255, 255), outline=DARK_OUTLINE, width=2)
+    # Bras gauche & casque
+    _draw_shaded_limb(d, (198, 232), (166, 304), 24, suit)
+    _draw_shaded_ellipse(d, 254, 154, 44, 46, suit, width=3)
+    d.ellipse([226, 158, 288, 198], fill=SKIN_LIGHT)
+    _draw_cartoon_eye(d, 244, 158, 8, 8, (76, 148, 212, 255), suit, brow_tilt=-3.0)
+    _draw_cartoon_eye(d, 276, 158, 8, 8, (76, 148, 212, 255), suit, brow_tilt=3.0)
+    # Grand bouclier vibranium en avant-plan droit
+    _draw_shaded_limb(d, (296, 234), (344, 266), 24, suit)
+    cx, cy = 354, 268
+    _draw_shaded_ellipse(d, cx, cy, 62, 66, (206, 44, 44, 255), outline=DARK_OUTLINE, width=3)
+    _draw_shaded_ellipse(d, cx, cy, 46, 50, (246, 248, 255, 255), outline=DARK_OUTLINE, width=2)
+    _draw_shaded_ellipse(d, cx, cy, 30, 32, (206, 44, 44, 255), outline=DARK_OUTLINE, width=2)
+    _draw_shaded_ellipse(d, cx, cy, 18, 20, TEAM_BLUE, outline=DARK_OUTLINE, width=2)
+
+
+def _paint_iron_man(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    crimson = (196, 38, 38, 255)
+    reactor_cyan = (82, 240, 255, 255)
+    # Lueur répulseurs + réacteur arc
+    _draw_glow(canvas, 390 / SCALE, 236 / SCALE, 40 / SCALE, reactor_cyan, alpha=190, blur_radius=10.0)
+    _draw_glow(canvas, 254 / SCALE, 244 / SCALE, 26 / SCALE, reactor_cyan, alpha=170, blur_radius=8.0)
+    d = ImageDraw.Draw(canvas)
+    # Flammes propulseurs sous les bottes (hover)
+    d.polygon([(204, 412), (184, 476), (228, 424)], fill=(255, 182, 54, 245))
+    d.polygon([(296, 412), (316, 476), (272, 424)], fill=(255, 182, 54, 245))
+    # Jambes blindées rouge & or
+    _draw_shaded_limb(d, (226, 326), (210, 410), 28, crimson)
+    _draw_shaded_limb(d, (278, 326), (294, 410), 28, crimson)
+    _draw_shaded_round_rect(d, 194, 388, 36, 28, GOLD, radius=8, width=3)
+    _draw_shaded_round_rect(d, 276, 388, 36, 28, GOLD, radius=8, width=3)
+    # Armure poitrail rouge + épaulières TEAM_BLUE pour contraste P1/P2 + réacteur arc cyan
+    _draw_shaded_round_rect(d, 200, 198, 108, 132, crimson, radius=24, width=3)
+    _draw_shaded_ellipse(d, 200, 214, 26, 22, TEAM_BLUE, outline=GOLD, width=3)
+    _draw_shaded_ellipse(d, 304, 214, 26, 22, TEAM_BLUE, outline=GOLD, width=3)
+    _draw_shaded_ellipse(d, 254, 248, 22, 22, reactor_cyan, outline=GOLD_LIGHT, width=3)
+    # Bras tendu tirant au répulseur
+    _draw_shaded_limb(d, (194, 224), (154, 294), 26, crimson)
+    _draw_shaded_limb(d, (308, 224), (376, 238), 26, GOLD)
+    _draw_shaded_ellipse(d, 388, 238, 18, 18, reactor_cyan, outline=GOLD, width=3)
+    # Casque rouge et masque doré + yeux cyan
+    _draw_shaded_round_rect(d, 214, 106, 80, 92, crimson, radius=28, width=3)
+    _draw_shaded_round_rect(d, 226, 122, 58, 66, GOLD, radius=18, width=2)
+    d.rounded_rectangle([232, 144, 254, 154], radius=3, fill=reactor_cyan)
+    d.rounded_rectangle([262, 144, 284, 154], radius=3, fill=reactor_cyan)
+
+
+def _paint_hulk(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    skin = (74, 184, 72, 255)
+    skin_dark = (46, 126, 48, 255)
+    hair = (28, 34, 30, 255)
+    # Jambes énormes + short déchiré équipe bleu royal
+    _draw_shaded_limb(d, (198, 344), (176, 434), 56, skin_dark)
+    _draw_shaded_limb(d, (304, 344), (326, 434), 56, skin)
+    _draw_shaded_round_rect(d, 156, 302, 196, 68, TEAM_BLUE, radius=14, width=3)
+    # Torse massif ultra musclé
+    _draw_shaded_ellipse(d, 254, 236, 114, 98, skin, width=4)
+    # Bras arrières & avant colossaux avec poings serrés
+    _draw_shaded_limb(d, (162, 198), (118, 308), 54, skin_dark)
+    _draw_shaded_ellipse(d, 116, 326, 34, 32, skin_dark, width=3)
+    _draw_shaded_limb(d, (344, 198), (394, 294), 56, skin)
+    _draw_shaded_ellipse(d, 398, 314, 38, 36, skin, width=3)
+    # Tête carrée enragée + cheveux noirs
+    _draw_shaded_round_rect(d, 206, 98, 98, 94, skin, radius=22, width=4)
+    d.polygon([(204, 124), (222, 82), (254, 92), (288, 82), (304, 124), (254, 114)], fill=hair, outline=DARK_OUTLINE, width=3)
+    _draw_cartoon_eye(d, 240, 140, 9, 8, (48, 138, 64, 255), hair, brow_tilt=-5.0)
+    _draw_cartoon_eye(d, 276, 140, 9, 8, (48, 138, 64, 255), hair, brow_tilt=5.0)
+    d.rounded_rectangle([232, 162, 286, 178], radius=4, fill=(248, 248, 242, 255), outline=DARK_OUTLINE, width=2)
+
+
+# --- Âge 5 : Star Wars ---
+
+
+def _paint_jedi(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    tunic = (212, 196, 168, 255)
+    # Halo sabre laser équipe bleu royal (deviendra rouge Sith pour P2 !)
+    _draw_glow(canvas, 396 / SCALE, 196 / SCALE, 56 / SCALE, TEAM_BLUE_LIGHT, alpha=170, blur_radius=12.0)
+    d = ImageDraw.Draw(canvas)
+    # Cape / robe à capuche équipe bleu royal
+    d.polygon([(194, 196), (132, 424), (254, 424), (274, 212)], fill=TEAM_BLUE_DARK, outline=DARK_OUTLINE, width=3)
+    # Tunique Jedi + tabard bleu royal
+    d.polygon([(202, 212), (296, 212), (322, 434), (176, 434)], fill=tunic, outline=DARK_OUTLINE, width=3)
+    d.polygon([(224, 214), (278, 214), (290, 420), (214, 420)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=2)
+    _draw_boots(d, [(204, 444), (278, 444)], boot_col=WOOD_DARK, cuff_col=WOOD_MID)
+    _draw_belt_and_buckle(d, 200, 304, 98, 18, WOOD_DARK, 0.56)
+    # Bras + sabre laser allumé vers l'avant
+    _draw_shaded_limb(d, (202, 236), (172, 306), 24, tunic)
+    _draw_shaded_limb(d, (292, 236), (344, 280), 24, tunic)
+    _draw_shaded_round_rect(d, 336, 268, 20, 32, IRON_LIGHT, radius=4, width=3)
+    d.line([(350, 270), (446, 114)], fill=TEAM_BLUE, width=18)
+    d.line([(350, 270), (446, 114)], fill=(238, 248, 255, 255), width=7)
+    # Tête + capuche Jedi
+    d.polygon([(198, 182), (246, 86), (308, 168), (288, 212), (202, 210)], fill=TEAM_BLUE_DARK, outline=DARK_OUTLINE, width=3)
+    _draw_shaded_ellipse(d, 256, 162, 38, 40, SKIN_LIGHT, width=3)
+    _draw_cartoon_eye(d, 248, 156, 8, 8, (72, 162, 236, 255), WOOD_DARK, brow_tilt=-3.0)
+    _draw_cartoon_eye(d, 278, 156, 8, 8, (72, 162, 236, 255), WOOD_DARK, brow_tilt=3.0)
+
+
+def _paint_mandalorien(canvas: Image.Image) -> None:
+    d = ImageDraw.Draw(canvas)
+    beskar = (146, 156, 170, 255)
+    beskar_dark = (86, 94, 108, 255)
+    # Jetpack + flamme de vol
+    _draw_shaded_round_rect(d, 154, 194, 46, 92, beskar_dark, radius=10, width=3)
+    d.polygon([(164, 286), (144, 374), (190, 288)], fill=(255, 164, 42, 245))
     # Jambes blindées
-    _draw_shaded_limb(d, (226, 344), (206, 434), 32, IRON_DARK)
-    _draw_shaded_limb(d, (278, 344), (300, 434), 32, IRON_MID)
-    _draw_boots(d, [(200, 444), (298, 444)], boot_col=IRON_DARK, cuff_col=IRON_MID)
-    # Épée longue en main droite vers l'avant
-    d.polygon([(344, 270), (446, 134), (456, 146), (360, 284)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=3)
-    d.line([(356, 272), (446, 142)], fill=(250, 252, 255, 255), width=3)
-    _draw_shaded_round_rect(d, 326, 260, 44, 14, GOLD, radius=5, width=3)
-    _draw_shaded_limb(d, (292, 244), (344, 282), 28, IRON_MID)
-    _draw_shaded_ellipse(d, 346, 284, 17, 16, IRON_LIGHT, width=3)
-    # Cuirasse de plaques + tabard bleu royal
-    _draw_shaded_round_rect(d, 206, 214, 96, 124, IRON_MID, radius=24, width=3)
-    d.polygon([(224, 274), (288, 274), (296, 360), (218, 360)], fill=TEAM_BLUE, outline=GOLD_DARK, width=2)
-    _draw_belt_and_buckle(d, 204, 308, 100, 20, WOOD_DARK, 0.60)
-    # Épaulières acier
-    _draw_shaded_ellipse(d, 206, 224, 28, 24, IRON_LIGHT, width=3)
-    _draw_shaded_ellipse(d, 298, 224, 28, 24, IRON_LIGHT, width=3)
-    # Heaume + plumet bleu royal + visière fente
-    d.polygon([(224, 124), (168, 92), (192, 138), (222, 146)], fill=TEAM_BLUE_LIGHT, outline=DARK_OUTLINE, width=3)
-    _draw_shaded_ellipse(d, 252, 104, 26, 18, TEAM_BLUE, width=3)
-    _draw_shaded_round_rect(d, 206, 122, 92, 94, IRON_LIGHT, radius=34, width=3)
-    d.rounded_rectangle([244, 158, 296, 174], radius=5, fill=(20, 24, 34, 255), outline=GOLD_DARK, width=2)
-    d.line([(256, 166), (286, 166)], fill=(120, 215, 255, 255), width=3)
-    for ry in (184, 196):
-        d.line([(254, ry), (284, ry)], fill=IRON_DARK, width=3)
-    # Grand bouclier héraldique bleu & or devant le bras gauche
-    _draw_shaded_limb(d, (194, 242), (186, 300), 26, IRON_MID)
-    shield_pts = [(134, 228), (222, 228), (222, 314), (178, 364), (134, 314)]
-    d.polygon(shield_pts, fill=TEAM_BLUE, outline=GOLD, width=6)
-    d.polygon(shield_pts, outline=DARK_OUTLINE, width=3)
-    d.line([(178, 242), (178, 346)], fill=GOLD_LIGHT, width=8)
-    d.line([(146, 282), (210, 282)], fill=GOLD_LIGHT, width=8)
+    _draw_shaded_limb(d, (226, 326), (208, 412), 28, beskar_dark)
+    _draw_shaded_limb(d, (278, 326), (296, 412), 28, beskar)
+    _draw_boots(d, [(204, 422), (292, 422)], boot_col=WOOD_DARK, cuff_col=beskar_dark)
+    # Cuirasse Beskar + épaulière TEAM_BLUE + cape
+    _draw_shaded_round_rect(d, 204, 202, 98, 128, beskar, radius=20, width=3)
+    _draw_shaded_ellipse(d, 204, 214, 26, 22, TEAM_BLUE, width=3)
+    _draw_shaded_ellipse(d, 302, 214, 26, 22, TEAM_BLUE, width=3)
+    # Bras + fusil blaster pointé vers la droite
+    _draw_shaded_limb(d, (200, 230), (266, 268), 24, beskar_dark)
+    _draw_shaded_limb(d, (298, 230), (350, 260), 24, beskar)
+    _draw_shaded_round_rect(d, 332, 242, 114, 22, (42, 46, 56, 255), radius=5, width=3)
+    d.ellipse([438, 244, 456, 262], fill=(255, 92, 56, 255))
+    # Casque Beskar + visière en T iconique
+    _draw_shaded_round_rect(d, 212, 108, 84, 90, beskar, radius=32, width=3)
+    d.rectangle([228, 140, 286, 156], fill=(16, 18, 26, 255))
+    d.rectangle([250, 144, 264, 192], fill=(16, 18, 26, 255))
 
 
-def _paint_sorcier(canvas: Image.Image) -> None:
+def _paint_at_st(canvas: Image.Image) -> None:
     d = ImageDraw.Draw(canvas)
-    # Lueur de boule de feu d'abord
-    _draw_glow(canvas, 376 / SCALE, 248 / SCALE, 54 / SCALE, (255, 118, 28, 255), alpha=185, blur_radius=12.0)
-    d = ImageDraw.Draw(canvas)
-    # Longue robe fluide bleu royal brodée d'or
-    robe_pts = [(194, 222), (294, 222), (326, 434), (166, 434)]
-    d.polygon(robe_pts, fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
-    d.polygon([(242, 226), (274, 226), (292, 430), (228, 430)], fill=TEAM_BLUE_LIGHT)
-    d.line([(170, 428), (322, 428)], fill=GOLD, width=7)
-    _draw_boots(d, [(204, 444), (278, 444)])
-    _draw_belt_and_buckle(d, 194, 304, 102, 20, WOOD_DARK, 0.62)
-    # Bras et manches évasées
-    _draw_shaded_limb(d, (200, 246), (176, 312), 28, TEAM_BLUE_DARK)
-    _draw_shaded_ellipse(d, 174, 318, 15, 14, SKIN_TAN)
-    _draw_shaded_limb(d, (286, 240), (350, 270), 28, TEAM_BLUE)
-    _draw_shaded_ellipse(d, 356, 272, 16, 14, SKIN_TAN)
-    # Grande capuche pointue sombre avec yeux cyan lumineux
-    d.polygon([(192, 198), (242, 74), (312, 186), (288, 228), (198, 226)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
-    _draw_shaded_ellipse(d, 258, 176, 44, 42, (24, 26, 38, 255), width=3)
-    d.polygon([(236, 198), (264, 240), (288, 198)], fill=(48, 38, 34, 255), outline=DARK_OUTLINE, width=2)
-    # Yeux cyan perçants (<207° -> non recolorés en P2)
-    d.ellipse([240, 164, 258, 178], fill=(42, 232, 250, 255))
-    d.ellipse([272, 164, 290, 178], fill=(42, 232, 250, 255))
-    # Boule de feu multicouche spectaculaire
-    _draw_shaded_ellipse(d, 382, 246, 38, 38, (255, 102, 24, 255), outline=(196, 48, 12, 255), width=3)
-    _draw_shaded_ellipse(d, 380, 248, 25, 25, (255, 186, 42, 255), outline=(0, 0, 0, 0), width=0)
-    d.ellipse([364, 234, 392, 262], fill=(255, 248, 186, 255))
-
-
-def _paint_valkyrie(canvas: Image.Image) -> None:
-    d = ImageDraw.Draw(canvas)
-    skin = (244, 196, 158, 255)
-    hair = (224, 86, 32, 255)
-    fur = (146, 92, 52, 255)
-    # Chevelure rousse flottante derrière
-    d.polygon([(216, 134), (138, 246), (176, 286), (236, 206)], fill=hair, outline=DARK_OUTLINE, width=3)
-    # Jambes & bottes fourrées
-    _draw_shaded_limb(d, (218, 346), (192, 434), 26, skin)
-    _draw_shaded_limb(d, (278, 346), (308, 434), 26, skin)
-    _draw_boots(d, [(186, 444), (308, 444)], boot_col=WOOD_MID, cuff_col=(218, 206, 188, 255))
-    # Jupe bleu royal + ceinture or
-    d.polygon([(204, 304), (296, 304), (316, 368), (186, 368)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
-    _draw_belt_and_buckle(d, 202, 296, 96, 18, WOOD_DARK, 0.58)
-    # Grande hache double tranchant tenue dynamiquement
-    d.line([(168, 344), (366, 146)], fill=WOOD_MID, width=14)
-    d.line([(168, 344), (366, 146)], fill=DARK_OUTLINE, width=3)
-    # Fer double de hache
-    d.polygon([(316, 128), (392, 86), (424, 150), (356, 174)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=3)
-    d.polygon([(326, 182), (370, 224), (420, 174), (358, 158)], fill=IRON_MID, outline=DARK_OUTLINE, width=3)
-    _draw_shaded_ellipse(d, 354, 158, 18, 18, GOLD, width=3)
-    # Torse cuir/fourrure + bras
-    _draw_shaded_ellipse(d, 250, 252, 48, 52, fur, width=3)
-    _draw_shaded_limb(d, (212, 228), (186, 326), 22, skin)
-    _draw_shaded_limb(d, (286, 228), (312, 214), 22, skin)
-    _draw_shaded_ellipse(d, 316, 212, 15, 14, skin)
-    # Tête + tresse + bandeau bleu royal
-    _draw_shaded_ellipse(d, 254, 148, 44, 46, skin, width=3)
-    d.polygon([(208, 134), (254, 96), (300, 134), (288, 144), (222, 144)], fill=hair, outline=DARK_OUTLINE, width=3)
-    _draw_shaded_round_rect(d, 212, 126, 84, 15, TEAM_BLUE, radius=6, width=2)
-    _draw_cartoon_eye(d, 246, 150, 8, 9, (64, 176, 108, 255), _shade(hair, 0.8), brow_tilt=-3.0)
-    _draw_cartoon_eye(d, 280, 149, 8, 9, (64, 176, 108, 255), _shade(hair, 0.8), brow_tilt=2.5)
-    d.arc([246, 168, 282, 184], 15, 165, fill=(186, 76, 72, 255), width=3)
-
-
-def _paint_chevaucheur_cochon(canvas: Image.Image) -> None:
-    d = ImageDraw.Draw(canvas)
-    hog_col = (144, 104, 96, 255)
-    hog_dark = (102, 70, 64, 255)
-    rider_skin = (128, 84, 58, 255)
-    # Pattes du sanglier
-    _draw_shaded_limb(d, (170, 356), (154, 434), 28, hog_dark)
-    _draw_shaded_limb(d, (318, 356), (338, 434), 28, hog_dark)
-    # Corps du sanglier en pleine charge
-    _draw_shaded_ellipse(d, 246, 336, 114, 72, hog_col, width=3)
-    d.polygon([(142, 316), (112, 294), (132, 332)], fill=hog_dark, outline=DARK_OUTLINE, width=3)
-    # Sangle & médaillon bleu royal
-    d.line([(212, 266), (212, 404)], fill=TEAM_BLUE, width=18)
-    _draw_shaded_ellipse(d, 212, 342, 20, 20, GOLD, width=3)
-    _draw_shaded_ellipse(d, 212, 342, 12, 12, TEAM_BLUE_LIGHT, width=2)
-    # Tête du sanglier + groin + défenses ivoire
-    _draw_shaded_ellipse(d, 354, 332, 54, 48, hog_col, width=3)
-    _draw_shaded_ellipse(d, 404, 344, 22, 18, (186, 128, 122, 255), width=3)
-    d.polygon([(388, 362), (438, 332), (410, 376)], fill=(250, 244, 222, 255), outline=DARK_OUTLINE, width=3)
-    _draw_cartoon_eye(d, 366, 314, 9, 9, (240, 176, 48, 255), hog_dark, brow_tilt=-3.0)
-    # Pattes avant du sanglier
-    _draw_shaded_limb(d, (198, 372), (186, 440), 26, hog_col)
-    _draw_shaded_limb(d, (338, 372), (366, 438), 26, hog_col)
-    # Cavalier : torse musclé + pagne bleu royal
-    _draw_shaded_limb(d, (214, 266), (206, 332), 26, rider_skin)
-    _draw_shaded_round_rect(d, 200, 258, 72, 32, TEAM_BLUE, radius=10, width=3)
-    _draw_shaded_ellipse(d, 246, 216, 48, 52, rider_skin, width=3)
-    # Tête du cavalier + crête mohawk + grosse barbe noire
-    _draw_shaded_ellipse(d, 250, 138, 40, 42, rider_skin, width=3)
-    d.polygon([(232, 102), (248, 56), (272, 102)], fill=(26, 28, 36, 255), outline=DARK_OUTLINE, width=3)
-    d.polygon([(216, 152), (252, 198), (288, 152), (266, 146), (236, 146)], fill=(28, 30, 38, 255), outline=DARK_OUTLINE, width=3)
-    _draw_cartoon_eye(d, 244, 130, 8, 8, (48, 34, 24, 255), (24, 24, 30, 255), brow_tilt=-3.5)
-    _draw_cartoon_eye(d, 274, 130, 8, 8, (48, 34, 24, 255), (24, 24, 30, 255), brow_tilt=3.5)
-    # Bras brandissant le marteau de guerre
-    _draw_shaded_limb(d, (282, 202), (344, 192), 26, rider_skin)
-    d.line([(332, 238), (376, 108)], fill=WOOD_MID, width=12)
-    _draw_shaded_round_rect(d, 332, 66, 86, 56, IRON_MID, radius=10, width=3)
-    d.rectangle([344, 68, 358, 120], fill=GOLD)
-    d.rectangle([392, 68, 406, 120], fill=GOLD)
-
-
-def _paint_archimage(canvas: Image.Image) -> None:
-    d = ImageDraw.Draw(canvas)
-    robe_purple = (116, 48, 168, 255)
-    beard_silver = (238, 242, 252, 255)
-    # Lueur cristal
-    _draw_glow(canvas, 378 / SCALE, 128 / SCALE, 44 / SCALE, (42, 224, 245, 255), alpha=185, blur_radius=11.0)
-    d = ImageDraw.Draw(canvas)
-    # Bâton doré + cristal cyan facetté
-    d.line([(376, 440), (376, 142)], fill=GOLD_DARK, width=12)
-    d.line([(374, 440), (374, 142)], fill=GOLD_LIGHT, width=4)
-    d.polygon([(376, 78), (408, 128), (376, 178), (344, 128)], fill=(42, 224, 245, 255), outline=GOLD, width=4)
-    d.polygon([(376, 92), (394, 128), (376, 162)], fill=(182, 250, 255, 255))
-    # Longue robe violette & tabard royal bleu
-    d.polygon([(182, 220), (298, 220), (334, 438), (154, 438)], fill=robe_purple, outline=DARK_OUTLINE, width=3)
-    d.polygon([(216, 222), (274, 222), (290, 428), (200, 428)], fill=TEAM_BLUE, outline=GOLD, width=3)
-    _draw_boots(d, [(196, 444), (276, 444)])
-    # Épaulières + bras
-    _draw_shaded_ellipse(d, 194, 232, 30, 22, GOLD, width=3)
-    _draw_shaded_ellipse(d, 294, 232, 30, 22, GOLD, width=3)
-    _draw_shaded_limb(d, (292, 238), (366, 266), 24, robe_purple)
-    _draw_shaded_ellipse(d, 372, 268, 15, 14, SKIN_LIGHT)
-    # Tête + longue barbe blanche
-    _draw_shaded_ellipse(d, 246, 166, 42, 44, SKIN_LIGHT, width=3)
-    d.polygon([(204, 178), (218, 280), (250, 312), (282, 276), (290, 178)], fill=beard_silver, outline=DARK_OUTLINE, width=3)
-    _draw_cartoon_eye(d, 238, 158, 8, 8, (44, 212, 240, 255), beard_silver, brow_tilt=-2.5)
-    _draw_cartoon_eye(d, 272, 158, 8, 8, (44, 212, 240, 255), beard_silver, brow_tilt=2.5)
-    # Chapeau pointu d'archimage bordé d'or
-    d.ellipse([178, 128, 318, 156], fill=robe_purple, outline=GOLD, width=4)
-    d.polygon([(198, 140), (244, 52), (294, 140)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
-    d.line([(204, 134), (288, 134)], fill=GOLD, width=8)
-
-
-def _paint_pekka(canvas: Image.Image) -> None:
-    d = ImageDraw.Draw(canvas)
-    armor = (68, 72, 92, 255)      # faible saturation (<0.28) pour rester acier sombre en P2
-    armor_dark = (44, 48, 64, 255)
-    magenta = (224, 72, 218, 255)
-    # Jambes blindées lourdes
-    _draw_shaded_round_rect(d, 190, 344, 52, 94, armor_dark, radius=14, width=3)
-    _draw_shaded_round_rect(d, 266, 344, 52, 94, armor_dark, radius=14, width=3)
-    _draw_boots(d, [(196, 444), (276, 444)], boot_col=armor_dark, cuff_col=IRON_MID)
-    # Grande épée tenue côté droit
-    d.polygon([(354, 296), (434, 82), (464, 96), (394, 308)], fill=IRON_LIGHT, outline=DARK_OUTLINE, width=3)
-    d.line([(368, 294), (444, 92)], fill=(255, 255, 255, 255), width=4)
-    _draw_shaded_round_rect(d, 336, 286, 66, 18, GOLD, radius=5, width=3)
-    # Cuirasse anguleuse massive + épaulières équipe bleu royal
-    _draw_shaded_round_rect(d, 174, 196, 156, 156, armor, radius=24, width=3)
-    d.polygon([(208, 224), (294, 224), (276, 322), (226, 322)], fill=TEAM_BLUE, outline=IRON_LIGHT, width=3)
-    _draw_shaded_round_rect(d, 134, 194, 58, 70, TEAM_BLUE, radius=14, width=3)
-    _draw_shaded_round_rect(d, 312, 194, 58, 70, TEAM_BLUE, radius=14, width=3)
-    _draw_shaded_limb(d, (338, 248), (370, 306), 34, armor_dark)
-    _draw_shaded_limb(d, (164, 248), (154, 316), 34, armor_dark)
-    # Heaume à grandes cornes + visière lumineuse rose
-    d.polygon([(192, 134), (154, 48), (218, 96)], fill=magenta, outline=DARK_OUTLINE, width=3)
-    d.polygon([(310, 134), (350, 48), (286, 96)], fill=magenta, outline=DARK_OUTLINE, width=3)
-    _draw_shaded_round_rect(d, 188, 94, 128, 104, armor, radius=24, width=3)
-    _draw_glow(canvas, 256 / SCALE, 150 / SCALE, 28 / SCALE, magenta, alpha=165, blur_radius=6.0)
-    d = ImageDraw.Draw(canvas)
-    d.rounded_rectangle([216, 138, 296, 160], radius=6, fill=(24, 18, 36, 255), outline=IRON_MID, width=2)
-    d.rounded_rectangle([224, 144, 252, 154], radius=3, fill=magenta)
-    d.rounded_rectangle([262, 144, 290, 154], radius=3, fill=magenta)
-
-
-def _paint_dragon(canvas: Image.Image) -> None:
-    d = ImageDraw.Draw(canvas)
-    scale_red = (198, 52, 46, 255)
-    wing_mem = (158, 34, 38, 255)
-    belly = (232, 176, 96, 255)
-    # Souffle enflammé vers la droite
-    _draw_glow(canvas, 412 / SCALE, 232 / SCALE, 44 / SCALE, (255, 138, 36, 255), alpha=185, blur_radius=10.0)
-    d = ImageDraw.Draw(canvas)
-    # Grande aile arrière déployée
-    d.polygon([(206, 224), (82, 94), (144, 212), (104, 244), (218, 264)], fill=wing_mem, outline=DARK_OUTLINE, width=3)
-    d.line([(82, 94), (212, 238)], fill=scale_red, width=8)
-    # Queue épineuse + crête d'équipe bleu royal
-    d.polygon([(190, 312), (82, 344), (118, 368), (216, 338)], fill=scale_red, outline=DARK_OUTLINE, width=3)
-    # Corps écailleux
-    _draw_shaded_ellipse(d, 238, 286, 92, 68, scale_red, width=3)
-    _draw_shaded_ellipse(d, 244, 314, 68, 34, belly, width=2)
-    # Plaque de poitrail équipe bleu royal
-    d.polygon([(268, 244), (316, 244), (306, 304), (258, 298)], fill=TEAM_BLUE, outline=GOLD, width=3)
-    # Grande aile avant nervurée
-    d.polygon([(216, 240), (148, 72), (242, 168), (252, 252)], fill=(224, 62, 54, 255), outline=DARK_OUTLINE, width=3)
-    for tx, ty in [(196, 206), (222, 198)]:
-        d.line([(148, 72), (tx, ty)], fill=(122, 24, 28, 255), width=4)
-    # Tête de dragon + cornes or + gueule crachant le feu
-    d.polygon([(290, 178), (258, 108), (312, 164)], fill=GOLD, outline=DARK_OUTLINE, width=3)
-    _draw_shaded_ellipse(d, 336, 206, 56, 44, (220, 58, 50, 255), width=3)
-    d.polygon([(354, 220), (446, 188), (434, 256), (348, 236)], fill=(255, 132, 28, 255), outline=(196, 54, 14, 255), width=2)
-    d.polygon([(362, 220), (424, 204), (416, 240)], fill=(255, 232, 128, 255))
-    _draw_cartoon_eye(d, 344, 192, 10, 9, GOLD, scale_red, brow_tilt=-4.0)
-
-
-def _paint_golem(canvas: Image.Image) -> None:
-    d = ImageDraw.Draw(canvas)
-    rock = (116, 124, 136, 255)
-    rock_dark = (76, 82, 94, 255)
-    crystal = (168, 76, 236, 255)
-    # Jambes rocheuses épaisses
-    _draw_shaded_round_rect(d, 170, 344, 68, 96, rock_dark, radius=14, width=3)
-    _draw_shaded_round_rect(d, 266, 344, 68, 96, rock_dark, radius=14, width=3)
-    # Cristaux violets sur les épaules
-    d.polygon([(148, 204), (132, 126), (186, 174)], fill=crystal, outline=DARK_OUTLINE, width=3)
-    d.polygon([(344, 204), (376, 124), (314, 174)], fill=crystal, outline=DARK_OUTLINE, width=3)
-    # Corps massif en blocs de granit
-    _draw_shaded_round_rect(d, 138, 168, 228, 192, rock, radius=28, width=3)
-    d.line([(164, 248), (222, 272), (196, 336)], fill=rock_dark, width=5)
-    d.line([(336, 224), (294, 274), (324, 340)], fill=rock_dark, width=5)
-    # Cœur runique équipe bleu royal
-    _draw_glow(canvas, 252 / SCALE, 262 / SCALE, 40 / SCALE, TEAM_BLUE_LIGHT, alpha=165, blur_radius=8.0)
-    d = ImageDraw.Draw(canvas)
-    _draw_shaded_ellipse(d, 252, 262, 28, 28, TEAM_BLUE, outline=GOLD, width=3)
-    _draw_shaded_ellipse(d, 252, 262, 14, 14, TEAM_BLUE_LIGHT, outline=(0, 0, 0, 0), width=0)
-    # Tête anguleuse encastrée + yeux brillants
-    _draw_shaded_round_rect(d, 196, 114, 112, 74, _shade(rock, 1.08), radius=16, width=3)
-    d.ellipse([224, 144, 246, 158], fill=TEAM_BLUE_LIGHT)
-    d.ellipse([264, 144, 286, 158], fill=TEAM_BLUE_LIGHT)
-    # Poings énormes latéraux
-    _draw_shaded_round_rect(d, 90, 244, 62, 112, rock_dark, radius=16, width=3)
-    _draw_shaded_round_rect(d, 354, 244, 62, 112, rock, radius=16, width=3)
+    armor = (132, 140, 154, 255)
+    armor_dark = (76, 82, 96, 255)
+    # Longues pattes articulées à articulation inversée
+    # Patte arrière (gauche)
+    _draw_shaded_limb(d, (220, 240), (176, 330), 24, armor_dark)
+    _draw_shaded_limb(d, (176, 330), (218, 424), 22, armor_dark)
+    _draw_shaded_round_rect(d, 194, 418, 60, 26, armor_dark, radius=6, width=3)
+    # Patte avant (droite)
+    _draw_shaded_limb(d, (278, 240), (236, 330), 26, armor)
+    _draw_shaded_limb(d, (236, 330), (294, 424), 24, armor)
+    _draw_shaded_round_rect(d, 274, 418, 64, 26, armor, radius=6, width=3)
+    # Bloc hanche & suspension
+    _draw_shaded_round_rect(d, 206, 224, 96, 42, armor_dark, radius=10, width=3)
+    # Cabine blindée anguleuse de l'AT-ST + bande d'équipe TEAM_BLUE
+    d.polygon([(176, 226), (192, 96), (344, 108), (354, 226)], fill=armor, outline=DARK_OUTLINE, width=4)
+    d.polygon([(192, 96), (344, 108), (350, 146), (186, 142)], fill=TEAM_BLUE, outline=DARK_OUTLINE, width=3)
+    # Visières cockpit sombres
+    d.rounded_rectangle([264, 154, 302, 174], radius=4, fill=(24, 28, 36, 255), outline=DARK_OUTLINE, width=2)
+    d.rounded_rectangle([310, 154, 342, 174], radius=4, fill=(24, 28, 36, 255), outline=DARK_OUTLINE, width=2)
+    # Canons lasers jumelés au menton + lance-grenades latéral
+    _draw_shaded_round_rect(d, 344, 198, 92, 16, armor_dark, radius=4, width=3)
+    d.ellipse([430, 198, 446, 214], fill=(92, 246, 118, 255))
+    _draw_shaded_round_rect(d, 152, 158, 44, 32, armor_dark, radius=6, width=3)
 
 
 _UNIT_PAINTERS = {
-    "gobelin": _paint_gobelin,
-    "geant": _paint_geant,
-    "chevalier": _paint_chevalier,
-    "sorcier": _paint_sorcier,
-    "valkyrie": _paint_valkyrie,
-    "chevaucheur_cochon": _paint_chevaucheur_cochon,
-    "archimage": _paint_archimage,
-    "pekka": _paint_pekka,
-    "dragon": _paint_dragon,
-    "golem": _paint_golem,
+    "velociraptor": _paint_velociraptor,
+    "dilophosaure": _paint_dilophosaure,
+    "trex": _paint_trex,
+    "asterix": _paint_asterix,
+    "panoramix": _paint_panoramix,
+    "obelix": _paint_obelix,
+    "aragorn": _paint_aragorn,
+    "legolas": _paint_legolas,
+    "troll": _paint_troll,
+    "captain_america": _paint_captain_america,
+    "iron_man": _paint_iron_man,
+    "hulk": _paint_hulk,
+    "jedi": _paint_jedi,
+    "mandalorien": _paint_mandalorien,
+    "at_st": _paint_at_st,
 }
+
+
+_AIR_UNITS = {"iron_man", "mandalorien"}
 
 
 def _proc_unit(unit_id: str, player_id: int) -> Image.Image:
     w, h = TARGET_SIZES["unit"]
-    painter = _UNIT_PAINTERS.get(unit_id)
-    if painter is not None:
-        # Canevas HD 512x512 dessiné en vue P1 (droite), ombré + contour cel, puis composé P1/P2
-        master = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
-        painter(master)
-        master = _apply_directional_shading(master, strength=0.18)
-        master = _apply_cel_outline(master, thickness=4)
-        return _compose_final_sprite(master, w, h, player_id, is_air=(unit_id == "dragon"))
+    if unit_id in _UNIT_PAINTERS:
+        master = render_svg_to_image(build_unit_svg(unit_id), size=1024)
+        return _compose_final_sprite(master, w, h, player_id, is_air=(unit_id in _AIR_UNITS))
 
     # Secours minimal si ID inconnu
     img, d = _new_canvas(96, 112)
@@ -1177,18 +1321,15 @@ def render_unit_sprite(unit_id: str, player_id: int) -> Image.Image:
     if raw_path.exists():
         with Image.open(raw_path) as raw:
             subj = _extract_subject_rgba(raw)
-        return _compose_final_sprite(subj, tw, th, player_id, is_air=(unit_id == "dragon"))
+        return _compose_final_sprite(subj, tw, th, player_id, is_air=(unit_id in _AIR_UNITS))
     return _proc_unit(unit_id, player_id)
 
 
-def render_farm_sprite(building_id: str, player_id: int) -> Image.Image:
-    raw_path = RAW_DIR / f"farm_{building_id}.png"
+def render_farm_sprite(building_id: str, player_id: int, age: int | None = None) -> Image.Image:
     tw, th = TARGET_SIZES["farm"]
-    if raw_path.exists():
-        with Image.open(raw_path) as raw:
-            subj = _extract_subject_rgba(raw)
-        return _compose_final_sprite(subj, tw, th, player_id, is_air=False)
-    return _proc_farm_building(building_id, player_id)
+    target_age = 1 if age is None else max(1, min(5, int(age)))
+    master = render_svg_to_image(build_farm_svg(building_id, target_age), size=864)
+    return _compose_final_sprite(master, tw, th, player_id, is_air=False)
 
 
 def _fx_blur_glow(
@@ -1507,53 +1648,51 @@ def _render_fx_inferno_beam() -> Image.Image:
 
 def generate_all_sprites() -> list[Path]:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    cfg_path = ROOT_DIR / "config" / "config.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     written: list[Path] = []
 
-    for age in range(1, 5):
+    age_levels = [int(a["level"]) for a in cfg.get("ages", [])] or [1, 2, 3, 4, 5]
+    turret_ids = [str(t["id"]) for t in cfg.get("turrets", [])]
+    unit_ids = [str(u["id"]) for u in cfg.get("units", [])]
+    farm_ids = [str(f["id"]) for f in cfg.get("farm_buildings", [])]
+
+    # Nettoyage des anciens sprites unités/tourelles obsolètes
+    expected_units = {f"unit_{uid}_p{pid}.png" for uid in unit_ids for pid in (1, 2)}
+    expected_turrets = {f"turret_{tid}_p{pid}.png" for tid in turret_ids for pid in (1, 2)}
+    for old_png in OUT_DIR.glob("*.png"):
+        if old_png.name.startswith("unit_") and old_png.name not in expected_units:
+            old_png.unlink()
+        elif old_png.name.startswith("turret_") and old_png.name not in expected_turrets:
+            old_png.unlink()
+
+    for age in age_levels:
         for pid in (1, 2):
             path = OUT_DIR / f"hdv_age_{age}_p{pid}.png"
             render_hdv_sprite(age, pid).save(path, format="PNG", optimize=True)
             written.append(path)
 
-    for tid in ("tour_archers", "canon", "mortier", "tour_enfer"):
+    for tid in turret_ids:
         for pid in (1, 2):
             path = OUT_DIR / f"turret_{tid}_p{pid}.png"
             render_turret_sprite(tid, pid).save(path, format="PNG", optimize=True)
             written.append(path)
 
-    unit_ids = (
-        "barbare",
-        "archer",
-        "gobelin",
-        "geant",
-        "chevalier",
-        "sorcier",
-        "valkyrie",
-        "chevaucheur_cochon",
-        "archimage",
-        "pekka",
-        "dragon",
-        "golem",
-    )
     for uid in unit_ids:
         for pid in (1, 2):
             path = OUT_DIR / f"unit_{uid}_p{pid}.png"
             render_unit_sprite(uid, pid).save(path, format="PNG", optimize=True)
             written.append(path)
 
-    farm_ids = (
-        "mine_or_1",
-        "ferme_clics",
-        "cabane_ouvrier",
-        "mine_or_avancee",
-        "tresorerie_imperiale",
-        "banque_clan",
-    )
     for bid in farm_ids:
         for pid in (1, 2):
-            path = OUT_DIR / f"farm_{bid}_p{pid}.png"
-            render_farm_sprite(bid, pid).save(path, format="PNG", optimize=True)
-            written.append(path)
+            path_default = OUT_DIR / f"farm_{bid}_p{pid}.png"
+            render_farm_sprite(bid, pid, age=1).save(path_default, format="PNG", optimize=True)
+            written.append(path_default)
+            for age in age_levels:
+                path_age = OUT_DIR / f"farm_{bid}_age_{age}_p{pid}.png"
+                render_farm_sprite(bid, pid, age=age).save(path_age, format="PNG", optimize=True)
+                written.append(path_age)
 
     fx_sprites: dict[str, Image.Image] = {
         "fx_arrow_p1": _render_fx_arrow(1),

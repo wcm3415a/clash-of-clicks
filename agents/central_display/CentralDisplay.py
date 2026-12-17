@@ -83,49 +83,58 @@ DECOR_TOKENS = (
 
 # Cadence (rad/tick) et amplitude (px @ 820p) du cycle de marche/vol façon Age of War
 UNIT_GAIT_SPECS: dict[str, tuple[float, float]] = {
-    "gobelin": (0.65, 5.0),
-    "archer": (0.52, 4.0),
-    "chevaucheur_cochon": (0.62, 6.0),
-    "barbare": (0.48, 4.5),
-    "valkyrie": (0.50, 4.5),
-    "sorcier": (0.44, 3.5),
-    "archimage": (0.44, 3.5),
-    "chevalier": (0.42, 4.0),
-    "geant": (0.28, 3.0),
-    "pekka": (0.30, 3.0),
-    "golem": (0.24, 2.5),
-    "dragon": (0.32, 7.0),
+    "velociraptor": (0.64, 5.0),
+    "dilophosaure": (0.52, 4.0),
+    "trex": (0.26, 3.0),
+    "asterix": (0.56, 4.5),
+    "panoramix": (0.44, 3.5),
+    "obelix": (0.28, 3.0),
+    "aragorn": (0.48, 4.5),
+    "legolas": (0.52, 4.0),
+    "troll": (0.26, 3.0),
+    "captain_america": (0.50, 4.5),
+    "iron_man": (0.36, 6.0),
+    "hulk": (0.25, 3.0),
+    "jedi": (0.50, 4.5),
+    "mandalorien": (0.38, 5.5),
+    "at_st": (0.24, 2.5),
 }
 
 # (shape_type, width, height, stroke_width, air_offset)
 UNIT_VISUAL_SPECS: dict[str, tuple[str, float, float, float, float]] = {
-    "barbare": ("rectangle", 38.0, 46.0, 3.5, 0.0),
-    "archer": ("ellipse", 30.0, 42.0, 3.0, 0.0),
-    "gobelin": ("ellipse", 28.0, 34.0, 3.0, 0.0),
-    "geant": ("rectangle", 54.0, 66.0, 4.0, 0.0),
-    "chevalier": ("rectangle", 44.0, 52.0, 4.0, 0.0),
-    "sorcier": ("ellipse", 36.0, 48.0, 3.5, 0.0),
-    "valkyrie": ("ellipse", 44.0, 50.0, 4.0, 0.0),
-    "chevaucheur_cochon": ("rectangle", 48.0, 42.0, 3.5, 0.0),
-    "archimage": ("ellipse", 38.0, 52.0, 4.0, 0.0),
-    "pekka": ("rectangle", 60.0, 72.0, 4.5, 0.0),
-    "dragon": ("ellipse", 60.0, 48.0, 4.0, 108.0),
-    "golem": ("rectangle", 68.0, 76.0, 4.5, 0.0),
+    "velociraptor": ("rectangle", 38.0, 42.0, 3.5, 0.0),
+    "dilophosaure": ("ellipse", 34.0, 44.0, 3.5, 0.0),
+    "trex": ("rectangle", 62.0, 72.0, 4.5, 0.0),
+    "asterix": ("rectangle", 34.0, 40.0, 3.5, 0.0),
+    "panoramix": ("ellipse", 34.0, 46.0, 3.5, 0.0),
+    "obelix": ("ellipse", 58.0, 68.0, 4.5, 0.0),
+    "aragorn": ("rectangle", 38.0, 48.0, 3.5, 0.0),
+    "legolas": ("ellipse", 32.0, 46.0, 3.0, 0.0),
+    "troll": ("rectangle", 62.0, 72.0, 4.5, 0.0),
+    "captain_america": ("rectangle", 40.0, 48.0, 3.5, 0.0),
+    "iron_man": ("ellipse", 42.0, 50.0, 4.0, 108.0),
+    "hulk": ("rectangle", 66.0, 76.0, 4.5, 0.0),
+    "jedi": ("rectangle", 38.0, 48.0, 3.5, 0.0),
+    "mandalorien": ("ellipse", 40.0, 48.0, 4.0, 108.0),
+    "at_st": ("rectangle", 58.0, 78.0, 4.5, 0.0),
 }
 
 UNIT_SPRITE_HEIGHTS: dict[str, float] = {
-    "gobelin": 62.0,
-    "archer": 70.0,
-    "barbare": 74.0,
-    "sorcier": 76.0,
-    "chevaucheur_cochon": 78.0,
-    "valkyrie": 80.0,
-    "archimage": 82.0,
-    "chevalier": 84.0,
-    "dragon": 98.0,
-    "geant": 104.0,
-    "pekka": 110.0,
-    "golem": 116.0,
+    "velociraptor": 72.0,
+    "dilophosaure": 74.0,
+    "trex": 112.0,
+    "asterix": 70.0,
+    "panoramix": 74.0,
+    "obelix": 104.0,
+    "aragorn": 76.0,
+    "legolas": 74.0,
+    "troll": 112.0,
+    "captain_america": 76.0,
+    "iron_man": 84.0,
+    "hulk": 116.0,
+    "jedi": 76.0,
+    "mandalorien": 82.0,
+    "at_st": 118.0,
 }
 
 FARM_FALLBACK_COLORS: dict[str, str] = {
@@ -138,17 +147,19 @@ FARM_FALLBACK_COLORS: dict[str, str] = {
 }
 
 TURRET_COLORS: dict[str, tuple[str, str]] = {
-    "tour_archers": ("rectangle", "#8D6E63"),
-    "canon": ("ellipse", "#78909C"),
-    "mortier": ("ellipse", "#FF7043"),
-    "tour_enfer": ("rectangle", "#E53935"),
+    "tour_jurassic": ("rectangle", "#26C6DA"),
+    "catapulte_gauloise": ("ellipse", "#8D6E63"),
+    "trebuchet_lotr": ("ellipse", "#FF7043"),
+    "tourelle_stark": ("rectangle", "#29B6F6"),
+    "turbolaser_sw": ("rectangle", "#43A047"),
 }
 
 SPELL_COLORS: dict[str, str] = {
-    "pluie_fleches": "#FFB300",
-    "sort_guerison": "#66BB6A",
-    "sort_foudre": "#29B6F6",
-    "pluie_meteores": "#E53935",
+    "eruption_volcan": "#FF7043",
+    "potion_magique": "#66BB6A",
+    "foudre_gandalf": "#29B6F6",
+    "frappe_thor": "#40C4FF",
+    "etoile_mort": "#00E676",
 }
 
 
@@ -1377,7 +1388,7 @@ class CentralDisplay(metaclass=Singleton):
         sw_lg = round(max(1.5, 3.5 * scale), 1)
         fx_list: list[tuple[str, str, float, float, float, float, str, str, float, str]] = []
 
-        if sp_id == "sort_guerison":
+        if sp_id == "potion_magique":
             center_norm = sum(target_xs) / len(target_xs) if target_xs else (0.15 if owner == 1 else 0.85)
             pulse = 0.5 + 0.5 * math.sin(progress * 4.0 * math.pi)
             aura_w = max(80.0 * scale, lane_w * (0.32 + 0.08 * pulse))
@@ -1415,7 +1426,7 @@ class CentralDisplay(metaclass=Singleton):
                 fx_list.append((str(idx), "ellipse", fx_x, fx_y, fx_w, fx_h, "#B9F6CA", "#43B581", sw_sm, ""))
             return main_shape, fx_list
 
-        if sp_id == "sort_foudre":
+        if sp_id in ("foudre_gandalf", "frappe_thor"):
             xs = target_xs[:3] if target_xs else ([0.65] if owner == 1 else [0.35])
             bolt_w = max(10.0, (48.0 * (1.0 - 0.35 * progress)) * scale)
             drop = min(1.0, progress * 2.4)
@@ -1479,7 +1490,7 @@ class CentralDisplay(metaclass=Singleton):
                 )
             return main_shape, fx_list
 
-        if sp_id == "pluie_meteores":
+        if sp_id in ("eruption_volcan", "etoile_mort"):
             wave_x = lane_left + lane_w * progress if owner == 1 else lane_left + lane_w * (1.0 - progress)
             wave_w = max(80.0 * scale, lane_w * 0.34)
             wave_h = max(8.0, 24.0 * sy)
@@ -1669,23 +1680,27 @@ class CentralDisplay(metaclass=Singleton):
 
         px = src_x + (dst_x - src_x) * progress
         py = src_y + (dst_y - src_y) * progress - (24.0 * sy) * math.sin(math.pi * progress)
-        if style in ("fireball", "dragon_fire"):
+        if style in ("fireball", "dragon_fire", "venom", "potion"):
             if progress >= 0.85:
                 t = (progress - 0.85) / 0.15
                 sz = 64.0 * scale
                 ax, ay, aw, ah = self._clamp_box(dst_x - sz * 0.5, dst_y - sz * 0.5, sz, sz, wb_w, wb_h)
-                return [(atk_id, "ellipse", ax, ay, aw, ah, "#FF7043", "#FFD54F", sw_lg, self._explosion_sprite_for_progress(t))]
-            fw, fh = 44.0 * scale, 30.0 * scale
+                fill_c = "#8BC34A" if style in ("venom", "potion") else "#FF7043"
+                return [(atk_id, "ellipse", ax, ay, aw, ah, fill_c, "#FFD54F", sw_lg, self._explosion_sprite_for_progress(t))]
+            fw, fh = 32.0 * scale, 26.0 * scale
             ax, ay, aw, ah = self._clamp_box(px - fw * 0.5, py - fh * 0.5, fw, fh, wb_w, wb_h)
-            return [(atk_id, "ellipse", ax, ay, aw, ah, "#FF8F00", "#FFF176", sw_md, f"fx_fireball_p{owner}")]
-        if style == "arcane":
+            fill_c = "#9CCC65" if style in ("venom", "potion") else "#FF8F00"
+            spr_k = "fx_arcane_orb" if style in ("venom", "potion") else f"fx_fireball_p{owner}"
+            return [(atk_id, "ellipse", ax, ay, aw, ah, fill_c, "#FFF176", sw_md, spr_k)]
+        if style in ("arcane", "repulsor", "laser", "electric"):
             if progress >= 0.85:
-                sz = 64.0 * scale
+                sz = 56.0 * scale
                 ax, ay, aw, ah = self._clamp_box(dst_x - sz * 0.5, dst_y - sz * 0.5, sz, sz, wb_w, wb_h)
-                return [(atk_id, "ellipse", ax, ay, aw, ah, "#AB47BC", "#80DEEA", sw_lg, "fx_explosion_2")]
-            sz = 34.0 * scale
+                return [(atk_id, "ellipse", ax, ay, aw, ah, "#40C4FF", "#E1F5FE", sw_lg, "fx_explosion_2")]
+            sz = 28.0 * scale
             ax, ay, aw, ah = self._clamp_box(px - sz * 0.5, py - sz * 0.5, sz, sz, wb_w, wb_h)
-            return [(atk_id, "ellipse", ax, ay, aw, ah, "#CE93D8", "#80DEEA", sw_md, "fx_arcane_orb")]
+            fill_c = "#00E676" if style == "laser" else "#40C4FF"
+            return [(atk_id, "ellipse", ax, ay, aw, ah, fill_c, "#E1F5FE", sw_md, "fx_arcane_orb")]
 
         aw_i, ah_i = 36.0 * scale, 16.0 * scale
         ax, ay, aw, ah = self._clamp_box(px - aw_i * 0.5, py - ah_i * 0.5, aw_i, ah_i, wb_w, wb_h)
@@ -1783,8 +1798,10 @@ class CentralDisplay(metaclass=Singleton):
                     self._noop_ticks += 1
                 return
 
-            # 1. Décor structuré : scène illustrée 2D "Age of War" ou repli géométrique
-            use_bg = self._use_sprites and ("bg_battlefield" in self._sprites_b64)
+            # 1. Décor structuré : scène illustrée par âge (max J1/J2) ou repli géométrique
+            highest_age = max(1, min(5, max(int(p1.get("age", 1)), int(p2.get("age", 1)))))
+            bg_key = f"bg_age_{highest_age}" if f"bg_age_{highest_age}" in self._sprites_b64 else "bg_battlefield"
+            use_bg = self._use_sprites and (bg_key in self._sprites_b64)
             bar_pad = round(max(6.0, 12.0 * sx), 1)
             sw_2 = round(max(1.0, 2.0 * scale), 1)
             sw_3 = round(max(1.2, 3.0 * scale), 1)
@@ -1795,16 +1812,23 @@ class CentralDisplay(metaclass=Singleton):
             hud_center_h = round(max(26.0, 42.0 * sy), 1)
 
             if use_bg:
+                prev_bg = self._last_rendered.get("DECOR:BG_SCENE", {}).get("bg_key")
+                if "BG_SCENE" in self._decor_ids and prev_bg != bg_key:
+                    old_eid = self._decor_ids.pop("BG_SCENE")
+                    self._last_rendered.pop("DECOR:BG_SCENE", None)
+                    igs.service_call("Whiteboard", "remove", (old_eid,), None)
+                    self._rpc_updates_sent += 1
+                    ops_this_tick += 1
                 if "BG_SCENE" not in self._decor_ids and "BG_SCENE" not in self._pending_decor:
                     self._pending_decor.add("BG_SCENE")
                     if self._add_image(
                         "DECOR:BG_SCENE",
-                        "bg_battlefield",
+                        bg_key,
                         0.0,
                         0.0,
                         wb_w,
                         wb_h,
-                        {"is_image": True},
+                        {"is_image": True, "bg_key": bg_key},
                     ):
                         ops_this_tick += 1
                     else:
@@ -1933,11 +1957,13 @@ class CentralDisplay(metaclass=Singleton):
             ]
             active_turrets: dict[str, tuple[str, float, float]] = {}
             active_farms: dict[str, tuple[str, int, int, int]] = {}
+            player_ages: dict[int, int] = {1: 1, 2: 1}
 
             for pkey, p_tag, base_tok, hp_bg_tok, hp_fill_tok, hp_txt_tok, pid, bdata, age_cfg, bfill, bstroke, bx in base_specs:
                 by = round(max(4.0, lane_y - base_h), 1)
                 tower_y = round(max(2.0, lane_y - tower_h), 1)
                 age_lvl = int(bdata.get("age", 1))
+                player_ages[pid] = max(1, min(5, age_lvl))
                 age_name = str(age_cfg.get("name", f"Âge {age_lvl}"))
 
                 if not use_bg:
@@ -2000,7 +2026,7 @@ class CentralDisplay(metaclass=Singleton):
                     )
 
                 # Donjon central (BASE_P1 / BASE_P2 : sprite 2.5D addImage agrandi au ratio exact ou repli géométrique)
-                hdv_sprite = f"hdv_age_{max(1, min(4, age_lvl))}_p{pid}"
+                hdv_sprite = f"hdv_age_{max(1, min(5, age_lvl))}_p{pid}"
                 hdv_target_h = round(base_h * (1.65 if use_bg else 1.48), 1)
                 hdv_img_w, hdv_img_h = self._sprite_aspect_size(hdv_sprite, hdv_target_h)
                 max_hdv_w = round(wb_w * (0.175 if use_bg else 0.16), 1)
@@ -2409,7 +2435,9 @@ class CentralDisplay(metaclass=Singleton):
             farm_fb_w = round(max(14.0, 36.0 * scale), 1)
             farm_fb_h = round(max(12.0, 32.0 * scale), 1)
             for f_key, (b_id, f_pid, f_lvl, slot_i) in active_farms.items():
-                f_sprite = f"farm_{b_id}_p{f_pid}"
+                f_age = player_ages.get(f_pid, 1)
+                age_sprite = f"farm_{b_id}_age_{f_age}_p{f_pid}"
+                f_sprite = age_sprite if age_sprite in self._sprites_b64 else f"farm_{b_id}_p{f_pid}"
                 f_img_w, f_img_h = self._sprite_aspect_size(f_sprite, farm_target_h)
                 col = slot_i % 3
                 row = slot_i // 3
@@ -2435,7 +2463,7 @@ class CentralDisplay(metaclass=Singleton):
                         fy,
                         f_img_w,
                         f_img_h,
-                        {"x": fx, "y": fy, "id": b_id, "is_image": True},
+                        {"x": fx, "y": fy, "id": b_id, "age": f_age, "is_image": True},
                     ):
                         self._add_shape(
                             tok,
@@ -2447,20 +2475,50 @@ class CentralDisplay(metaclass=Singleton):
                             f_fill,
                             f_stroke,
                             sw_2,
-                            {"x": f_fb_x, "y": f_fb_y, "id": b_id, "is_image": False},
+                            {"x": f_fb_x, "y": f_fb_y, "id": b_id, "age": f_age, "is_image": False},
                         )
                     ops_this_tick += 1
                 elif f_key in self._farm_ids:
                     eid = self._farm_ids[f_key]
                     prev = self._last_rendered.setdefault(tok, {})
-                    target_fx = fx if prev.get("is_image") else f_fb_x
-                    target_fy = fy if prev.get("is_image") else f_fb_y
-                    if abs(target_fx - float(prev.get("x", -9999.0))) >= 1.0 or abs(target_fy - float(prev.get("y", -9999.0))) >= 1.0:
-                        igs.service_call("Whiteboard", "moveTo", (eid, float(target_fx), float(target_fy)), None)
-                        prev["x"] = target_fx
-                        prev["y"] = target_fy
+                    if prev.get("is_image") and prev.get("age") != f_age:
+                        self._farm_ids.pop(f_key)
+                        self._last_rendered.pop(tok, None)
+                        igs.service_call("Whiteboard", "remove", (eid,), None)
                         self._rpc_updates_sent += 1
                         ops_this_tick += 1
+                        self._pending_farms.add(f_key)
+                        if not self._add_image(
+                            tok,
+                            f_sprite,
+                            fx,
+                            fy,
+                            f_img_w,
+                            f_img_h,
+                            {"x": fx, "y": fy, "id": b_id, "age": f_age, "is_image": True},
+                        ):
+                            self._add_shape(
+                                tok,
+                                "rectangle",
+                                f_fb_x,
+                                f_fb_y,
+                                f_fb_w_c,
+                                f_fb_h_c,
+                                f_fill,
+                                f_stroke,
+                                sw_2,
+                                {"x": f_fb_x, "y": f_fb_y, "id": b_id, "age": f_age, "is_image": False},
+                            )
+                        ops_this_tick += 1
+                    else:
+                        target_fx = fx if prev.get("is_image") else f_fb_x
+                        target_fy = fy if prev.get("is_image") else f_fb_y
+                        if abs(target_fx - float(prev.get("x", -9999.0))) >= 1.0 or abs(target_fy - float(prev.get("y", -9999.0))) >= 1.0:
+                            igs.service_call("Whiteboard", "moveTo", (eid, float(target_fx), float(target_fy)), None)
+                            prev["x"] = target_fx
+                            prev["y"] = target_fy
+                            self._rpc_updates_sent += 1
+                            ops_this_tick += 1
 
                 qty_text = f"x{max(1, int(f_lvl))}"
                 qx = round(max(2.0, min(wb_w - 28.0, fx + f_img_w * 0.56)), 1)
@@ -2672,7 +2730,7 @@ class CentralDisplay(metaclass=Singleton):
                 if self._scene_gen != gen_start:
                     return
                 x_norm = max(0.0, min(1.0, float(unit.get("x", 0.0))))
-                u_type = str(unit.get("type", "barbare"))
+                u_type = str(unit.get("type", "velociraptor"))
                 owner = int(unit.get("owner", 1))
                 u_state = str(unit.get("state", "moving"))
                 cfg = self._units_cfg.get(u_type, {})

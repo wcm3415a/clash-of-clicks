@@ -60,7 +60,7 @@ class InputController(metaclass=Singleton):
             self._config.get("troop_upgrades", {})
         )
         self._troop_upgrade_age_req: int = int(
-            self._troop_upgrades_cfg.get("age_required", 4)
+            self._troop_upgrades_cfg.get("age_required", 5)
         )
         self._troop_upgrade_max_level: int = int(
             self._troop_upgrades_cfg.get("max_level", 5)

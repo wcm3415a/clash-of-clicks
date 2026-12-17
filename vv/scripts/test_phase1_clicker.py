@@ -489,9 +489,9 @@ class TestPhase1ClickerVV(unittest.TestCase):
         self.assertEqual(state["gold"], 50)
         self.assertNotEqual(state["last_error"], "")
 
-        # 2. Item Âge 1 trop cher (barbare = 30 OK, puis second barbare = 30 rejeté car 20 < 30)
+        # 2. Item Âge 1 achetable (velociraptor = 30 OK, puis second velociraptor = 30 rejeté car 20 < 30)
         MOCK_BUS.events_log.clear()
-        ctrl.emit_action_request("troop", "barbare")
+        ctrl.emit_action_request("troop", "velociraptor")
         state = ctrl.get_resources_state()
         self.assertEqual(state["gold"], 20)
         self.assertEqual(state["last_error"], "")
@@ -506,12 +506,12 @@ class TestPhase1ClickerVV(unittest.TestCase):
         self.assertEqual(json.loads(econ_events[0][1])["gold"], 20)
         self.assertEqual(
             json.loads(econ_events[1][1]),
-            {"player_id": 1, "category": "troop", "item_id": "barbare"},
+            {"player_id": 1, "category": "troop", "item_id": "velociraptor"},
         )
 
-        # 3. Second barbare insolvable (20 < 30) -> aucune validated_action émise
+        # 3. Second velociraptor insolvable (20 < 30) -> aucune validated_action émise
         MOCK_BUS.events_log.clear()
-        ctrl.emit_action_request("troop", "barbare")
+        ctrl.emit_action_request("troop", "velociraptor")
         validated = [
             e for e in MOCK_BUS.events_log if e[1] == "validated_action"
         ]
