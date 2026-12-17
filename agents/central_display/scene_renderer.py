@@ -65,24 +65,24 @@ UNIT_ANIM_SPECS: dict[str, tuple[float, float, float, float]] = {
 # Sockets de tourelles calibrés par Âge (1..4) en coords normalisées HDV P1 (miroir auto pour P2)
 HDV_TURRET_SOCKETS: dict[int, tuple[dict[str, Any], ...]] = {
     1: (
-        {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
-        {"is_high": True, "rx": 0.72, "ry": 0.62, "target_h": 48.0, "fg_box": (0.58, 0.56, 0.86, 0.72)},
-        {"is_high": True, "rx": 0.28, "ry": 0.58, "target_h": 48.0, "fg_box": (0.14, 0.52, 0.42, 0.68)},
+        {"is_high": False, "offset_x": 14.0, "target_h": 56.0},
+        {"is_high": True, "rx": 0.20, "ry": 0.74, "target_h": 46.0, "fg_box": (0.06, 0.65, 0.34, 0.85)},
+        {"is_high": True, "rx": 0.84, "ry": 0.74, "target_h": 46.0, "fg_box": (0.70, 0.65, 0.96, 0.85)},
     ),
     2: (
         {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
-        {"is_high": True, "rx": 0.58, "ry": 0.56, "target_h": 50.0, "fg_box": (0.43, 0.51, 0.74, 0.65)},
-        {"is_high": True, "rx": 0.33, "ry": 0.61, "target_h": 46.0, "fg_box": (0.19, 0.56, 0.47, 0.68)},
+        {"is_high": True, "rx": 0.80, "ry": 0.50, "target_h": 50.0, "fg_box": (0.65, 0.44, 0.94, 0.56)},
+        {"is_high": True, "rx": 0.50, "ry": 0.64, "target_h": 46.0, "fg_box": (0.37, 0.55, 0.63, 0.70)},
     ),
     3: (
         {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
-        {"is_high": True, "rx": 0.57, "ry": 0.32, "target_h": 50.0, "fg_box": (0.43, 0.28, 0.71, 0.39)},
-        {"is_high": True, "rx": 0.83, "ry": 0.49, "target_h": 46.0, "fg_box": (0.69, 0.44, 0.96, 0.56)},
+        {"is_high": True, "rx": 0.52, "ry": 0.47, "target_h": 50.0, "fg_box": (0.37, 0.40, 0.66, 0.52)},
+        {"is_high": True, "rx": 0.79, "ry": 0.38, "target_h": 46.0, "fg_box": (0.70, 0.31, 0.88, 0.44)},
     ),
     4: (
         {"is_high": False, "offset_x": 14.0, "target_h": 58.0},
-        {"is_high": True, "rx": 0.67, "ry": 0.34, "target_h": 46.0, "fg_box": (0.56, 0.29, 0.78, 0.39)},
-        {"is_high": True, "rx": 0.28, "ry": 0.56, "target_h": 48.0, "fg_box": (0.16, 0.54, 0.39, 0.69)},
+        {"is_high": True, "rx": 0.52, "ry": 0.61, "target_h": 52.0, "fg_box": (0.38, 0.53, 0.66, 0.67)},
+        {"is_high": True, "rx": 0.77, "ry": 0.43, "target_h": 46.0, "fg_box": (0.69, 0.36, 0.90, 0.49)},
     ),
 }
 
@@ -755,25 +755,27 @@ class BattlefieldRenderer:
         self._static_turret_boxes = {}
 
         for pid, pkey, age_lvl in ((1, "p1", p1_age), (2, "p2", p2_age)):
-            hdv_img = self._get_scaled(f"hdv_age_{age_lvl}_p{pid}", 206.0, max_w=178.0)
+            hdv_img = self._get_scaled(f"hdv_age_{age_lvl}_p{pid}", 206.0, max_w=186.0)
             if hdv_img is not None:
                 hdv_img = self._harmonize_team(hdv_img, is_p2=False)
-                hx = 7.0 if pid == 1 else (CANVAS_W - hdv_img.width - 7.0)
-                hy = max(4.0, lane_y + 16.0 - hdv_img.height)
+                hx = 6.0 if pid == 1 else (CANVAS_W - hdv_img.width - 6.0)
+                base_line_y = lane_y + 14.0
+                hy = max(4.0, base_line_y - hdv_img.height)
                 h_w = float(hdv_img.width)
                 h_h = float(hdv_img.height)
                 self._cached_hdv_boxes[pid] = (hx, hy, hdv_img.width, hdv_img.height)
                 self._cached_hdv_imgs[pid] = hdv_img
-                # Ombre de contact douce sous les fondations du château
-                t_draw.ellipse(
-                    (hx + h_w * 0.06, lane_y + 8.0, hx + h_w * 0.94, lane_y + 20.0),
-                    fill=(14, 20, 14, 130),
+                # Ombre de contact linéaire et plate le long de la fondation horizontale (zéro flottement)
+                t_draw.rounded_rectangle(
+                    (hx + 2.0, base_line_y - 3.0, hx + h_w - 2.0, base_line_y + 3.5),
+                    radius=3,
+                    fill=(24, 22, 16, 130),
                 )
                 self._paste_rgba(terrain, hdv_img, hx, hy)
             else:
                 h_w, h_h = 108.0, 126.0
-                hx = 7.0 if pid == 1 else (CANVAS_W - h_w - 7.0)
-                hy = lane_y + 16.0 - h_h
+                hx = 6.0 if pid == 1 else (CANVAS_W - h_w - 6.0)
+                hy = lane_y + 14.0 - h_h
                 self._cached_hdv_boxes[pid] = (hx, hy, int(h_w), int(h_h))
                 self._cached_hdv_imgs[pid] = None
 
@@ -1033,26 +1035,26 @@ class BattlefieldRenderer:
         hdv_items: list[tuple[Any, float, float, int, float]],
         lane_y: float,
     ) -> None:
-        """Dessine des touffes d'herbe et pierres discrètes devant le pied des fondations HDV."""
+        """Dessine des touffes d'herbe et pierres discrètes devant la ligne de fondation horizontale des HDV."""
         fg_draw = ImageDraw.Draw(canvas)
-        base_y = lane_y + 13.0
+        base_y = lane_y + 14.0
         for hdv_ref, hx, _hy, _pid, _hp_r in hdv_items:
             h_w = float(hdv_ref if isinstance(hdv_ref, (int, float)) else hdv_ref.width)
-            for idx, (rel, sc) in enumerate(((0.08, 0.9), (0.24, 1.0), (0.48, 0.8), (0.72, 1.0), (0.90, 0.9))):
+            for idx, (rel, sc) in enumerate(((0.06, 0.9), (0.24, 1.0), (0.45, 0.8), (0.68, 1.0), (0.90, 0.9))):
                 gx = hx + h_w * rel
-                gy = base_y + (idx % 2) * 2.0
+                gy = base_y + (idx % 2) * 1.5
                 fg_draw.polygon(
-                    [(gx - 4 * sc, gy + 2), (gx - 1.5 * sc, gy - 5 * sc), (gx + 1 * sc, gy + 2)],
+                    [(gx - 4 * sc, gy + 2), (gx - 1.5 * sc, gy - 4.5 * sc), (gx + 1 * sc, gy + 2)],
                     fill=(54, 106, 42, 235),
                 )
                 fg_draw.polygon(
-                    [(gx - 1 * sc, gy + 2), (gx + 2 * sc, gy - 6 * sc), (gx + 5 * sc, gy + 2)],
+                    [(gx - 1 * sc, gy + 2), (gx + 2 * sc, gy - 5.5 * sc), (gx + 5 * sc, gy + 2)],
                     fill=(84, 144, 54, 240),
                 )
                 if idx % 2 == 0:
                     fg_draw.ellipse(
-                        (gx - 5 * sc, gy, gx + 1 * sc, gy + 3.5),
-                        fill=(114, 112, 102, 220),
+                        (gx - 5 * sc, gy - 0.5, gx + 1.5 * sc, gy + 3.0),
+                        fill=(116, 112, 102, 220),
                         outline=(56, 56, 52, 190),
                         width=1,
                     )
