@@ -159,8 +159,12 @@ class CentralDisplay(metaclass=Singleton):
         self,
         config_path: Path | str | None = None,
         hybrid_canvas: bool | None = None,
+        auto_map: bool = False,
     ) -> None:
         self._lock = threading.RLock()
+        self._auto_map: bool = bool(auto_map)
+        self._chat_mapped_externally: bool = False
+        self._sent_via_chat_service: bool = False
         self._config_path: Path = (
             Path(config_path) if config_path is not None else _default_config_path()
         )
@@ -503,6 +507,8 @@ class CentralDisplay(metaclass=Singleton):
                 self._last_title = None
                 self._last_labels_visible = None
                 self._victory_stats_announced = False
+                self._chat_mapped_externally = False
+                self._sent_via_chat_service = False
                 igs.service_call("Whiteboard", "clear", None, None)
                 igs.service_call("Whiteboard", "hideLabels", None, None)
                 igs.service_call("Whiteboard", "setTitle", ("Clash of Clicks",), None)
@@ -905,28 +911,45 @@ class CentralDisplay(metaclass=Singleton):
                         self._pending_chat_events.append(label)
         return True
 
+    def on_last_chat_message(self, value: Any) -> None:
+        msg = "" if value is None else str(value).strip()
+        if not msg:
+            return
+        with self._lock:
+            if not self._sent_via_chat_service:
+                self._chat_mapped_externally = True
+
     def on_player_chat(self, payload_str: str) -> bool:
         if not isinstance(payload_str, str) or not payload_str.strip():
             return False
         formatted = ""
+        pid_int: int | None = None
+        clean_msg = ""
         try:
             data = json.loads(payload_str)
             if isinstance(data, dict):
                 msg = str(data.get("message", "")).strip()
                 if not msg:
                     return False
+                clean_msg = msg
                 pid = data.get("player_id")
                 if pid in (1, 2, "1", "2"):
-                    formatted = f"[J{int(pid)}] {msg}"
+                    pid_int = int(pid)
+                    formatted = f"[J{pid_int}] {msg}"
                 else:
                     formatted = msg
         except (json.JSONDecodeError, TypeError, ValueError):
-            formatted = payload_str.strip()
+            clean_msg = payload_str.strip()
+            formatted = clean_msg
         if not formatted:
             return False
         with self._lock:
             if self._whiteboard_connected:
                 self.chat_message_o = formatted
+                if self._auto_map and not self._chat_mapped_externally:
+                    self._sent_via_chat_service = True
+                    sender = f"Joueur {pid_int}" if pid_int in (1, 2) else "Arène"
+                    igs.service_call("Whiteboard", "chatAs", (sender, clean_msg), None)
             else:
                 self._pending_chat_events.append(formatted)
         return True
@@ -1718,6 +1741,9 @@ class CentralDisplay(metaclass=Singleton):
             while self._pending_chat_events:
                 msg = self._pending_chat_events.pop(0)
                 self.chat_message_o = msg
+                if self._auto_map and not self._chat_mapped_externally:
+                    self._sent_via_chat_service = True
+                    igs.service_call("Whiteboard", "chat", (msg,), None)
                 ops_this_tick += 1
 
             wb_w = float(self._wb_width)

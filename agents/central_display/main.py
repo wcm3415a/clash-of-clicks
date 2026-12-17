@@ -149,6 +149,7 @@ def _run_broker_relay(
         igs.mapping_add("reset_game", "InputControllerAgent_P2", "reset_game")
         igs.mapping_add("player_chat", "InputControllerAgent_P1", "player_chat")
         igs.mapping_add("player_chat", "InputControllerAgent_P2", "player_chat")
+        igs.mapping_add("lastChatMessage", "Whiteboard", "lastChatMessage")
 
     b_host, b_port, b_endpoint = _parse_broker_endpoint(raw_broker, default_port)
     igs.broker_add(b_endpoint)
@@ -314,6 +315,18 @@ def player_chat_input_callback(
         print(traceback.format_exc())
 
 
+def last_chat_message_input_callback(
+    io_type: int, name: str, value_type: int, value: Any, my_data: Any
+) -> None:
+    del io_type, name, value_type
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, CentralDisplay)
+        agent_object.on_last_chat_message(value)
+    except Exception:
+        print(traceback.format_exc())
+
+
 # services
 def element_created_callback(
     sender_agent_name: str,
@@ -467,7 +480,7 @@ if __name__ == "__main__":
                 print_usage()
             sys.exit(1)
 
-    agent = CentralDisplay(config_path=config_path)
+    agent = CentralDisplay(config_path=config_path, auto_map=auto_map)
 
     igs.observe_agent_events(on_agent_event_callback, agent)
 
@@ -485,6 +498,8 @@ if __name__ == "__main__":
     igs.observe_input("ui_error", ui_error_input_callback, agent)
     igs.input_create("player_chat", igs.STRING_T, None)
     igs.observe_input("player_chat", player_chat_input_callback, agent)
+    igs.input_create("lastChatMessage", igs.STRING_T, None)
+    igs.observe_input("lastChatMessage", last_chat_message_input_callback, agent)
 
     igs.output_create("title", igs.STRING_T, None)
     igs.output_create("backgroundColor", igs.STRING_T, None)
@@ -514,6 +529,7 @@ if __name__ == "__main__":
         igs.mapping_add("ui_error", "Whiteboard", "ui_error")
         igs.mapping_add("player_chat", "InputControllerAgent_P1", "player_chat")
         igs.mapping_add("player_chat", "InputControllerAgent_P2", "player_chat")
+        igs.mapping_add("lastChatMessage", "Whiteboard", "lastChatMessage")
 
     igs.start_with_device(device, port)
     signal.signal(signal.SIGINT, signal_handler)
