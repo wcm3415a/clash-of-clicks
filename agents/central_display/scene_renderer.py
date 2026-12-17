@@ -32,18 +32,18 @@ CANVAS_H = 492
 SCENE_SCALE = CANVAS_W / 960.0
 
 UNIT_SPRITE_HEIGHTS: dict[str, float] = {
-    "gobelin": 54.0,
-    "archer": 60.0,
-    "barbare": 65.0,
-    "sorcier": 67.0,
-    "chevaucheur_cochon": 68.0,
-    "valkyrie": 70.0,
-    "archimage": 72.0,
-    "chevalier": 74.0,
-    "dragon": 86.0,
-    "geant": 92.0,
-    "pekka": 97.0,
-    "golem": 103.0,
+    "gobelin": 36.0,
+    "archer": 40.0,
+    "barbare": 43.0,
+    "sorcier": 44.0,
+    "chevaucheur_cochon": 46.0,
+    "valkyrie": 46.0,
+    "archimage": 48.0,
+    "chevalier": 50.0,
+    "dragon": 58.0,
+    "geant": 64.0,
+    "pekka": 66.0,
+    "golem": 70.0,
 }
 
 # (cadence rad/pas, amplitude rebond px, amplitude rotation degrés, squash max)
@@ -419,7 +419,7 @@ class BattlefieldRenderer:
         self._paste_rotated_limb(canvas, leg_front, lf_anc[0], lf_anc[1], leg_piv[0], leg_piv[1], leg_f_ang)
         self._paste_rotated_limb(canvas, arm_front, af_anc[0], af_anc[1], af_piv[0], af_piv[1], arm_f_ang)
 
-        return ty, max(26.0, min(50.0, tw * 0.72))
+        return ty, max(20.0, min(42.0, tw * 0.72))
 
     def _paste_rgba(self, canvas: Any, img: Any, x: float, y: float) -> None:
         ix = int(round(x))
@@ -925,10 +925,13 @@ class BattlefieldRenderer:
             unit_render_list.append((sort_key, u, cx, ground_y, gait_dy, rot_deg, squash, phase))
 
             owner = int(u.get("owner", 1))
-            air_off = 68.0 if is_air else 0.0
-            lift = (air_off - gait_dy) / 80.0
-            sh_rx = max(12.0, 24.0 * (1.0 - 0.3 * min(1.0, max(0.0, lift))))
-            sh_ry = max(4.0, 7.0 * (1.0 - 0.25 * min(1.0, max(0.0, lift))))
+            base_h = UNIT_SPRITE_HEIGHTS.get(u_type, 44.0)
+            air_off = 54.0 if is_air else 0.0
+            lift = (air_off - gait_dy) / 70.0
+            base_sh_rx = max(10.0, base_h * 0.27)
+            base_sh_ry = max(3.5, base_h * 0.08)
+            sh_rx = max(9.0, base_sh_rx * (1.0 - 0.28 * min(1.0, max(0.0, lift))))
+            sh_ry = max(3.0, base_sh_ry * (1.0 - 0.25 * min(1.0, max(0.0, lift))))
             sh_alpha = int(round(105 * (1.0 - 0.45 * min(1.0, max(0.0, lift)))))
             ring_col = (66, 165, 245, 165) if owner == 1 else (239, 83, 80, 165)
             dyn_draw.ellipse(
@@ -954,9 +957,9 @@ class BattlefieldRenderer:
             owner = int(u.get("owner", 1))
             cfg = units_cfg.get(u_type, {})
             is_air = bool(u.get("is_air", cfg.get("is_air", False)))
-            air_off = 68.0 if is_air else 0.0
+            air_off = 54.0 if is_air else 0.0
 
-            base_h = UNIT_SPRITE_HEIGHTS.get(u_type, 54.0)
+            base_h = UNIT_SPRITE_HEIGHTS.get(u_type, 44.0)
             rig_res = self._draw_articulated_unit(
                 canvas,
                 u_type,
