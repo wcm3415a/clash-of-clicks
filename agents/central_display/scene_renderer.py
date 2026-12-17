@@ -101,7 +101,10 @@ class BattlefieldRenderer:
     def __init__(self, sprites_dir: Path) -> None:
         self._sprites_dir = Path(sprites_dir)
         self._available = False
+        self._bg_src_492: Any = None
         self._bg_base: Any = None
+        self._canvas_h: int = CANVAS_H
+        self._bg_offset_y: int = 0
         self._sprites: dict[str, Any] = {}
         self._rigs: dict[str, dict[str, Any]] = {}
         self._scaled_cache: dict[tuple[str, int, int], Any] = {}
@@ -115,7 +118,8 @@ class BattlefieldRenderer:
         self._cached_hdv_boxes: dict[int, tuple[float, float, int, int]] = {}
         self._cached_hdv_imgs: dict[int, Any] = {}
         self._hdv_fg_cache: dict[tuple[int, int, int, int, int], tuple[Any, int, int]] = {}
-        self._static_sig: tuple[Any, ...] | None = None
+        self._back_sig: tuple[Any, ...] | None = None
+        self._hud_sig: tuple[Any, ...] | None = None
         self._static_back_rgba: Any = None
         self._static_hud_strip: Any = None
         self._static_fg_strip: Any = None
@@ -164,7 +168,10 @@ class BattlefieldRenderer:
             return
         try:
             raw_bg = Image.open(bg_path).convert("RGB")
-            self._bg_base = raw_bg.resize((CANVAS_W, CANVAS_H), Image.Resampling.LANCZOS)
+            self._bg_src_492 = raw_bg.resize((CANVAS_W, CANVAS_H), Image.Resampling.LANCZOS)
+            self._bg_base = self._bg_src_492.copy()
+            self._canvas_h = CANVAS_H
+            self._bg_offset_y = 0
             self._terrain_with_farms = None
             self._drawn_farms.clear()
             self._terrain_with_structures = None
@@ -182,7 +189,7 @@ class BattlefieldRenderer:
                 continue
             try:
                 im = Image.open(png_path).convert("RGBA")
-                if png_path.stem.startswith(("hdv_", "turret_", "farm_")):
+                if png_path.stem.startswith(("hdv_", "turret_", "farm_", "unit_dragon")):
                     im = self._strip_baked_shadow(im)
                 self._sprites[png_path.stem] = im
             except Exception:
@@ -424,17 +431,63 @@ class BattlefieldRenderer:
     def _paste_rgba(self, canvas: Any, img: Any, x: float, y: float) -> None:
         ix = int(round(x))
         iy = int(round(y))
-        if ix >= CANVAS_W or iy >= CANVAS_H or ix + img.width <= 0 or iy + img.height <= 0:
+        if ix >= CANVAS_W or iy >= self._canvas_h or ix + img.width <= 0 or iy + img.height <= 0:
             return
         canvas.paste(img, (ix, iy), img)
 
-    def _compute_static_sig(
+    def _ensure_canvas_height(self, target_w: float, target_h: float) -> tuple[int, int]:
+        """Adapte la hauteur du canvas au ratio Whiteboard pour un plein écran sans bandes noires ni déformation."""
+        if self._bg_src_492 is None:
+            return (CANVAS_H, 0)
+        if target_w <= 0 or target_h <= 0:
+            desired_h = CANVAS_H
+        else:
+            desired_h = int(round(CANVAS_W * (float(target_h) / float(target_w))))
+            desired_h = max(420, min(640, desired_h))
+            desired_h += desired_h % 2
+        if desired_h == self._canvas_h and self._bg_base is not None:
+            return (self._canvas_h, self._bg_offset_y)
+
+        if desired_h == CANVAS_H:
+            self._bg_base = self._bg_src_492.copy()
+            top_ext = 0
+        elif desired_h > CANVAS_H:
+            extra = desired_h - CANVAS_H
+            top_ext = int(round(extra * 0.56))
+            bot_ext = extra - top_ext
+            out = Image.new("RGB", (CANVAS_W, desired_h))
+            sky_band = self._bg_src_492.crop((0, 0, CANVAS_W, 90)).resize(
+                (CANVAS_W, 90 + top_ext), Image.Resampling.BILINEAR
+            )
+            mid_band = self._bg_src_492.crop((0, 90, CANVAS_W, 422))
+            bot_band = self._bg_src_492.crop((0, 422, CANVAS_W, CANVAS_H)).resize(
+                (CANVAS_W, 70 + bot_ext), Image.Resampling.BILINEAR
+            )
+            out.paste(sky_band, (0, 0))
+            out.paste(mid_band, (0, 90 + top_ext))
+            out.paste(bot_band, (0, 422 + top_ext))
+            self._bg_base = out
+        else:
+            trim = CANVAS_H - desired_h
+            top_trim = int(round(trim * 0.65))
+            self._bg_base = self._bg_src_492.crop((0, top_trim, CANVAS_W, top_trim + desired_h))
+            top_ext = -top_trim
+
+        self._canvas_h = desired_h
+        self._bg_offset_y = top_ext
+        self._terrain_with_farms = None
+        self._drawn_farms.clear()
+        self._terrain_with_structures = None
+        self._structures_base_key = None
+        self._drawn_turrets.clear()
+        self._back_sig = None
+        return (self._canvas_h, self._bg_offset_y)
+
+    def _compute_back_sig(
         self,
         p1: dict[str, Any],
         p2: dict[str, Any],
         status: str,
-        elapsed_sec: int,
-        paused: bool,
         active_spells: list[dict[str, Any]],
     ) -> tuple[Any, ...]:
         p1_b = p1.get("buildings", {}) if isinstance(p1.get("buildings"), dict) else {}
@@ -448,21 +501,40 @@ class BattlefieldRenderer:
                 if str(sp.get("id", "")) in ("sort_foudre", "pluie_meteores", "sort_guerison")
             )
         )
+        p1_low = int(p1.get("hp", 1000)) < max(1, int(p1.get("max_hp", 1000))) * 0.5
+        p2_low = int(p2.get("hp", 1000)) < max(1, int(p2.get("max_hp", 1000))) * 0.5
+        return (
+            self._canvas_h,
+            status in ("p1_win", "p2_win"),
+            ambient_spells,
+            p1_low,
+            p2_low,
+            int(p1.get("age", 1)),
+            tuple(p1.get("turret_slots") or p1.get("turrets") or []),
+            p1_built,
+            int(p2.get("age", 1)),
+            tuple(p2.get("turret_slots") or p2.get("turrets") or []),
+            p2_built,
+        )
+
+    @staticmethod
+    def _compute_hud_sig(
+        p1: dict[str, Any],
+        p2: dict[str, Any],
+        status: str,
+        elapsed_sec: int,
+        paused: bool,
+    ) -> tuple[Any, ...]:
         return (
             status,
             int(elapsed_sec),
             bool(paused),
-            ambient_spells,
             int(p1.get("hp", 1000)),
             int(p1.get("max_hp", 1000)),
             int(p1.get("age", 1)),
-            tuple(p1.get("turret_slots") or p1.get("turrets") or []),
-            p1_built,
             int(p2.get("hp", 1000)),
             int(p2.get("max_hp", 1000)),
             int(p2.get("age", 1)),
-            tuple(p2.get("turret_slots") or p2.get("turrets") or []),
-            p2_built,
         )
 
     def _get_terrain_with_farms(
@@ -516,6 +588,7 @@ class BattlefieldRenderer:
             else:
                 idx = slot_by_order.get(b_id, 0) % len(fallback_slots)
                 cx_p1, base_y, target_h = fallback_slots[idx]
+            base_y = base_y + self._bg_offset_y
             placed.append((base_y, pid, b_id, cx_p1, base_y, target_h))
         placed.sort(key=lambda it: it[0])
 
@@ -640,7 +713,7 @@ class BattlefieldRenderer:
         t_img = self._harmonize_team(t_img, is_p2=False)
 
         ix = max(2.0, min(CANVAS_W - t_img.width - 2.0, cx_t - t_img.width * 0.5))
-        iy = max(4.0, min(CANVAS_H - t_img.height - 2.0, base_y_t - t_img.height))
+        iy = max(4.0, min(self._canvas_h - t_img.height - 2.0, base_y_t - t_img.height))
         tw_px, th_px = t_img.width, t_img.height
 
         if is_high:
@@ -677,7 +750,7 @@ class BattlefieldRenderer:
     def _refresh_fg_strip_from_structures(self, lane_y: float) -> None:
         """Met à jour la bande de premier plan (herbes/cailloux aux pieds des HDV et tourelles au sol)."""
         fg_y0 = max(0, int(lane_y + 4))
-        fg_h = max(24, min(CANVAS_H - fg_y0, 28))
+        fg_h = max(24, min(self._canvas_h - fg_y0, 28))
         fg_strip = Image.new("RGBA", (CANVAS_W, fg_h), (0, 0, 0, 0))
         hdv_items: list[tuple[Any, float, float, int, float]] = []
         for pid, (hx, hy, hw, _hh) in self._cached_hdv_boxes.items():
@@ -792,33 +865,30 @@ class BattlefieldRenderer:
         self._refresh_fg_strip_from_structures(lane_y)
         return terrain
 
-    def _rebuild_static_layers(
+    def _rebuild_back_layer(
         self,
         p1: dict[str, Any],
         p2: dict[str, Any],
         status: str,
-        elapsed_sec: int,
-        paused: bool,
         active_spells: list[dict[str, Any]],
         farm_order: list[str],
-        ages_by_level: dict[int, dict[str, Any]],
         lane_y: float,
     ) -> None:
-        """Construit et met en cache la scène de fond + bande HUD (fermes, HDV et tourelles déjà en cache)."""
+        """Construit et met en cache le décor statique + structures sans recréer le HUD chaque seconde."""
         back = self._get_terrain_with_structures(p1, p2, farm_order, lane_y).copy()
         back_draw = ImageDraw.Draw(back, "RGBA")
 
-        # Ambiance statique de fond (sorts globaux / fin de partie) alpha-blendée proprement sur RGB
+        ch = self._canvas_h
         for sp in active_spells:
             sp_id = str(sp.get("id", ""))
             if sp_id == "sort_foudre":
-                back_draw.rectangle((0, 0, CANVAS_W, CANVAS_H), fill=(30, 80, 145, 44))
+                back_draw.rectangle((0, 0, CANVAS_W, ch), fill=(30, 80, 145, 44))
             elif sp_id == "pluie_meteores":
-                back_draw.rectangle((0, 0, CANVAS_W, CANVAS_H), fill=(120, 28, 18, 48))
+                back_draw.rectangle((0, 0, CANVAS_W, ch), fill=(120, 28, 18, 48))
             elif sp_id == "sort_guerison":
-                back_draw.rectangle((0, 0, CANVAS_W, CANVAS_H), fill=(30, 110, 60, 32))
+                back_draw.rectangle((0, 0, CANVAS_W, ch), fill=(30, 110, 60, 32))
         if status in ("p1_win", "p2_win"):
-            back_draw.rectangle((0, 0, CANVAS_W, CANVAS_H), fill=(10, 14, 22, 62))
+            back_draw.rectangle((0, 0, CANVAS_W, ch), fill=(10, 14, 22, 62))
 
         hdv_smoke: list[tuple[float, float, int, int]] = []
         for pid, bdata in ((1, p1), (2, p2)):
@@ -827,12 +897,21 @@ class BattlefieldRenderer:
             if hp_val / float(max_hp) < 0.5 and pid in self._cached_hdv_boxes:
                 hdv_smoke.append(self._cached_hdv_boxes[pid])
 
+        self._static_back_rgba = back
+        self._static_hdv_smoke = hdv_smoke
+
+    def _rebuild_hud_strip(
+        self,
+        p1: dict[str, Any],
+        p2: dict[str, Any],
+        status: str,
+        elapsed_sec: int,
+        paused: bool,
+        ages_by_level: dict[int, dict[str, Any]],
+    ) -> None:
         hud_strip = Image.new("RGBA", (CANVAS_W, 60), (0, 0, 0, 0))
         self._draw_medieval_hud(hud_strip, p1, p2, status, elapsed_sec, paused, ages_by_level)
-
-        self._static_back_rgba = back
         self._static_hud_strip = hud_strip
-        self._static_hdv_smoke = hdv_smoke
 
     def render_webp_b64(
         self,
@@ -841,15 +920,18 @@ class BattlefieldRenderer:
         farm_order: list[str],
         units_cfg: dict[str, dict[str, Any]],
         ages_by_level: dict[int, dict[str, Any]] | None = None,
+        target_w: float = 0.0,
+        target_h: float = 0.0,
     ) -> bytes:
-        """Rend la scène 2D en 6 couches (cache statique 1-3 & 5-6 + couche dynamique 4) en WebP base64."""
+        """Rend la scène 2D en 6 couches (cache séparé fond/HUD + plein écran sans bandes noires) en WebP base64."""
         if not self._available or self._bg_base is None:
             return b""
 
+        self._ensure_canvas_height(target_w, target_h)
         lane_left = CANVAS_W * 0.145
         lane_right = CANVAS_W * 0.855
         lane_w = lane_right - lane_left
-        lane_y = CANVAS_H * 0.70
+        lane_y = CANVAS_H * 0.70 + self._bg_offset_y
 
         bases = world_state.get("bases", {})
         p1 = bases.get("p1", {"hp": 1000, "max_hp": 1000, "age": 1})
@@ -859,12 +941,15 @@ class BattlefieldRenderer:
         paused = bool(world_state.get("paused", False))
         active_spells = [sp for sp in world_state.get("active_spells", []) if isinstance(sp, dict)]
 
-        static_sig = self._compute_static_sig(p1, p2, status, elapsed_sec, paused, active_spells)
-        if static_sig != self._static_sig or self._static_back_rgba is None or self._static_hud_strip is None:
-            self._rebuild_static_layers(
-                p1, p2, status, elapsed_sec, paused, active_spells, farm_order, ages_by_level or {}, lane_y
-            )
-            self._static_sig = static_sig
+        back_sig = self._compute_back_sig(p1, p2, status, active_spells)
+        if back_sig != self._back_sig or self._static_back_rgba is None:
+            self._rebuild_back_layer(p1, p2, status, active_spells, farm_order, lane_y)
+            self._back_sig = back_sig
+
+        hud_sig = self._compute_hud_sig(p1, p2, status, elapsed_sec, paused)
+        if hud_sig != self._hud_sig or self._static_hud_strip is None:
+            self._rebuild_hud_strip(p1, p2, status, elapsed_sec, paused, ages_by_level or {})
+            self._hud_sig = hud_sig
 
         canvas = self._static_back_rgba.copy()
         dyn_draw = ImageDraw.Draw(canvas, "RGBA")
@@ -876,16 +961,19 @@ class BattlefieldRenderer:
         attack_prog_by_uid: dict[str, float] = {}
         firing_turrets: set[str] = set()
         for atk in attacks:
-            if str(atk.get("type", "")) == "melee" and atk.get("source_uid"):
+            a_type = str(atk.get("type", ""))
+            prog = max(0.0, min(1.0, float(atk.get("progress", 0.0))))
+            if a_type in ("melee", "ranged") and atk.get("source_uid"):
                 suid = str(atk["source_uid"])
-                prog = max(0.0, min(1.0, float(atk.get("progress", 0.0))))
-                sign = 1.0 if int(atk.get("owner", 1)) == 1 else -1.0
-                melee_lunge[suid] = sign * math.sin(prog * math.pi) * 9.0
                 attack_prog_by_uid[suid] = prog
-            elif str(atk.get("type", "")) == "turret":
-                prog = float(atk.get("progress", 0.0))
+                if a_type == "melee":
+                    sign = 1.0 if int(atk.get("owner", 1)) == 1 else -1.0
+                    melee_lunge[suid] = sign * math.sin(prog * math.pi) * 9.0
+            elif a_type.startswith("turret"):
                 if prog < 0.25:
-                    firing_turrets.add(f"p{int(atk.get('owner', 1))}:{int(atk.get('slot', 0))}")
+                    raw_slot = atk.get("turret_slot")
+                    slot = int(raw_slot if raw_slot is not None else atk.get("slot", 0))
+                    firing_turrets.add(f"p{int(atk.get('owner', 1))}:{slot}")
 
         # Couche 4 : Unités triées par profondeur Y + ombres de contact + poussière (direct sur canvas)
         units = [u for u in world_state.get("units", []) if isinstance(u, dict) and "id" in u]
@@ -960,7 +1048,7 @@ class BattlefieldRenderer:
             air_off = 54.0 if is_air else 0.0
 
             base_h = UNIT_SPRITE_HEIGHTS.get(u_type, 44.0)
-            rig_res = self._draw_articulated_unit(
+            rig_res = None if u_type == "dragon" else self._draw_articulated_unit(
                 canvas,
                 u_type,
                 owner,
@@ -979,14 +1067,24 @@ class BattlefieldRenderer:
             else:
                 spr = self._get_scaled(f"unit_{u_type}_p{owner}", base_h)
                 if spr is not None:
-                    sw_px = max(8, int(round(spr.width * (1.0 + squash))))
-                    sh_px = max(8, int(round(spr.height * (1.0 - squash))))
+                    if u_type == "dragon":
+                        flap = math.sin(phase * 2.0) if status == "running" else 0.0
+                        sw_px = max(8, int(round(spr.width * (1.0 - flap * 0.045))))
+                        sh_px = max(8, int(round(spr.height * (1.0 + flap * 0.07))))
+                    else:
+                        sw_px = max(8, int(round(spr.width * (1.0 + squash))))
+                        sh_px = max(8, int(round(spr.height * (1.0 - squash))))
                     anim_spr = spr if (sw_px == spr.width and sh_px == spr.height) else spr.resize((sw_px, sh_px), Image.Resampling.BILINEAR)
                     if abs(rot_deg) >= 0.6:
                         anim_spr = anim_spr.rotate(rot_deg, resample=Image.Resampling.BILINEAR, expand=True)
                     ix = cx - anim_spr.width * 0.5
                     iy = max(4.0, ground_y - air_off + gait_dy - anim_spr.height)
                     self._paste_rgba(canvas, anim_spr, ix, iy)
+                    if u_type == "dragon" and u_state == "attacking" and status == "running":
+                        mx = cx + (17.0 if owner == 1 else -17.0)
+                        my = iy + anim_spr.height * 0.45
+                        dyn_draw.ellipse((mx - 7, my - 6, mx + 7, my + 6), fill=(255, 160, 32, 145))
+                        dyn_draw.ellipse((mx - 3, my - 3, mx + 3, my + 3), fill=(255, 240, 150, 220))
                     top_y = iy
                     bar_max_w = max(24.0, min(46.0, spr.width * 0.62))
                 else:
@@ -1029,7 +1127,7 @@ class BattlefieldRenderer:
         canvas.paste(self._static_hud_strip, (0, 0), self._static_hud_strip)
 
         buf = io.BytesIO()
-        canvas.save(buf, format="WEBP", quality=68, method=0)
+        canvas.save(buf, format="WEBP", quality=60, method=0)
         return base64.b64encode(buf.getvalue())
 
     def _draw_foreground_tufts(
@@ -1144,6 +1242,64 @@ class BattlefieldRenderer:
             st_txt, st_col = "EN ATTENTE", (214, 222, 236, 255)
         d.text((cx0 + 38, top_y + 11), st_txt, fill=st_col, font=self._font_hud)
 
+    @staticmethod
+    def _draw_arrow_fx(
+        fx_draw: Any,
+        px: float,
+        py: float,
+        vx: float,
+        vy: float,
+        owner: int,
+        length: float = 20.0,
+    ) -> None:
+        """Dessine une flèche vectorielle nette orientée exactement selon sa trajectoire (vx, vy)."""
+        mag = math.hypot(vx, vy)
+        if mag < 1e-4:
+            ux, uy = (1.0 if owner == 1 else -1.0), 0.0
+        else:
+            ux, uy = vx / mag, vy / mag
+        nx, ny = -uy, ux
+
+        bx = px - ux * (length * 0.55)
+        by = py - uy * (length * 0.55)
+        fx = px + ux * (length * 0.45)
+        fy = py + uy * (length * 0.45)
+
+        # Traînée d'air discrète derrière l'empennage
+        trail_col = (195, 228, 255, 110) if owner == 1 else (255, 200, 175, 110)
+        fx_draw.line((bx - ux * 11.0, by - uy * 11.0, bx, by), fill=trail_col, width=2)
+
+        # Fût en bois + ombre
+        shaft_end_x = fx - ux * 4.5
+        shaft_end_y = fy - uy * 4.5
+        fx_draw.line((bx, by, shaft_end_x, shaft_end_y), fill=(44, 26, 12, 240), width=4)
+        fx_draw.line((bx, by, shaft_end_x, shaft_end_y), fill=(186, 132, 72, 255), width=2)
+
+        # Empennage bicolore orienté vers l'arrière
+        vane_col = (54, 138, 240, 250) if owner == 1 else (224, 62, 62, 250)
+        vane_hi = (170, 218, 255, 240) if owner == 1 else (255, 185, 175, 240)
+        f1x, f1y = bx + ux * 5.0, by + uy * 5.0
+        for side in (-1.0, 1.0):
+            poly = [
+                (bx + ux * 0.6, by + uy * 0.6),
+                (bx - ux * 2.2 + side * nx * 3.6, by - uy * 2.2 + side * ny * 3.6),
+                (f1x - ux * 1.4 + side * nx * 3.0, f1y - uy * 1.4 + side * ny * 3.0),
+                (f1x, f1y),
+            ]
+            fx_draw.polygon(poly, fill=vane_col, outline=(28, 34, 44, 235))
+        fx_draw.line((bx, by, f1x, f1y), fill=vane_hi, width=1)
+
+        # Pointe barbelée en acier poli pointant vers (fx, fy)
+        tip_back_x, tip_back_y = fx - ux * 7.2, fy - uy * 7.2
+        tip_notch_x, tip_notch_y = fx - ux * 4.8, fy - uy * 4.8
+        head_poly = [
+            (fx, fy),
+            (tip_back_x + nx * 3.7, tip_back_y + ny * 3.7),
+            (tip_notch_x, tip_notch_y),
+            (tip_back_x - nx * 3.7, tip_back_y - ny * 3.7),
+        ]
+        fx_draw.polygon(head_poly, fill=(238, 244, 250, 255), outline=(28, 34, 44, 255))
+
     def _draw_attacks_fx(
         self,
         fx_draw: Any,
@@ -1154,6 +1310,8 @@ class BattlefieldRenderer:
         lane_y: float,
         turret_centers: dict[str, tuple[str, float, float]],
     ) -> None:
+        air_y = lane_y - 58.0
+        ground_y = lane_y - 20.0
         for atk in attacks:
             a_type = str(atk.get("type", ""))
             style = str(atk.get("style", "arrow"))
@@ -1161,14 +1319,22 @@ class BattlefieldRenderer:
             prog = max(0.0, min(1.0, float(atk.get("progress", 0.0))))
             src_x = lane_left + max(0.0, min(1.0, float(atk.get("source_x", 0.0)))) * lane_w
             dst_x = lane_left + max(0.0, min(1.0, float(atk.get("target_x", 0.0)))) * lane_w
-            src_y = lane_y - (70.0 if atk.get("source_air") else 22.0)
-            dst_y = lane_y - (70.0 if atk.get("target_air") else 22.0)
+            src_y = air_y if atk.get("source_air") else ground_y
+            dst_y = air_y if atk.get("target_air") else ground_y
 
             if a_type == "melee":
                 if prog > 0.72:
                     continue
                 sx = src_x + (dst_x - src_x) * 0.45
                 sy = (src_y + dst_y) * 0.5
+                if style == "aoe_cleave":
+                    wave_r = 12.0 + prog * 28.0
+                    alpha_w = int(round(200 * (1.0 - prog / 0.75)))
+                    fx_draw.ellipse(
+                        (sx - wave_r, sy - wave_r * 0.55, sx + wave_r, sy + wave_r * 0.55),
+                        outline=(255, 198, 72, max(40, alpha_w)),
+                        width=3,
+                    )
                 spr = self._get_scaled(f"fx_slash_p{owner}", 34.0)
                 if spr is not None:
                     self._paste_rgba(fx_layer, spr, sx - spr.width * 0.5, sy - spr.height * 0.5)
@@ -1176,51 +1342,108 @@ class BattlefieldRenderer:
                     fx_draw.ellipse((sx - 12, sy - 12, sx + 12, sy + 12), fill=(255, 224, 130, 200))
                 continue
 
-            if a_type == "turret":
-                t_key = f"p{owner}:{int(atk.get('slot', 0))}"
+            if a_type.startswith("turret"):
+                raw_slot = atk.get("turret_slot")
+                t_slot = int(raw_slot if raw_slot is not None else atk.get("slot", 0))
+                t_key = f"p{owner}:{t_slot}"
                 if t_key in turret_centers:
                     _, src_x, src_y = turret_centers[t_key]
 
-            if style == "inferno":
-                beam_col = (255, 82, 82, 210) if owner == 2 else (255, 167, 38, 210)
-                fx_draw.line((src_x, src_y, dst_x, dst_y), fill=beam_col, width=5)
-                fx_draw.line((src_x, src_y, dst_x, dst_y), fill=(255, 241, 118, 235), width=2)
-                fx_draw.ellipse((dst_x - 10, dst_y - 10, dst_x + 10, dst_y + 10), fill=(255, 213, 79, 210))
+            if style in ("inferno", "inferno_beam"):
+                outer_col = (255, 72, 62, 165) if owner == 2 else (255, 152, 32, 165)
+                mid_col = (255, 132, 52, 225) if owner == 2 else (255, 196, 64, 225)
+                fx_draw.line((src_x, src_y, dst_x, dst_y), fill=outer_col, width=8)
+                fx_draw.line((src_x, src_y, dst_x, dst_y), fill=mid_col, width=4)
+                fx_draw.line((src_x, src_y, dst_x, dst_y), fill=(255, 248, 175, 245), width=2)
+                fx_draw.ellipse((dst_x - 13, dst_y - 13, dst_x + 13, dst_y + 13), fill=(255, 140, 40, 150))
+                fx_draw.ellipse((dst_x - 7, dst_y - 7, dst_x + 7, dst_y + 7), fill=(255, 242, 140, 235))
                 continue
 
-            arc = 62.0 if style == "mortar" else (28.0 if style in ("arrow", "cannonball") else 18.0)
+            if style == "dragon_fire":
+                # Jet de flammes animé craché depuis la gueule du dragon vers la cible
+                mouth_x = src_x + (18.0 if owner == 1 else -18.0)
+                mouth_y = src_y - 4.0
+                dx = dst_x - mouth_x
+                dy = dst_y - mouth_y
+                dist = math.hypot(dx, dy)
+                if dist < 1e-3:
+                    ux, uy = (1.0 if owner == 1 else -1.0), 0.0
+                else:
+                    ux, uy = dx / dist, dy / dist
+                nx, ny = -uy, ux
+
+                reach = min(1.0, 0.28 + prog * 1.15)
+                alpha_sc = 1.0 if prog < 0.78 else max(0.25, (1.0 - prog) / 0.22)
+                tip_x = mouth_x + dx * reach
+                tip_y = mouth_y + dy * reach
+                wobble = math.sin(prog * 18.0) * 3.5
+
+                # Cône de flammes en 3 couches (rouge -> orange vif -> cœur incandescent)
+                cone_specs = (
+                    (3.5, 16.0, (235, 58, 22, int(175 * alpha_sc))),
+                    (2.5, 10.5, (255, 142, 28, int(215 * alpha_sc))),
+                    (1.5, 5.0, (255, 242, 140, int(245 * alpha_sc))),
+                )
+                for r0, r1, col in cone_specs:
+                    poly = [
+                        (mouth_x + nx * r0, mouth_y + ny * r0),
+                        (tip_x + nx * (r1 + wobble * 0.4), tip_y + ny * (r1 + wobble * 0.4)),
+                        (tip_x + ux * 6.0, tip_y + uy * 6.0 + wobble * 0.3),
+                        (tip_x - nx * (r1 - wobble * 0.4), tip_y - ny * (r1 - wobble * 0.4)),
+                        (mouth_x - nx * r0, mouth_y - ny * r0),
+                    ]
+                    fx_draw.polygon(poly, fill=col)
+
+                # Langues de feu roulantes & braises le long du jet
+                for k in range(5):
+                    frac = (0.18 + k * 0.20) * reach
+                    px_f = mouth_x + dx * frac + nx * math.sin(prog * 14.0 + k * 1.7) * 3.2
+                    py_f = mouth_y + dy * frac + ny * math.sin(prog * 14.0 + k * 1.7) * 3.2
+                    pr = 4.0 + k * 1.4
+                    fx_draw.ellipse((px_f - pr, py_f - pr, px_f + pr, py_f + pr), fill=(255, 130, 24, int(185 * alpha_sc)))
+                    fx_draw.ellipse((px_f - pr * 0.45, py_f - pr * 0.45, px_f + pr * 0.45, py_f + pr * 0.45), fill=(255, 236, 130, int(230 * alpha_sc)))
+
+                if reach >= 0.65:
+                    ir = 12.0 + math.sin(prog * 12.0) * 3.0
+                    fx_draw.ellipse((dst_x - ir, dst_y - ir * 0.75, dst_x + ir, dst_y + ir * 0.75), fill=(255, 110, 20, int(145 * alpha_sc)))
+                    fx_draw.ellipse((dst_x - ir * 0.5, dst_y - ir * 0.4, dst_x + ir * 0.5, dst_y + ir * 0.4), fill=(255, 232, 110, int(210 * alpha_sc)))
+                continue
+
+            is_mortar = style in ("mortar", "mortar_shell")
+            arc = 64.0 if is_mortar else (26.0 if style in ("arrow", "cannonball") else 18.0)
             px = src_x + (dst_x - src_x) * prog
             py = src_y + (dst_y - src_y) * prog - math.sin(prog * math.pi) * arc
             prev_p = max(0.0, prog - 0.08)
             tx = src_x + (dst_x - src_x) * prev_p
             ty = src_y + (dst_y - src_y) * prev_p - math.sin(prev_p * math.pi) * arc
 
-            if style == "mortar":
-                if prog >= 0.85:
-                    exp_idx = 1 if prog < 0.90 else (2 if prog < 0.95 else 3)
+            if is_mortar:
+                if prog >= 0.82:
+                    exp_idx = 1 if prog < 0.88 else (2 if prog < 0.94 else 3)
                     spr = self._get_scaled(f"fx_explosion_{exp_idx}", 64.0)
                     if spr is not None:
                         self._paste_rgba(fx_layer, spr, dst_x - spr.width * 0.5, dst_y - spr.height * 0.5)
                     continue
-                fx_draw.line((tx, ty, px, py), fill=(255, 140, 40, 170), width=4)
+                fx_draw.line((tx, ty, px, py), fill=(255, 140, 40, 175), width=4)
                 fx_draw.ellipse((px - 15, py - 15, px + 15, py + 15), fill=(255, 130, 30, 85))
                 spr = self._get_scaled("fx_mortar_shell", 28.0)
             elif style == "cannonball":
-                fx_draw.line((tx, ty, px, py), fill=(180, 195, 210, 160), width=3)
-                fx_draw.ellipse((px - 12, py - 12, px + 12, py + 12), fill=(255, 200, 110, 75))
+                fx_draw.line((tx, ty, px, py), fill=(180, 195, 210, 165), width=3)
+                fx_draw.ellipse((px - 12, py - 12, px + 12, py + 12), fill=(255, 200, 110, 80))
                 spr = self._get_scaled("fx_cannonball", 24.0)
             elif style == "fireball":
-                fx_draw.line((tx, ty, px, py), fill=(255, 120, 20, 180), width=4)
-                fx_draw.ellipse((px - 16, py - 16, px + 16, py + 16), fill=(255, 160, 40, 95))
+                fx_draw.line((tx, ty, px, py), fill=(255, 120, 20, 185), width=4)
+                fx_draw.ellipse((px - 16, py - 16, px + 16, py + 16), fill=(255, 160, 40, 100))
                 spr = self._get_scaled(f"fx_fireball_p{owner}", 30.0)
             elif style == "arcane":
-                fx_draw.line((tx, ty, px, py), fill=(186, 104, 200, 180), width=3)
-                fx_draw.ellipse((px - 15, py - 15, px + 15, py + 15), fill=(128, 222, 234, 95))
+                fx_draw.line((tx, ty, px, py), fill=(186, 104, 200, 185), width=3)
+                fx_draw.ellipse((px - 15, py - 15, px + 15, py + 15), fill=(128, 222, 234, 100))
                 spr = self._get_scaled("fx_arcane_orb", 26.0)
             else:
-                fx_draw.line((tx, ty, px, py), fill=(255, 225, 130, 160), width=2)
-                fx_draw.ellipse((px - 8, py - 8, px + 8, py + 8), fill=(255, 235, 150, 70))
-                spr = self._get_scaled(f"fx_arrow_p{owner}", 14.0)
+                vx = dst_x - src_x
+                vy = (dst_y - src_y) - math.cos(prog * math.pi) * math.pi * arc
+                self._draw_arrow_fx(fx_draw, px, py, vx, vy, owner, length=21.0)
+                continue
 
             if spr is not None:
                 self._paste_rgba(fx_layer, spr, px - spr.width * 0.5, py - spr.height * 0.5)
@@ -1245,14 +1468,16 @@ class BattlefieldRenderer:
             xs = [max(0.0, min(1.0, float(v))) for v in raw_xs] if isinstance(raw_xs, list) else []
 
             if sp_id == "pluie_fleches":
-                spr = self._get_scaled(f"fx_arrow_p{owner}", 16.0)
+                vx = 0.35 if owner == 1 else -0.35
+                vy = 1.0
                 for idx, x_n in enumerate(xs[:6]):
-                    fx = lane_left + x_n * lane_w
-                    fy = 20.0 + ((prog + idx * 0.14) % 1.0) * (lane_y - 20.0)
-                    if spr is not None:
-                        self._paste_rgba(fx_layer, spr.rotate(-70 if owner == 1 else -110, expand=True), fx - 12, fy - 12)
-                    else:
-                        fx_draw.line((fx, fy - 14, fx, fy + 6), fill=(255, 213, 79, 230), width=3)
+                    fall = (prog + idx * 0.14) % 1.0
+                    shift_x = (fall - 0.5) * (28.0 if owner == 1 else -28.0)
+                    fx = lane_left + x_n * lane_w + shift_x
+                    fy = 20.0 + fall * (lane_y - 14.0)
+                    self._draw_arrow_fx(fx_draw, fx, fy, vx, vy, owner, length=22.0)
+                    if fall >= 0.88:
+                        fx_draw.ellipse((fx - 6, lane_y - 2, fx + 6, lane_y + 4), fill=(214, 184, 134, 175))
             elif sp_id == "sort_guerison":
                 center_x = lane_left + (xs[0] if xs else 0.5) * lane_w
                 rad = 54.0 + math.sin(world_seq * 0.4) * 6.0

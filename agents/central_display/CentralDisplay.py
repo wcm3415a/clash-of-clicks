@@ -505,6 +505,9 @@ class CentralDisplay(metaclass=Singleton):
                 self._victory_stats_announced = False
                 igs.service_call("Whiteboard", "clear", None, None)
                 igs.service_call("Whiteboard", "hideLabels", None, None)
+                igs.service_call("Whiteboard", "setTitle", ("Clash of Clicks",), None)
+                bg_init = self._bg_color_for_status(self._world_state.get("match_status", "waiting"))
+                igs.service_call("Whiteboard", "setBackgroundColor", (bg_init,), None)
                 igs.service_call("Whiteboard", "getWhiteboardSize", None, None)
                 self._set_native_defaults()
                 self.chat_message_o = "Arène Clash of Clicks connectée !"
@@ -513,10 +516,12 @@ class CentralDisplay(metaclass=Singleton):
                 self.clean_ids()
 
     def _set_native_defaults(self) -> None:
-        title = "Clash of Clicks — 1v1 Arena"
+        title = "Clash of Clicks"
         if self._last_title != title:
             self.title_o = title
             self._last_title = title
+            if self._whiteboard_connected:
+                igs.service_call("Whiteboard", "setTitle", (title,), None)
         if self._last_labels_visible is not False:
             self.labels_visible_o = False
             self._last_labels_visible = False
@@ -524,6 +529,8 @@ class CentralDisplay(metaclass=Singleton):
         if self._last_bg_color != bg:
             self.background_color_o = bg
             self._last_bg_color = bg
+            if self._whiteboard_connected:
+                igs.service_call("Whiteboard", "setBackgroundColor", (bg,), None)
 
     def _active_turret_keys(self) -> set[str]:
         keys: set[str] = set()
@@ -850,6 +857,9 @@ class CentralDisplay(metaclass=Singleton):
         if self._whiteboard_connected and self._has_scene_elements():
             igs.service_call("Whiteboard", "clear", None, None)
             self.clean_ids()
+            bg = self._bg_color_for_status(self._world_state.get("match_status", "waiting"))
+            igs.service_call("Whiteboard", "setTitle", ("Clash of Clicks",), None)
+            igs.service_call("Whiteboard", "setBackgroundColor", (bg,), None)
 
     def on_last_action(self, value: Any) -> None:
         with self._lock:
@@ -906,7 +916,10 @@ class CentralDisplay(metaclass=Singleton):
                 if not msg:
                     return False
                 pid = data.get("player_id")
-                formatted = f"[J{int(pid)}] {msg}" if pid in (1, 2, "1", "2") else msg
+                if pid in (1, 2, "1", "2"):
+                    formatted = f"[J{int(pid)}] {msg}"
+                else:
+                    formatted = msg
         except (json.JSONDecodeError, TypeError, ValueError):
             formatted = payload_str.strip()
         if not formatted:
@@ -928,18 +941,23 @@ class CentralDisplay(metaclass=Singleton):
             igs.output_set_impulsion("clear")
             if self._whiteboard_connected:
                 igs.service_call("Whiteboard", "clear", None, None)
-                self.background_color_o = "#1A2230"
-                self._last_bg_color = "#1A2230"
+                bg = self._bg_color_for_status("waiting")
+                igs.service_call("Whiteboard", "setTitle", ("Clash of Clicks",), None)
+                igs.service_call("Whiteboard", "setBackgroundColor", (bg,), None)
+                self.title_o = "Clash of Clicks"
+                self._last_title = "Clash of Clicks"
+                self.background_color_o = bg
+                self._last_bg_color = bg
                 self.chat_message_o = "Partie réinitialisée !"
 
     # --- Rendering & Dirty Checking ---
     @staticmethod
     def _bg_color_for_status(status: str) -> str:
         if status == "p1_win":
-            return "#1B3B2B"
+            return "#D9EFE0"
         if status == "p2_win":
-            return "#3B1B24"
-        return "#1A2230"
+            return "#F6D8D8"
+        return "#F3E6C8"
 
     @staticmethod
     def _hp_bar_color(ratio: float) -> str:
@@ -1724,6 +1742,7 @@ class CentralDisplay(metaclass=Singleton):
             if self._last_bg_color != bg:
                 self.background_color_o = bg
                 self._last_bg_color = bg
+                igs.service_call("Whiteboard", "setBackgroundColor", (bg,), None)
                 ops_this_tick += 1
 
             if self._hybrid_canvas and self._renderer is not None and self._renderer.available:
@@ -2996,6 +3015,11 @@ class CentralDisplay(metaclass=Singleton):
             spells_sig,
         )
 
+    @staticmethod
+    def _compute_frame_rect(wb_w: float, wb_h: float) -> tuple[float, float, float, float]:
+        """Occupe 100 % de la surface du Whiteboard sans bandes noires."""
+        return (0.0, 0.0, float(wb_w), float(wb_h))
+
     def _render_hybrid_frame(
         self,
         wb_w: float,
@@ -3251,7 +3275,7 @@ class CentralDisplay(metaclass=Singleton):
             x_norm = max(0.0, min(1.0, float(unit.get("x", 0.0))))
             owner = int(unit.get("owner", 1))
             u_state = str(unit.get("state", "moving"))
-            bx_r = round(radar_lane_x + x_norm * radar_lane_w - blip_sz * 0.5, 1)
+            bx_r = round((radar_lane_x + x_norm * radar_lane_w - blip_sz * 0.5) / 4.0) * 4.0
             by_r = round(radar_mid_y - blip_sz * 0.6, 1)
             b_fill = "#42A5F5" if owner == 1 else "#EF5350"
             b_stroke = "#FFD54F" if u_state == "attacking" else "#0F1520"
@@ -3286,16 +3310,19 @@ class CentralDisplay(metaclass=Singleton):
                 self._farm_order,
                 self._units_cfg,
                 ages_by_level=self._ages_by_level,
+                target_w=wb_w,
+                target_h=wb_h,
             )
             if b64_webp:
                 self._frame_seq += 1
                 tok = f"FRAME:{self._frame_seq}"
                 self._pending_frame_tokens.append(tok)
+                fx, fy, fw, fh = self._compute_frame_rect(wb_w, wb_h)
                 try:
                     igs.service_call(
                         "Whiteboard",
                         "addImage",
-                        (b64_webp, 0.0, 0.0, float(wb_w), float(wb_h)),
+                        (b64_webp, fx, fy, fw, fh),
                         tok,
                     )
                 except Exception as exc:

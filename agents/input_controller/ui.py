@@ -1636,11 +1636,12 @@ class ClickerUI:
             self.screen.blit(stats_s, (rect.x + 60, rect.y + 35))
             self.screen.blit(cost_s, (rect.right - cost_s.get_width() - 12, rect.y + 22))
 
-        # Encart Chat Arène (messages adversaires sur le Whiteboard)
+        # Encart Chat Arène (bulles parchemin sur le Whiteboard)
         chat_rect = pygame.Rect(30, 718, 382, 100)
-        self._draw_ornate_panel(self.screen, chat_rect, (22, 31, 45), (15, 22, 32), BORDER, radius=9)
+        self._draw_ornate_panel(self.screen, chat_rect, (34, 28, 24), (20, 17, 15), (146, 114, 62), radius=9)
+        hdr_msg = "Message envoyé sur l'arène !" if self._chat_sent_flash > 0.0 else "Cri de Guerre / Chat ([T] écrire, Entrée)"
         chat_hdr = self._font_small.render(
-            "Chat Arène ([T] écrire, Entrée envoyer)",
+            hdr_msg,
             True,
             GREEN_OK if self._chat_sent_flash > 0.0 else GOLD,
         )
@@ -1648,13 +1649,13 @@ class ClickerUI:
 
         pygame.draw.rect(
             self.screen,
-            (14, 20, 30) if self._chat_focused else (18, 25, 36),
+            (28, 23, 19) if self._chat_focused else (22, 19, 17),
             self.chat_input_rect,
             border_radius=6,
         )
         pygame.draw.rect(
             self.screen,
-            P1_BLUE if self._chat_focused else BORDER,
+            GOLD if self._chat_focused else (112, 90, 56),
             self.chat_input_rect,
             width=2 if self._chat_focused else 1,
             border_radius=6,
@@ -1663,7 +1664,7 @@ class ClickerUI:
         if self._chat_focused and int(self._anim_time * 2) % 2 == 0:
             display_txt += "|"
         if not self._chat_text and not self._chat_focused:
-            txt_surf = self._font_small.render("Message pour le Whiteboard...", True, MUTED)
+            txt_surf = self._font_small.render("Parler à l'arène...", True, MUTED)
         else:
             txt_surf = self._font_small.render(display_txt[-34:], True, TEXT)
         self.screen.blit(txt_surf, (self.chat_input_rect.x + 8, self.chat_input_rect.y + 6))
@@ -1672,12 +1673,12 @@ class ClickerUI:
         self._draw_metallic_button(
             self.screen,
             self.chat_send_rect,
-            (72, 146, 212),
-            (44, 98, 158),
-            P1_BLUE,
+            (178, 134, 54),
+            (118, 84, 30),
+            GOLD,
             "Envoyer",
             self._font_small,
-            TEXT,
+            (255, 248, 224),
             hovered=send_hov,
             radius=6,
         )
@@ -1687,12 +1688,12 @@ class ClickerUI:
             self._draw_metallic_button(
                 self.screen,
                 q_rect,
-                CARD,
-                CARD_BOT,
-                BORDER_BRIGHT,
+                (52, 42, 32),
+                (34, 28, 22),
+                GOLD if q_hov else (128, 102, 62),
                 q_lbl,
                 self._font_tiny,
-                TEXT,
+                (246, 234, 204),
                 hovered=q_hov,
                 radius=6,
             )
