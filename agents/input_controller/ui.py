@@ -151,6 +151,7 @@ class ClickerUI:
 
         self._prev_own_base_hp: int | None = None
         self._prev_own_unit_hps: dict[str, int] = {}
+        self._prev_all_units: dict[str, tuple[int, str]] = {}
         self._prev_enemy_unit_ids: set[str] = set()
         self._prev_enemy_spell_keys: set[str] = set()
         self._prev_attack_ids: set[str] = set()
@@ -515,6 +516,7 @@ class ClickerUI:
         self._selected_turret_slot = None
         self._prev_own_base_hp = None
         self._prev_own_unit_hps.clear()
+        self._prev_all_units.clear()
         self._prev_enemy_unit_ids.clear()
         self._prev_enemy_spell_keys.clear()
         self._prev_attack_ids.clear()
@@ -695,7 +697,7 @@ class ClickerUI:
             charge = float(state.get("spell_charge", 0.0))
             res = self._agent.emit_cast_spell()
             if res and charge >= 1.0 - 1e-6:
-                self._music.play_sfx("spell")
+                self._music.play_sfx(self._spell_sfx_name(str(res.get("item_id", ""))))
             return f"spell:{res['item_id']}" if res else None
 
         for tab_rect, age_lvl in self.troop_age_tabs:
@@ -805,8 +807,9 @@ class ClickerUI:
                     self._music.play_sfx("click")
                 elif event.key == pygame.K_s:
                     charge = float(self._agent.get_resources_state().get("spell_charge", 0.0))
-                    if self._agent.emit_cast_spell() and charge >= 1.0 - 1e-6:
-                        self._music.play_sfx("spell")
+                    res = self._agent.emit_cast_spell()
+                    if res and charge >= 1.0 - 1e-6:
+                        self._music.play_sfx(self._spell_sfx_name(str(res.get("item_id", ""))))
                 elif event.key == pygame.K_u:
                     self._agent.emit_upgrade_age()
                 elif (
@@ -829,6 +832,16 @@ class ClickerUI:
                 self._last_click_pos = event.pos
                 self.handle_click(event.pos)
 
+    @staticmethod
+    def _spell_sfx_name(spell_id: str) -> str:
+        mapping = {
+            "pluie_fleches": "spell_arrows",
+            "sort_guerison": "spell_heal",
+            "sort_foudre": "spell_lightning",
+            "pluie_meteores": "spell_meteor",
+        }
+        return mapping.get(spell_id, "spell")
+
     def _poll_audio_events(self, state: dict[str, Any], world: dict[str, Any]) -> None:
         current_age = int(state.get("age", 1))
         if current_age > self._prev_age_sfx:
@@ -846,32 +859,41 @@ class ClickerUI:
         own_base_hp = int(own_base.get("hp", 0)) if isinstance(own_base, dict) else 0
 
         units = [u for u in world.get("units", []) if isinstance(u, dict)]
+        all_units_map = {
+            str(u["id"]): (int(u.get("owner", 0)), str(u.get("type", "")))
+            for u in units
+            if "id" in u
+        }
         own_unit_hps = {
             str(u["id"]): int(u.get("hp", 0))
             for u in units
             if int(u.get("owner", 0)) == pid and "id" in u
         }
-        enemy_unit_ids = {
-            str(u["id"])
+        enemy_units_by_id = {
+            str(u["id"]): str(u.get("type", ""))
             for u in units
             if int(u.get("owner", 0)) == enemy_id and "id" in u
         }
-        enemy_spell_keys = {
-            f"{sp.get('owner')}:{sp.get('id')}"
+        enemy_unit_ids = set(enemy_units_by_id.keys())
+        enemy_spells_by_key = {
+            f"{sp.get('owner')}:{sp.get('id')}": str(sp.get("id", ""))
             for sp in world.get("active_spells", [])
             if isinstance(sp, dict) and int(sp.get("owner", 0)) == enemy_id
         }
-        attack_ids = {
-            str(a["id"])
+        enemy_spell_keys = set(enemy_spells_by_key.keys())
+        attacks_by_id = {
+            str(a["id"]): a
             for a in world.get("attacks", [])
             if isinstance(a, dict) and "id" in a
         }
+        attack_ids = set(attacks_by_id.keys())
         status = str(world.get("match_status", "waiting"))
 
         if not self._world_sfx_initialized:
             self._world_sfx_initialized = True
             self._prev_own_base_hp = own_base_hp
             self._prev_own_unit_hps = own_unit_hps
+            self._prev_all_units = all_units_map
             self._prev_enemy_unit_ids = enemy_unit_ids
             self._prev_enemy_spell_keys = enemy_spell_keys
             self._prev_attack_ids = attack_ids
@@ -890,22 +912,57 @@ class ClickerUI:
         if took_damage:
             self._music.play_sfx("damage_taken")
 
-        if attack_ids - self._prev_attack_ids:
-            self._music.play_sfx("attack", cooldown_sec=0.25)
+        # 2. Attaques différenciées (tourelles, distance, dragon, magie, mêlée)
+        for aid in sorted(attack_ids - self._prev_attack_ids):
+            atk = attacks_by_id[aid]
+            atk_type = str(atk.get("type", "melee"))
+            style = str(atk.get("style", ""))
+            if atk_type in ("turret_canon", "turret_mortier"):
+                self._music.play_sfx("attack_cannon", cooldown_sec=0.35)
+            elif atk_type == "turret_enfer":
+                self._music.play_sfx("attack_inferno", cooldown_sec=0.75)
+            elif atk_type == "turret_archer" or style == "arrow":
+                self._music.play_sfx("attack_arrow", cooldown_sec=0.22)
+            elif style == "dragon_fire":
+                self._music.play_sfx("attack_dragon", cooldown_sec=2.5)
+            elif style in ("fireball", "arcane"):
+                self._music.play_sfx("attack_magic", cooldown_sec=0.30)
+            else:
+                self._music.play_sfx("attack", cooldown_sec=0.22)
 
-        # 2. Déploiement ennemi (nouvelle unité ou nouveau sort adverse)
-        if (enemy_unit_ids - self._prev_enemy_unit_ids) or (
-            enemy_spell_keys - self._prev_enemy_spell_keys
-        ):
+        # 3. Morts d'unités sur le champ de bataille
+        if status == "running":
+            for dead_uid in sorted(self._prev_all_units.keys() - all_units_map.keys()):
+                _dead_owner, dead_type = self._prev_all_units[dead_uid]
+                if dead_type in ("chevalier", "chevaucheur_cochon"):
+                    self._music.play_sfx("horse_death", cooldown_sec=0.80)
+                else:
+                    self._music.play_sfx("unit_death", cooldown_sec=0.30)
+
+        # 4. Déploiement ennemi (nouvelle unité ou nouveau sort adverse)
+        new_enemy_ids = enemy_unit_ids - self._prev_enemy_unit_ids
+        new_enemy_spells = enemy_spell_keys - self._prev_enemy_spell_keys
+        if new_enemy_ids or new_enemy_spells:
             self._music.play_sfx("enemy_deploy")
+            for eid in sorted(new_enemy_ids):
+                utype = enemy_units_by_id.get(eid, "")
+                if utype in ("dragon", "golem", "pekka"):
+                    self._music.play_sfx("enemy_deploy_heavy", cooldown_sec=2.5)
+                elif utype in ("chevalier", "chevaucheur_cochon"):
+                    self._music.play_sfx("enemy_deploy_cavalry", cooldown_sec=1.0)
+            for skey in sorted(new_enemy_spells):
+                sp_id = enemy_spells_by_key.get(skey, "")
+                if sp_id:
+                    self._music.play_sfx(self._spell_sfx_name(sp_id))
 
-        # 3. Fin de partie (victoire / défaite)
+        # 5. Fin de partie (victoire / défaite)
         if status in ("p1_win", "p2_win") and self._prev_match_status_sfx != status:
             winner = 1 if status == "p1_win" else 2
             self._music.play_sfx("victory" if winner == pid else "defeat")
 
         self._prev_own_base_hp = own_base_hp
         self._prev_own_unit_hps = own_unit_hps
+        self._prev_all_units = all_units_map
         self._prev_enemy_unit_ids = enemy_unit_ids
         self._prev_enemy_spell_keys = enemy_spell_keys
         self._prev_attack_ids = attack_ids
@@ -2500,7 +2557,7 @@ class ClickerUI:
         )
         audio_title = self._font_heading.render("Paramètres Audio", True, GOLD)
         audio_sub = self._font_small.render(
-            "Contrôle en temps réel sur pygame.mixer (raccourci Mute global : [M])",
+            "Bande-son Age of War & effets de combat MP3 (raccourci Mute : [M])",
             True,
             MUTED,
         )

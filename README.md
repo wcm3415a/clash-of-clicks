@@ -126,7 +126,7 @@ python3 agents/input_controller/main.py --port 5670 --device <iface> --player 1 
 * **Touches `1` / `2` / `3`** : recruter une des 3 troupes de l'onglet d'Âge sélectionné.
 * **Touche `U`** : passer à l'Âge supérieur (Âge 1 → 4).
 * **Touche `S`** : déclencher le Sort ultime de l'Âge courant lorsque la jauge atteint 100 %.
-* **Touche `M` ou bouton `[M] Son / Muet`** : activer ou couper la musique de fond épique inspirée d'*Age of War* (et si vous souhaitez utiliser la piste originale *"Glorious Morning"* de Waterflame, CC BY-NC-SA 3.0, déposez `glorious_morning.mp3` dans `assets/audio/` — voir `assets/audio/ATTRIBUTION.txt`).
+* **Touche `M` ou bouton `[M] Son / Muet`** : activer ou couper la bande-son officielle (*"Glorious Morning"* / `assets/audio/age_of_war/01. Age of War - Theme Song.mp3`) ainsi que les effets sonores MP3 de combat (voir `assets/audio/ATTRIBUTION.txt`).
 * **Bouton `Reset` / Fin de partie (`[R] Rejouer (Reset)`)** : lorsque les PV d'un HDV tombent à 0, les écrans joueurs et le Whiteboard affichent les statistiques complètes du match (**temps écoulé**, **clics effectués**, **troupes déployées**, **âge atteint**). Un clic sur **Rejouer** (ou touche `R`) émet `reset_game` et réinitialise proprement tous les agents.
 
 ---

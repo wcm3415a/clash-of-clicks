@@ -993,20 +993,17 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertLess(total_bytes, 250 * 1024 * 1024)
 
     def test_polish_village_menu_audio_and_whiteboard(self) -> None:
-        """Polish UX/Gameplay: musique procédurale [M], menu 1J/2J LAN, Mon Village et Whiteboard."""
-        import io
-        import wave
-        from audio import generate_epic_loop_wav
+        """Polish UX/Gameplay: piste musicale MP3 réelle [M], menu 1J/2J LAN, Mon Village et Whiteboard."""
+        import audio as audio_mod
 
-        wav_bytes = generate_epic_loop_wav()
-        self.assertTrue(wav_bytes.startswith(b"RIFF"))
-        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
-            self.assertEqual(wf.getnchannels(), 1)
-            self.assertEqual(wf.getsampwidth(), 2)
-            duration_s = wf.getnframes() / float(wf.getframerate())
-            self.assertGreater(duration_s, 10.0)
-            frames = wf.readframes(min(4096, wf.getnframes()))
-            self.assertTrue(any(b != 0 for b in frames))
+        music_path = audio_mod.find_music_track()
+        self.assertIsNotNone(music_path)
+        assert music_path is not None
+        self.assertTrue(music_path.is_file())
+        self.assertEqual(music_path.name, "01. Age of War - Theme Song.mp3")
+        self.assertGreater(music_path.stat().st_size, 1024 * 1024)
+        self.assertFalse(hasattr(audio_mod, "generate_epic_loop_wav"))
+        self.assertFalse(hasattr(audio_mod, "generate_theme_wav"))
 
         agents = _wire_solo_system(MOCK_BUS)
         econ_p1: ClickEconomy = agents["econ_p1"]
@@ -1207,17 +1204,18 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             ui.close()
 
     def test_polish_procedural_sfx_and_mute_sync(self) -> None:
-        """Effets sonores procéduraux (8 SFX) et synchronisation avec le bouton Mute [M]."""
-        import io
-        import wave
-        from audio import SFX_NAMES, generate_sfx_wav
+        """Effets sonores MP3 réels (toutes catégories SFX) et synchronisation avec le bouton Mute [M]."""
+        import audio as audio_mod
+        from audio import SFX_NAMES, resolve_sfx_paths
 
+        self.assertFalse(hasattr(audio_mod, "generate_sfx_wav"))
         for name in SFX_NAMES:
-            raw = generate_sfx_wav(name)
-            self.assertTrue(raw.startswith(b"RIFF"), f"WAV invalide pour {name}")
-            with wave.open(io.BytesIO(raw), "rb") as wf:
-                self.assertGreater(wf.getnframes(), 100)
-                self.assertTrue(any(b != 0 for b in wf.readframes(wf.getnframes())))
+            paths = resolve_sfx_paths(name)
+            self.assertGreaterEqual(len(paths), 1, f"Aucun MP3 résolu pour {name}")
+            for p in paths:
+                self.assertTrue(p.is_file(), f"Fichier MP3 manquant : {p}")
+                self.assertEqual(p.suffix.lower(), ".mp3")
+                self.assertGreater(p.stat().st_size, 1024)
 
         agents = _wire_solo_system(MOCK_BUS)
         econ_p1: ClickEconomy = agents["econ_p1"]
@@ -1247,10 +1245,50 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             ui.update(0.05)
             self.assertIn("damage_taken", ui.sfx_history)
 
-            # 3. Passage d'âge
+            # 2b. Attaques ciblées (archer, canon) & mort d'unité
+            from GameEngine import ActiveAttack
+
+            engine._attack_seq += 1
+            engine._active_attacks.append(
+                ActiveAttack(
+                    attack_id=f"atk-{engine._attack_seq}",
+                    attack_type="ranged",
+                    owner=1,
+                    source_x=0.2,
+                    target_x=0.4,
+                    style="arrow",
+                )
+            )
+            engine._attack_seq += 1
+            engine._active_attacks.append(
+                ActiveAttack(
+                    attack_id=f"atk-{engine._attack_seq}",
+                    attack_type="turret_canon",
+                    owner=1,
+                    source_x=0.0,
+                    target_x=0.3,
+                    turret_slot=0,
+                    style="cannonball",
+                )
+            )
+            engine.publish_world_state()
+            ui.update(0.05)
+            self.assertIn("attack_arrow", ui.sfx_history)
+            self.assertIn("attack_cannon", ui.sfx_history)
+
+            engine._units = []
+            engine.publish_world_state()
+            ui.update(0.05)
+            self.assertIn("unit_death", ui.sfx_history)
+
+            # 3. Passage d'âge + Sort ciblé (Pluie de Flèches)
             MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
             econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
+            econ_p1._spell_charge = 1.0
+            econ_p1.publish_resources_state()
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
+            ui.handle_click(ui.spell_rect.center)
+            self.assertIn("spell_arrows", ui.sfx_history)
             ui.handle_click(ui.age_upgrade_rect.center)
             ui.update(0.05)
             self.assertIn("age_up", ui.sfx_history)
@@ -1478,6 +1516,22 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertTrue(any("[J1] passe à l'Âge 2" in m for m in msgs))
         self.assertTrue(any("[J2] a amélioré :" in m for m in msgs))
 
+        # 2b. Un événement kill ne doit pas spammer le chat Whiteboard
+        MOCK_BUS.set_active_agent("CentralDisplayAgent")
+        kill_label = "J1 élimine Barbare (+15 Or, +12 XP)"
+        display.on_world_state(
+            json.dumps(
+                {
+                    "match_status": "running",
+                    "bases": {"p1": {"hp": 1000, "max_hp": 1000, "age": 2}, "p2": {"hp": 1000, "max_hp": 1000, "age": 1}},
+                    "units": [],
+                    "events": [{"type": "kill", "player": 1, "label": kill_label}],
+                }
+            )
+        )
+        MOCK_BUS.fire_timer(display)
+        self.assertNotIn(kill_label, wb.native_inputs.get("chatMessage", []))
+
         # 3. Dialogue joueur depuis UI Pygame (message rapide + saisie clavier + Entrée)
         ui = ClickerUI(ctrl_p1, show_menu=False, port=5670, device="en0", enable_audio=False)
         try:
@@ -1508,10 +1562,10 @@ class TestPhase4RobustnessVV(unittest.TestCase):
 
     def test_v2_audio_menu_settings_and_realtime_controls(self) -> None:
         """Amélioration 5 : Contrôles audio indépendants (Musique/SFX ON/OFF, volumes 0-100%, Mute [M])."""
-        from audio import SFX_NAMES, generate_sfx_wav
+        from audio import SFX_NAMES, resolve_sfx_paths
 
         self.assertIn("attack", SFX_NAMES)
-        self.assertTrue(generate_sfx_wav("attack").startswith(b"RIFF"))
+        self.assertGreaterEqual(len(resolve_sfx_paths("attack")), 1)
 
         agents = _wire_solo_system(MOCK_BUS)
         ctrl_p1: InputController = agents["ctrl_p1"]
@@ -1627,34 +1681,24 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertEqual(wb.elements, {})
 
     def test_v3_village_sprites_and_audio_playlist_variants(self) -> None:
-        """Passe v3 : Sprites HD dans Mon Village, playlist 3 thèmes doux et 3 variantes par SFX."""
-        import io
-        import wave
-        from audio import (
-            MUSIC_THEMES,
-            SFX_NAMES,
-            SFX_VARIANTS_COUNT,
-            generate_sfx_wav,
-            generate_theme_wav,
-        )
+        """Passe v3 : Sprites HD dans Mon Village, piste musicale MP3 réelle et variantes SFX MP3."""
+        import audio as audio_mod
+        from audio import SFX_NAMES, find_music_track, resolve_sfx_paths
 
-        # 1. Playlist de 3 thèmes distincts > 10s
-        self.assertEqual(len(MUSIC_THEMES), 3)
-        theme_wavs: list[bytes] = []
-        for idx in range(len(MUSIC_THEMES)):
-            raw = generate_theme_wav(idx)
-            self.assertTrue(raw.startswith(b"RIFF"))
-            with wave.open(io.BytesIO(raw), "rb") as wf:
-                self.assertEqual(wf.getnchannels(), 1)
-                self.assertGreater(wf.getnframes() / float(wf.getframerate()), 10.0)
-            theme_wavs.append(raw)
-        self.assertEqual(len(set(theme_wavs)), 3)
+        # 1. Piste musicale réelle Age of War (et aucune musique synthétisée)
+        self.assertFalse(hasattr(audio_mod, "MUSIC_THEMES"))
+        self.assertFalse(hasattr(audio_mod, "generate_theme_wav"))
+        track = find_music_track()
+        self.assertIsNotNone(track)
+        assert track is not None
+        self.assertEqual(track.name, "01. Age of War - Theme Song.mp3")
 
-        # 2. Variantes distinctes pour chaque SFX
-        self.assertEqual(SFX_VARIANTS_COUNT, 3)
-        for name in SFX_NAMES:
-            variants = [generate_sfx_wav(name, variant=v) for v in range(SFX_VARIANTS_COUNT)]
-            self.assertEqual(len(set(variants)), SFX_VARIANTS_COUNT)
+        # 2. Catégories multi-variantes résolvant vers plusieurs MP3 distincts
+        for name in ("attack", "unit_death", "buy", "attack_cannon", "damage_taken"):
+            self.assertIn(name, SFX_NAMES)
+            paths = resolve_sfx_paths(name)
+            self.assertGreaterEqual(len(paths), 2, f"Variantes insuffisantes pour {name}")
+            self.assertEqual(len(set(paths)), len(paths))
 
         # 3. Mon Village UI charge les sprites HD et dessine tous les paliers sans erreur
         agents = _wire_solo_system(MOCK_BUS)

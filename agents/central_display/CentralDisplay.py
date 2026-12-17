@@ -906,6 +906,8 @@ class CentralDisplay(metaclass=Singleton):
                 self._world_seq += 1
             for ev in data.get("events", []):
                 if isinstance(ev, dict):
+                    if str(ev.get("type", "")).strip().lower() == "kill":
+                        continue
                     label = str(ev.get("label", "")).strip()
                     if label:
                         self._pending_chat_events.append(label)
