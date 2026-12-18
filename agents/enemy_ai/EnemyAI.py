@@ -44,9 +44,11 @@ class EnemyAI(metaclass=Singleton):
         self,
         difficulty: str = "medium",
         config_path: Path | str | None = None,
+        mirror_mode: bool = False,
     ) -> None:
         self._lock = threading.RLock()
         self._player_id: int = 2
+        self._mirror_mode: bool = bool(mirror_mode)
         self._config_path: Path = (
             Path(config_path) if config_path is not None else _default_config_path()
         )
@@ -154,6 +156,10 @@ class EnemyAI(metaclass=Singleton):
     @property
     def difficulty(self) -> str:
         return self._difficulty
+
+    @property
+    def mirror_mode(self) -> bool:
+        return self._mirror_mode
 
     @property
     def paused(self) -> bool:
@@ -344,13 +350,62 @@ class EnemyAI(metaclass=Singleton):
             self._init_state()
             self.publish_resources_state()
 
+    def on_mirror_action(self, payload_str: str) -> bool:
+        """Rejoue à l'identique chaque action validée du Joueur 1 pour le bot (mode test)."""
+        if not self._mirror_mode:
+            return False
+        if not isinstance(payload_str, str) or not payload_str.strip():
+            return False
+        try:
+            data = json.loads(payload_str)
+        except (json.JSONDecodeError, TypeError):
+            igs.warn("[EnemyAI] mirror_action JSON invalide")
+            return False
+        if not isinstance(data, dict):
+            return False
+
+        category = str(data.get("category", ""))
+        item_id = str(data.get("item_id", ""))
+        if not category:
+            return False
+
+        raw_slot = data.get("slot")
+        slot = int(raw_slot) if isinstance(raw_slot, int) and not isinstance(raw_slot, bool) else None
+        raw_level = data.get("level")
+        level = int(raw_level) if isinstance(raw_level, int) and not isinstance(raw_level, bool) else None
+
+        with self._lock:
+            if category == "age":
+                for lvl, cfg in self._ages_by_level.items():
+                    if item_id in (cfg["id"], str(lvl)):
+                        self._age = int(lvl)
+                        req_slots = int(cfg.get("turret_slots", len(self._turrets)))
+                        while len(self._turrets) < req_slots:
+                            self._turrets.append(None)
+                        break
+            elif category == "building" and item_id in self._buildings:
+                self._buildings[item_id] = level if level is not None else (self._buildings[item_id] + 1)
+                self._recalculate_income()
+            elif category == "click_upgrade" and item_id in self._click_upgrades:
+                self._click_upgrades[item_id] = level if level is not None else (self._click_upgrades[item_id] + 1)
+                self._recalculate_income()
+            elif category == "troop":
+                self._troops_deployed += 1
+            elif category == "turret" and slot is not None:
+                while len(self._turrets) <= slot:
+                    self._turrets.append(None)
+                self._turrets[slot] = None if item_id == "sell" else item_id
+
+            self._emit_validated_action(category, item_id, slot=slot, level=level)
+            return True
+
     # --- Autonomous simulation & decision loop ---
     def timer_timeout(self) -> None:
         self.step(self._ai_tick_ms / 1000.0)
 
     def step(self, dt_sec: float) -> None:
         with self._lock:
-            if self._paused:
+            if self._mirror_mode or self._paused:
                 return
             status = str(self._world_state.get("match_status", "waiting"))
             if status in ("p1_win", "p2_win"):

@@ -30,6 +30,7 @@ device: str | None = None
 broker: str | None = None
 verbose = False
 auto_map = False
+test_mode = False
 config_path: str | None = None
 is_interrupted = False
 
@@ -45,6 +46,7 @@ long_flag = [
     "player=",
     "config=",
     "auto-map",
+    "test-mode",
 ]
 
 ingescape_path = Path("~/Documents/Ingescape").expanduser()
@@ -289,6 +291,8 @@ if __name__ == "__main__":
             config_path = a
         elif o == "--auto-map":
             auto_map = True
+        elif o == "--test-mode":
+            test_mode = True
         else:
             assert False, "unhandled option"
 
@@ -343,7 +347,7 @@ if __name__ == "__main__":
                 print_usage()
             sys.exit(1)
 
-    agent = ClickEconomy(player_id=player_id, config_path=config_path)
+    agent = ClickEconomy(player_id=player_id, config_path=config_path, test_mode=test_mode)
 
     igs.observe_agent_events(on_agent_event_callback, agent)
 

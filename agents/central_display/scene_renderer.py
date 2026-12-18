@@ -647,14 +647,25 @@ class BattlefieldRenderer:
     ) -> Any:
         """Incruste chaque bâtiment économique une seule fois dans le décor de colline en cache."""
         # Emplacements calibrés sur les collines vertes (hors emprise HDV et route)
-        fixed_slots: dict[str, tuple[float, float, float]] = {
-            "ferme_clics": (228.0, 238.0, 56.0),
-            "banque_clan": (278.0, 252.0, 44.0),
-            "cabane_ouvrier": (218.0, 294.0, 44.0),
-            "mine_or_1": (276.0, 308.0, 44.0),
-            "mine_or_avancee": (336.0, 286.0, 46.0),
-            "tresorerie_imperiale": (382.0, 304.0, 44.0),
-        }
+        if self._current_bg_age == 5:
+            # 6 plateformes métalliques dédiées (2 niveaux x 3 slots) sur le fond Star Wars
+            fixed_slots: dict[str, tuple[float, float, float]] = {
+                "ferme_clics": (236.0, 221.0, 56.0),
+                "mine_or_avancee": (292.0, 221.0, 50.0),
+                "banque_clan": (349.0, 221.0, 50.0),
+                "cabane_ouvrier": (238.0, 283.0, 48.0),
+                "mine_or_1": (298.0, 283.0, 48.0),
+                "tresorerie_imperiale": (360.0, 283.0, 46.0),
+            }
+        else:
+            fixed_slots = {
+                "ferme_clics": (228.0, 238.0, 56.0),
+                "banque_clan": (278.0, 252.0, 44.0),
+                "cabane_ouvrier": (218.0, 294.0, 44.0),
+                "mine_or_1": (276.0, 308.0, 44.0),
+                "mine_or_avancee": (336.0, 286.0, 46.0),
+                "tresorerie_imperiale": (382.0, 304.0, 44.0),
+            }
         fallback_slots = tuple(fixed_slots.values())
 
         desired_list: list[tuple[int, str, int]] = []

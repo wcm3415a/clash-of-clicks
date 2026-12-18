@@ -33,6 +33,7 @@ verbose = False
 auto_map = False
 headless = False
 no_menu = False
+test_mode = False
 config_path: str | None = None
 is_interrupted = False
 
@@ -50,6 +51,7 @@ long_flag = [
     "auto-map",
     "headless",
     "no-menu",
+    "test-mode",
 ]
 
 ingescape_path = Path("~/Documents/Ingescape").expanduser()
@@ -251,6 +253,8 @@ if __name__ == "__main__":
             headless = True
         elif o == "--no-menu":
             no_menu = True
+        elif o == "--test-mode":
+            test_mode = True
         else:
             assert False, "unhandled option"
 
@@ -378,6 +382,7 @@ if __name__ == "__main__":
                 port=port,
                 device=device or "en0",
                 broker=broker,
+                test_mode=test_mode,
             )
             while (not is_interrupted) and igs.is_started() and ui.running:
                 ui.step()
