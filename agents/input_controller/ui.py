@@ -99,9 +99,12 @@ class ClickerUI:
         device: str = "en0",
         enable_audio: bool | None = None,
         broker: str | None = None,
+        test_mode: bool = False,
     ) -> None:
         self._agent = agent
         self._show_menu = bool(show_menu)
+        self._test_mode = bool(test_mode)
+        self._selected_test_age: int = 5
         self._port = int(port)
         self._device = str(device)
         self._broker: str | None = (
@@ -190,6 +193,8 @@ class ClickerUI:
 
         self.menu_difficulty_buttons: list[tuple[pygame.Rect, str]] = []
         self.menu_solo_btn_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_test_age_buttons: list[tuple[pygame.Rect, int]] = []
+        self.menu_test_start_btn_rect = pygame.Rect(0, 0, 0, 0)
         self.menu_lan_role_buttons: list[tuple[pygame.Rect, str]] = []
         self.menu_lan_host_tab_rect = pygame.Rect(0, 0, 0, 0)
         self.menu_lan_join_tab_rect = pygame.Rect(0, 0, 0, 0)
@@ -491,6 +496,24 @@ class ClickerUI:
             right_card_x + 28, cards_y + card_h_menu - 72, card_w_menu - 56, 50
         )
 
+        # Layout dédié Mode Test Sandbox (uniquement actif avec --test-mode)
+        self.menu_test_age_buttons.clear()
+        test_panel_x = WIDTH // 2 - 490
+        test_panel_w = 980
+        age_gap = 14
+        age_btn_w = (test_panel_w - 56 - age_gap * 4) // 5
+        for idx, age_lvl in enumerate(range(1, 6)):
+            a_rect = pygame.Rect(
+                test_panel_x + 28 + idx * (age_btn_w + age_gap),
+                cards_y + 122,
+                age_btn_w,
+                168,
+            )
+            self.menu_test_age_buttons.append((a_rect, age_lvl))
+        self.menu_test_start_btn_rect = pygame.Rect(
+            test_panel_x + 220, cards_y + card_h_menu - 78, test_panel_w - 440, 54
+        )
+
         audio_x = WIDTH // 2 - 490
         audio_y = 594
         self.menu_audio_panel_rect = pygame.Rect(audio_x, audio_y, 980, 198)
@@ -593,29 +616,43 @@ class ClickerUI:
             return "toggle_mute"
 
         if self._show_menu:
-            for d_rect, diff in self.menu_difficulty_buttons:
-                if d_rect.collidepoint(pos):
-                    self._selected_difficulty = diff
-                    self._music.play_sfx("click")
-                    return f"menu:difficulty:{diff}"
-            if self.menu_solo_btn_rect.collidepoint(pos):
-                self._selected_mode = "solo"
-                self._show_menu = False
-                self._agent.emit_game_paused(False)
-                self._music.play_sfx("buy")
-                return f"menu:start_solo:{self._selected_difficulty}"
-            for r_rect, role in self.menu_lan_role_buttons:
-                if r_rect.collidepoint(pos):
-                    self._lan_role = role
+            if self._test_mode:
+                for a_rect, age_lvl in self.menu_test_age_buttons:
+                    if a_rect.collidepoint(pos):
+                        self._selected_test_age = age_lvl
+                        self._music.play_sfx("click")
+                        return f"menu:test_age:{age_lvl}"
+                if self.menu_test_start_btn_rect.collidepoint(pos):
+                    self._selected_mode = "solo"
+                    self._show_menu = False
+                    self._agent.emit_game_paused(False)
+                    self._agent.emit_action_request("age", f"age_{self._selected_test_age}")
+                    self._music.play_sfx("buy")
+                    return f"menu:start_test:age_{self._selected_test_age}"
+            else:
+                for d_rect, diff in self.menu_difficulty_buttons:
+                    if d_rect.collidepoint(pos):
+                        self._selected_difficulty = diff
+                        self._music.play_sfx("click")
+                        return f"menu:difficulty:{diff}"
+                if self.menu_solo_btn_rect.collidepoint(pos):
+                    self._selected_mode = "solo"
+                    self._show_menu = False
+                    self._agent.emit_game_paused(False)
+                    self._music.play_sfx("buy")
+                    return f"menu:start_solo:{self._selected_difficulty}"
+                for r_rect, role in self.menu_lan_role_buttons:
+                    if r_rect.collidepoint(pos):
+                        self._lan_role = role
+                        self._selected_mode = "lan"
+                        self._music.play_sfx("click")
+                        return f"menu:lan_role:{role}"
+                if self.menu_lan_btn_rect.collidepoint(pos):
                     self._selected_mode = "lan"
-                    self._music.play_sfx("click")
-                    return f"menu:lan_role:{role}"
-            if self.menu_lan_btn_rect.collidepoint(pos):
-                self._selected_mode = "lan"
-                self._show_menu = False
-                self._agent.emit_game_paused(False)
-                self._music.play_sfx("buy")
-                return "menu:start_lan"
+                    self._show_menu = False
+                    self._agent.emit_game_paused(False)
+                    self._music.play_sfx("buy")
+                    return "menu:start_lan"
             if self.menu_music_toggle_rect.collidepoint(pos):
                 self._music.toggle_music()
                 self._music.play_sfx("click")
@@ -2333,6 +2370,11 @@ class ClickerUI:
 
         mouse_pos = pygame.mouse.get_pos()
 
+        if self._test_mode:
+            self._draw_menu_test_panel(mouse_pos)
+            self._draw_menu_audio_panel(mouse_pos)
+            return
+
         # Carte 1 : 1 Joueur (vs IA)
         card_w = 486
         card_h = 408
@@ -2576,6 +2618,83 @@ class ClickerUI:
         )
 
         # Panneau Paramètres Audio complets (Musique & Effets Sonores indépendants + Sliders)
+        self._draw_menu_audio_panel(mouse_pos)
+
+    def _draw_menu_test_panel(self, mouse_pos: tuple[int, int]) -> None:
+        """Panneau dédié au Mode Test Sandbox (sélection d'Âge + argent illimité + bot miroir)."""
+        panel_x = WIDTH // 2 - 490
+        panel_y = 166
+        panel_w = 980
+        panel_h = 408
+        panel_rect = pygame.Rect(panel_x, panel_y, panel_w, panel_h)
+        self._draw_ornate_panel(
+            self.screen, panel_rect, PANEL_ALT, PANEL_BOT, GOLD, radius=14, border_width=2, rivets=True
+        )
+        self.screen.blit(
+            self._font_title.render("MODE TEST SANDBOX — SÉLECTION D'ÂGE", True, GOLD),
+            (panel_x + 28, panel_y + 22),
+        )
+        self.screen.blit(
+            self._font_body.render(
+                "Or & XP illimités · Sort chargé en permanence · Bot Miroir (J2 reproduit toutes les actions de J1)",
+                True,
+                TEXT,
+            ),
+            (panel_x + 28, panel_y + 58),
+        )
+        ai_connected = self._agent.ai_connected
+        ai_col = GREEN_OK if ai_connected else AMBER_WAIT
+        ai_txt = (
+            "Bot Miroir (EnemyAIAgent --mirror) connecté sur le bus"
+            if ai_connected
+            else "En attente du Bot Miroir (EnemyAIAgent --mirror)..."
+        )
+        pygame.draw.circle(self.screen, ai_col, (panel_x + 36, panel_y + 96), 5)
+        self.screen.blit(self._font_small.render(ai_txt, True, ai_col), (panel_x + 48, panel_y + 88))
+
+        ages_by_level = {
+            int(a["level"]): a for a in self._agent.ages_config
+        }
+        for a_rect, age_lvl in self.menu_test_age_buttons:
+            is_sel = self._selected_test_age == age_lvl
+            hov = a_rect.collidepoint(mouse_pos)
+            self._draw_ornate_panel(
+                self.screen,
+                a_rect,
+                (58, 92, 142) if is_sel else (CARD_HOVER if hov else CARD),
+                (34, 58, 96) if is_sel else (CARD_HOVER_BOT if hov else CARD_BOT),
+                GOLD if is_sel else BORDER_BRIGHT,
+                radius=10,
+                border_width=2 if is_sel else 1,
+                glow_col=P1_BLUE if is_sel else None,
+            )
+            age_cfg = ages_by_level.get(age_lvl, {})
+            age_name = str(age_cfg.get("name", f"Âge {age_lvl}"))
+            hdv_sp = self._get_scaled_sprite(f"hdv_age_{age_lvl}_p{self._agent.player_id}", 82)
+            if hdv_sp is not None:
+                self.screen.blit(hdv_sp, hdv_sp.get_rect(center=(a_rect.centerx, a_rect.y + 62)))
+            lbl_lvl = self._font_body_bold.render(f"ÂGE {age_lvl}", True, GOLD if is_sel else TEXT)
+            self.screen.blit(lbl_lvl, lbl_lvl.get_rect(center=(a_rect.centerx, a_rect.y + 122)))
+            lbl_name = self._font_small.render(age_name[:20], True, TEXT if is_sel else MUTED)
+            self.screen.blit(lbl_name, lbl_name.get_rect(center=(a_rect.centerx, a_rect.y + 146)))
+
+        sel_name = str(ages_by_level.get(self._selected_test_age, {}).get("name", f"Âge {self._selected_test_age}"))
+        hov_start = self.menu_test_start_btn_rect.collidepoint(mouse_pos)
+        self._draw_metallic_button(
+            self.screen,
+            self.menu_test_start_btn_rect,
+            (86, 208, 146),
+            (46, 152, 98),
+            GREEN_GLOW,
+            f"Lancer en Âge {self._selected_test_age} — {sel_name}",
+            self._font_heading,
+            (12, 18, 26),
+            hovered=hov_start,
+            radius=10,
+            border_width=2,
+        )
+
+    def _draw_menu_audio_panel(self, mouse_pos: tuple[int, int]) -> None:
         ap = self.menu_audio_panel_rect
         self._draw_ornate_panel(
             self.screen, ap, PANEL, PANEL_BOT, BORDER_BRIGHT, radius=14, border_width=2, rivets=True

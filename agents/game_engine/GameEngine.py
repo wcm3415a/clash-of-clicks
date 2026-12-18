@@ -542,6 +542,7 @@ class GameEngine(metaclass=Singleton):
         if age_cfg is None:
             return False
 
+        prev_level = base.age
         new_level = int(age_cfg["level"])
         new_max_hp = float(age_cfg["hdv_max_hp"])
         heal = float(age_cfg.get("heal_on_upgrade", 0))
@@ -549,7 +550,11 @@ class GameEngine(metaclass=Singleton):
 
         base.age = new_level
         base.max_hp = new_max_hp
-        base.hp = min(new_max_hp, base.hp + heal)
+        if new_level == prev_level + 1:
+            base.hp = min(new_max_hp, base.hp + heal)
+        else:
+            # Saut direct d'Âge (mode test sandbox) : restaure les PV max de l'Âge cible
+            base.hp = new_max_hp
         while len(base.turrets) < new_slots:
             base.turrets.append(None)
 

@@ -30,6 +30,7 @@ device: str | None = None
 broker: str | None = None
 verbose = False
 auto_map = False
+mirror_mode = False
 config_path: str | None = None
 is_interrupted = False
 
@@ -45,6 +46,7 @@ long_flag = [
     "difficulty=",
     "config=",
     "auto-map",
+    "mirror",
 ]
 
 ingescape_path = Path("~/Documents/Ingescape").expanduser()
@@ -219,6 +221,18 @@ def game_paused_input_callback(
         print(traceback.format_exc())
 
 
+def mirror_action_input_callback(
+    io_type: int, name: str, value_type: int, value: Any, my_data: Any
+) -> None:
+    del io_type, name, value_type
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, EnemyAI)
+        agent_object.on_mirror_action(value)
+    except Exception:
+        print(traceback.format_exc())
+
+
 def timer_timeout(timer_id: int, my_data: Any) -> None:
     del timer_id
     try:
@@ -261,6 +275,8 @@ if __name__ == "__main__":
             config_path = a
         elif o == "--auto-map":
             auto_map = True
+        elif o == "--mirror":
+            mirror_mode = True
         else:
             assert False, "unhandled option"
 
@@ -306,7 +322,7 @@ if __name__ == "__main__":
                 print_usage()
             sys.exit(1)
 
-    agent = EnemyAI(difficulty=difficulty, config_path=config_path)
+    agent = EnemyAI(difficulty=difficulty, config_path=config_path, mirror_mode=mirror_mode)
 
     igs.observe_agent_events(on_agent_event_callback, agent)
 
@@ -318,6 +334,9 @@ if __name__ == "__main__":
     igs.observe_input("reset_game", reset_game_input_callback, agent)
     igs.input_create("game_paused", igs.BOOL_T, False)
     igs.observe_input("game_paused", game_paused_input_callback, agent)
+    if mirror_mode:
+        igs.input_create("mirror_action", igs.STRING_T, None)
+        igs.observe_input("mirror_action", mirror_action_input_callback, agent)
 
     igs.output_create("validated_action", igs.STRING_T, None)
     igs.output_create("resources_state", igs.STRING_T, None)
@@ -327,6 +346,8 @@ if __name__ == "__main__":
         igs.mapping_add("kill_reward", "GameEngineAgent", "kill_reward_p2")
         igs.mapping_add("reset_game", "InputControllerAgent_P1", "reset_game")
         igs.mapping_add("game_paused", "InputControllerAgent_P1", "game_paused")
+        if mirror_mode:
+            igs.mapping_add("mirror_action", "ClickEconomyAgent_P1", "validated_action")
 
     if broker is not None:
         b_host, b_port, b_endpoint = _parse_broker_endpoint(broker, port)
