@@ -99,9 +99,12 @@ class ClickerUI:
         device: str = "en0",
         enable_audio: bool | None = None,
         broker: str | None = None,
+        test_mode: bool = False,
     ) -> None:
         self._agent = agent
         self._show_menu = bool(show_menu)
+        self._test_mode = bool(test_mode)
+        self._selected_test_age: int = 5
         self._port = int(port)
         self._device = str(device)
         self._broker: str | None = (
@@ -135,7 +138,8 @@ class ClickerUI:
         self._sprite_cache: dict[str, pygame.Surface] = {}
         self._scaled_sprite_cache: dict[tuple[str, int], pygame.Surface] = {}
         self._grad_cache: dict[tuple[Any, ...], pygame.Surface] = {}
-        self._bg_crop_cache: dict[tuple[int, int, str], pygame.Surface] = {}
+        self._bg_crop_cache: dict[tuple[int, int, str, int], pygame.Surface] = {}
+        self._bg_surfs_by_age: dict[int, pygame.Surface] = {}
         self._bg_raw_surf: pygame.Surface | None = None
         self._load_village_sprites()
 
@@ -189,6 +193,8 @@ class ClickerUI:
 
         self.menu_difficulty_buttons: list[tuple[pygame.Rect, str]] = []
         self.menu_solo_btn_rect = pygame.Rect(0, 0, 0, 0)
+        self.menu_test_age_buttons: list[tuple[pygame.Rect, int]] = []
+        self.menu_test_start_btn_rect = pygame.Rect(0, 0, 0, 0)
         self.menu_lan_role_buttons: list[tuple[pygame.Rect, str]] = []
         self.menu_lan_host_tab_rect = pygame.Rect(0, 0, 0, 0)
         self.menu_lan_join_tab_rect = pygame.Rect(0, 0, 0, 0)
@@ -280,6 +286,14 @@ class ClickerUI:
                 ("farm_", "hdv_", "turret_", "unit_", "fx_arrow")
             )
             load_fx = stem in ("fx_heal_aura", "fx_lightning_bolt", "fx_meteor")
+            if stem.startswith("bg_age_"):
+                try:
+                    age_idx = int(stem.rsplit("_", 1)[-1])
+                    bg_s = pygame.image.load(str(png_path))
+                    self._bg_surfs_by_age[age_idx] = bg_s.convert() if has_display else bg_s
+                except (ValueError, pygame.error, OSError):
+                    pass
+                continue
             if stem == "bg_battlefield":
                 try:
                     bg_s = pygame.image.load(str(png_path))
@@ -308,19 +322,21 @@ class ClickerUI:
                 except (pygame.error, OSError):
                     continue
 
-    def _get_bg_crop(self, w: int, h: int, mode: str) -> pygame.Surface | None:
-        if self._bg_raw_surf is None or w <= 0 or h <= 0:
+    def _get_bg_crop(self, w: int, h: int, mode: str, age_lvl: int = 1) -> pygame.Surface | None:
+        clamped_age = max(1, min(5, int(age_lvl)))
+        src_bg = self._bg_surfs_by_age.get(clamped_age) or self._bg_raw_surf
+        if src_bg is None or w <= 0 or h <= 0:
             return None
-        ck = (w, h, mode)
+        ck = (w, h, mode, clamped_age)
         cached = self._bg_crop_cache.get(ck)
         if cached is not None:
             return cached
-        bw, bh = self._bg_raw_surf.get_size()
+        bw, bh = src_bg.get_size()
         if mode == "village":
-            # Panorama ensoleillé : collines + bande d'herbe (avant le bas sombre)
+            # Panorama par Âge : collines + horizon haut-centre
             crop_h = max(120, int(bh * 0.56))
             crop_y = max(0, int(bh * 0.24))
-            sub = self._bg_raw_surf.subsurface(pygame.Rect(0, crop_y, bw, min(crop_h, bh - crop_y)))
+            sub = src_bg.subsurface(pygame.Rect(0, crop_y, bw, min(crop_h, bh - crop_y)))
             try:
                 out = pygame.transform.smoothscale(sub, (w, h))
             except pygame.error:
@@ -328,9 +344,9 @@ class ClickerUI:
         else:
             # Fond complet assombri pour le menu d'accueil
             try:
-                out = pygame.transform.smoothscale(self._bg_raw_surf, (w, h))
+                out = pygame.transform.smoothscale(src_bg, (w, h))
             except pygame.error:
-                out = pygame.transform.scale(self._bg_raw_surf, (w, h))
+                out = pygame.transform.scale(src_bg, (w, h))
             shade = pygame.Surface((w, h), pygame.SRCALPHA)
             shade.fill((10, 15, 24, 178))
             out = out.copy()
@@ -369,8 +385,8 @@ class ClickerUI:
         self.spell_rect = pygame.Rect(226, 394, 186, 62)
 
         self.troop_age_tabs.clear()
-        for idx in range(4):
-            tab_rect = pygame.Rect(236 + idx * 44, 472, 40, 24)
+        for idx in range(5):
+            tab_rect = pygame.Rect(204 + idx * 41, 472, 37, 24)
             self.troop_age_tabs.append((tab_rect, idx + 1))
 
         self._rebuild_troop_buttons(self._selected_troop_age)
@@ -386,8 +402,8 @@ class ClickerUI:
             for b_idx, branch in enumerate(branches[:3]):
                 row_y = 398 + b_idx * 144
                 units_in_branch = list(branch.get("units", []))
-                for u_idx, unit_id in enumerate(units_in_branch[:4]):
-                    t_rect = pygame.Rect(458 + u_idx * 200, row_y, 188, 108)
+                for u_idx, unit_id in enumerate(units_in_branch[:5]):
+                    t_rect = pygame.Rect(458 + u_idx * 160, row_y, 152, 108)
                     self.troop_tree_buttons.append((t_rect, str(unit_id)))
 
         self.shop_buttons.clear()
@@ -421,15 +437,15 @@ class ClickerUI:
             )
             self.shop_buttons.append((rect, "building", str(cfg["id"])))
 
-        # 3. Tourelles défensives : 3 slots + 4 boutons d'achat
+        # 3. Tourelles défensives : 3 slots + 5 boutons d'achat
         self.turret_slot_buttons.clear()
         for slot_idx in range(3):
             s_rect = pygame.Rect(col_x + slot_idx * 268, 730, 258, 36)
             self.turret_slot_buttons.append((s_rect, slot_idx))
 
         self.turret_buy_buttons.clear()
-        for idx, cfg in enumerate(self._agent.turrets_config[:4]):
-            b_rect = pygame.Rect(col_x + idx * 201, 772, 191, 50)
+        for idx, cfg in enumerate(self._agent.turrets_config[:5]):
+            b_rect = pygame.Rect(col_x + idx * 160, 772, 152, 50)
             self.turret_buy_buttons.append((b_rect, str(cfg["id"])))
 
         # Zone Chat Arène (colonne gauche, sous les troupes)
@@ -478,6 +494,24 @@ class ClickerUI:
         ]
         self.menu_lan_btn_rect = pygame.Rect(
             right_card_x + 28, cards_y + card_h_menu - 72, card_w_menu - 56, 50
+        )
+
+        # Layout dédié Mode Test Sandbox (uniquement actif avec --test-mode)
+        self.menu_test_age_buttons.clear()
+        test_panel_x = WIDTH // 2 - 490
+        test_panel_w = 980
+        age_gap = 14
+        age_btn_w = (test_panel_w - 56 - age_gap * 4) // 5
+        for idx, age_lvl in enumerate(range(1, 6)):
+            a_rect = pygame.Rect(
+                test_panel_x + 28 + idx * (age_btn_w + age_gap),
+                cards_y + 122,
+                age_btn_w,
+                168,
+            )
+            self.menu_test_age_buttons.append((a_rect, age_lvl))
+        self.menu_test_start_btn_rect = pygame.Rect(
+            test_panel_x + 220, cards_y + card_h_menu - 78, test_panel_w - 440, 54
         )
 
         audio_x = WIDTH // 2 - 490
@@ -582,29 +616,43 @@ class ClickerUI:
             return "toggle_mute"
 
         if self._show_menu:
-            for d_rect, diff in self.menu_difficulty_buttons:
-                if d_rect.collidepoint(pos):
-                    self._selected_difficulty = diff
-                    self._music.play_sfx("click")
-                    return f"menu:difficulty:{diff}"
-            if self.menu_solo_btn_rect.collidepoint(pos):
-                self._selected_mode = "solo"
-                self._show_menu = False
-                self._agent.emit_game_paused(False)
-                self._music.play_sfx("buy")
-                return f"menu:start_solo:{self._selected_difficulty}"
-            for r_rect, role in self.menu_lan_role_buttons:
-                if r_rect.collidepoint(pos):
-                    self._lan_role = role
+            if self._test_mode:
+                for a_rect, age_lvl in self.menu_test_age_buttons:
+                    if a_rect.collidepoint(pos):
+                        self._selected_test_age = age_lvl
+                        self._music.play_sfx("click")
+                        return f"menu:test_age:{age_lvl}"
+                if self.menu_test_start_btn_rect.collidepoint(pos):
+                    self._selected_mode = "solo"
+                    self._show_menu = False
+                    self._agent.emit_game_paused(False)
+                    self._agent.emit_action_request("age", f"age_{self._selected_test_age}")
+                    self._music.play_sfx("buy")
+                    return f"menu:start_test:age_{self._selected_test_age}"
+            else:
+                for d_rect, diff in self.menu_difficulty_buttons:
+                    if d_rect.collidepoint(pos):
+                        self._selected_difficulty = diff
+                        self._music.play_sfx("click")
+                        return f"menu:difficulty:{diff}"
+                if self.menu_solo_btn_rect.collidepoint(pos):
+                    self._selected_mode = "solo"
+                    self._show_menu = False
+                    self._agent.emit_game_paused(False)
+                    self._music.play_sfx("buy")
+                    return f"menu:start_solo:{self._selected_difficulty}"
+                for r_rect, role in self.menu_lan_role_buttons:
+                    if r_rect.collidepoint(pos):
+                        self._lan_role = role
+                        self._selected_mode = "lan"
+                        self._music.play_sfx("click")
+                        return f"menu:lan_role:{role}"
+                if self.menu_lan_btn_rect.collidepoint(pos):
                     self._selected_mode = "lan"
-                    self._music.play_sfx("click")
-                    return f"menu:lan_role:{role}"
-            if self.menu_lan_btn_rect.collidepoint(pos):
-                self._selected_mode = "lan"
-                self._show_menu = False
-                self._agent.emit_game_paused(False)
-                self._music.play_sfx("buy")
-                return "menu:start_lan"
+                    self._show_menu = False
+                    self._agent.emit_game_paused(False)
+                    self._music.play_sfx("buy")
+                    return "menu:start_lan"
             if self.menu_music_toggle_rect.collidepoint(pos):
                 self._music.toggle_music()
                 self._music.play_sfx("click")
@@ -723,7 +771,7 @@ class ClickerUI:
             return "tab:shop"
 
         if self.tab_tree_rect.collidepoint(pos):
-            tree_age_req = int(self._agent.troop_upgrades_config.get("age_required", 4))
+            tree_age_req = int(self._agent.troop_upgrades_config.get("age_required", 5))
             if int(state.get("age", 1)) >= tree_age_req:
                 self._right_tab = "tree"
                 self._music.play_sfx("click")
@@ -835,10 +883,11 @@ class ClickerUI:
     @staticmethod
     def _spell_sfx_name(spell_id: str) -> str:
         mapping = {
-            "pluie_fleches": "spell_arrows",
-            "sort_guerison": "spell_heal",
-            "sort_foudre": "spell_lightning",
-            "pluie_meteores": "spell_meteor",
+            "eruption_volcan": "spell_meteor",
+            "potion_magique": "spell_heal",
+            "foudre_gandalf": "spell_lightning",
+            "frappe_thor": "spell_lightning",
+            "etoile_mort": "spell_meteor",
         }
         return mapping.get(spell_id, "spell")
 
@@ -912,20 +961,20 @@ class ClickerUI:
         if took_damage:
             self._music.play_sfx("damage_taken")
 
-        # 2. Attaques différenciées (tourelles, distance, dragon, magie, mêlée)
+        # 2. Attaques différenciées (tourelles, distance, T-Rex, énergie/magie, mêlée)
         for aid in sorted(attack_ids - self._prev_attack_ids):
             atk = attacks_by_id[aid]
             atk_type = str(atk.get("type", "melee"))
             style = str(atk.get("style", ""))
-            if atk_type in ("turret_canon", "turret_mortier"):
+            if atk_type in ("turret_canon", "turret_mortier") or style in ("menhir", "mortar_shell"):
                 self._music.play_sfx("attack_cannon", cooldown_sec=0.35)
-            elif atk_type == "turret_enfer":
+            elif atk_type == "turret_enfer" or style in ("inferno_beam", "electric"):
                 self._music.play_sfx("attack_inferno", cooldown_sec=0.75)
             elif atk_type == "turret_archer" or style == "arrow":
                 self._music.play_sfx("attack_arrow", cooldown_sec=0.22)
-            elif style == "dragon_fire":
+            elif str(atk.get("source_uid", "")).startswith("trex"):
                 self._music.play_sfx("attack_dragon", cooldown_sec=2.5)
-            elif style in ("fireball", "arcane"):
+            elif style in ("fireball", "arcane", "venom", "potion", "repulsor", "laser"):
                 self._music.play_sfx("attack_magic", cooldown_sec=0.30)
             else:
                 self._music.play_sfx("attack", cooldown_sec=0.22)
@@ -934,8 +983,8 @@ class ClickerUI:
         if status == "running":
             for dead_uid in sorted(self._prev_all_units.keys() - all_units_map.keys()):
                 _dead_owner, dead_type = self._prev_all_units[dead_uid]
-                if dead_type in ("chevalier", "chevaucheur_cochon"):
-                    self._music.play_sfx("horse_death", cooldown_sec=0.80)
+                if dead_type in ("trex", "troll", "hulk", "at_st"):
+                    self._music.play_sfx("unit_death", cooldown_sec=0.30)
                 else:
                     self._music.play_sfx("unit_death", cooldown_sec=0.30)
 
@@ -946,10 +995,10 @@ class ClickerUI:
             self._music.play_sfx("enemy_deploy")
             for eid in sorted(new_enemy_ids):
                 utype = enemy_units_by_id.get(eid, "")
-                if utype in ("dragon", "golem", "pekka"):
+                if utype in ("trex", "troll", "hulk", "at_st"):
                     self._music.play_sfx("enemy_deploy_heavy", cooldown_sec=2.5)
-                elif utype in ("chevalier", "chevaucheur_cochon"):
-                    self._music.play_sfx("enemy_deploy_cavalry", cooldown_sec=1.0)
+                elif utype in ("velociraptor", "asterix", "captain_america", "jedi"):
+                    self._music.play_sfx("enemy_deploy_cavalry", cooldown_sec=1.2)
             for skey in sorted(new_enemy_spells):
                 sp_id = enemy_spells_by_key.get(skey, "")
                 if sp_id:
@@ -1396,7 +1445,7 @@ class ClickerUI:
             x_norm = max(0.0, min(1.0, float(unit.get("x", 0.0))))
             ux = int(round(track_left + x_norm * track_w))
             owner = int(unit.get("owner", 1))
-            u_type = str(unit.get("type", "barbare"))
+            u_type = str(unit.get("type", "velociraptor"))
             u_state = str(unit.get("state", "moving"))
             cfg = self._agent.get_unit_config(u_type) or {}
             is_air = bool(unit.get("is_air", cfg.get("is_air", False)))
@@ -1421,8 +1470,8 @@ class ClickerUI:
                 spr = pygame.transform.smoothscale(spr, (38, max(8, int(round(spr.get_height() * scale_f)))))
             self.screen.blit(spr, spr.get_rect(center=(cx, cy)))
             return
-        if unit_id in ("geant", "pekka", "golem", "chevalier", "barbare"):
-            size = 16 if unit_id in ("geant", "pekka", "golem") else 13
+        if unit_id in ("trex", "obelix", "troll", "hulk", "at_st", "velociraptor", "asterix", "aragorn", "captain_america", "jedi"):
+            size = 16 if unit_id in ("trex", "obelix", "troll", "hulk", "at_st") else 13
             r = pygame.Rect(cx - size // 2, cy - size // 2, size, size)
             pygame.draw.rect(self.screen, swatch, r, border_radius=3)
             pygame.draw.rect(self.screen, TEXT, r, width=1, border_radius=3)
@@ -1564,10 +1613,11 @@ class ClickerUI:
         sp_id = str(spell_cfg.get("id", "")) if spell_cfg else ""
         pid = self._agent.player_id
         sp_fx_key = {
-            "pluie_fleches": f"fx_arrow_p{pid}",
-            "sort_guerison": "fx_heal_aura",
-            "sort_foudre": "fx_lightning_bolt",
-            "pluie_meteores": "fx_meteor",
+            "eruption_volcan": "fx_meteor",
+            "potion_magique": "fx_heal_aura",
+            "foudre_gandalf": "fx_lightning_bolt",
+            "frappe_thor": "fx_lightning_bolt",
+            "etoile_mort": "fx_inferno_beam",
         }.get(sp_id)
         if sp_fx_key:
             fx_spr = self._get_scaled_sprite(sp_fx_key, 20)
@@ -1763,8 +1813,15 @@ class ClickerUI:
         v_rect = self.village_rect
         self._draw_ornate_panel(self.screen, v_rect, (18, 28, 42), (14, 22, 32), BORDER_BRIGHT, radius=11)
 
+        age_lvl = max(1, min(5, int(state.get("age", 1))))
+        world = self._agent.get_world_state()
+        bases_w = world.get("bases", {}) if isinstance(world, dict) else {}
+        p1_w_age = int((bases_w.get("p1") or {}).get("age", 1)) if isinstance(bases_w, dict) else 1
+        p2_w_age = int((bases_w.get("p2") or {}).get("age", 1)) if isinstance(bases_w, dict) else 1
+        bg_age = max(age_lvl, p1_w_age, p2_w_age)
+
         inner_r = pygame.Rect(v_rect.x + 2, v_rect.y + 2, v_rect.w - 4, v_rect.h - 4)
-        bg_crop = self._get_bg_crop(inner_r.w, inner_r.h, "village")
+        bg_crop = self._get_bg_crop(inner_r.w, inner_r.h, "village", age_lvl=bg_age)
         if bg_crop is not None:
             self.screen.blit(bg_crop, inner_r.topleft)
         else:
@@ -1780,7 +1837,6 @@ class ClickerUI:
         pygame.draw.line(self.screen, BORDER, (inner_r.x, inner_r.y + 24), (inner_r.right, inner_r.y + 24), 1)
 
         # Titre & niveau village
-        age_lvl = max(1, min(4, int(state.get("age", 1))))
         age_name = self._agent.get_age_name(age_lvl)
         buildings_map = state.get("buildings", {}) if isinstance(state.get("buildings"), dict) else {}
         total_bld = sum(int(v) for v in buildings_map.values())
@@ -1858,7 +1914,10 @@ class ClickerUI:
 
             if lvl <= 0:
                 # Aperçu constructible discret sur la colline
-                ghost = self._get_scaled_sprite(f"farm_{b_id}_p{pid}", 54)
+                ghost = (
+                    self._get_scaled_sprite(f"farm_{b_id}_age_{age_lvl}_p{pid}", 54)
+                    or self._get_scaled_sprite(f"farm_{b_id}_p{pid}", 54)
+                )
                 if ghost is not None:
                     g_copy = ghost.copy()
                     g_copy.set_alpha(128)
@@ -1875,7 +1934,7 @@ class ClickerUI:
 
             # Tier visuel (1 = niv 1-2, 2 = niv 3-5, 3 = niv 6+)
             tier = 3 if lvl >= 6 else (2 if lvl >= 3 else 1)
-            self._draw_farm_building_sprite(b_id, cx, ground_y, tier)
+            self._draw_farm_building_sprite(b_id, cx, ground_y, tier, age_lvl)
 
             # Badge de niveau + étoiles de palier
             stars = "★" * tier
@@ -1889,10 +1948,13 @@ class ClickerUI:
 
         pygame.draw.rect(self.screen, BORDER_BRIGHT, v_rect, width=1, border_radius=11)
 
-    def _draw_farm_building_sprite(self, building_id: str, cx: int, ground_y: int, tier: int) -> None:
+    def _draw_farm_building_sprite(self, building_id: str, cx: int, ground_y: int, tier: int, age_lvl: int = 1) -> None:
         pid = self._agent.player_id
         target_h = 58 + (tier - 1) * 7
-        spr = self._get_scaled_sprite(f"farm_{building_id}_p{pid}", target_h)
+        spr = (
+            self._get_scaled_sprite(f"farm_{building_id}_age_{age_lvl}_p{pid}", target_h)
+            or self._get_scaled_sprite(f"farm_{building_id}_p{pid}", target_h)
+        )
 
         # Halo doux proportionnel au niveau d'amélioration
         if tier >= 2:
@@ -1944,7 +2006,7 @@ class ClickerUI:
             row_y = 398 + b_idx * 144
             b_name = str(branch.get("name", f"Branche {b_idx + 1}"))
             b_col = _hex_to_rgb(str(branch.get("color", "#FFB300")), GOLD)
-            b_units = [str(u) for u in branch.get("units", [])[:4]]
+            b_units = [str(u) for u in branch.get("units", [])[:5]]
 
             b_title = self._font_body_bold.render(b_name, True, b_col)
             self.screen.blit(b_title, (460, row_y - 24))
@@ -1991,7 +2053,7 @@ class ClickerUI:
                 self._draw_unit_badge_icon(rect.x + 26, rect.y + 26, unit_id, swatch, cfg)
 
                 u_name = self._font_body_bold.render(
-                    str(cfg.get("name", unit_id))[:14], True, TEXT
+                    str(cfg.get("name", unit_id))[:10], True, TEXT
                 )
                 lvl_col = GOLD if is_max else (GREEN_OK if cur_lvl > 1 else MUTED)
                 lvl_s = self._font_small.render(f"Niv. {cur_lvl}/{max_lvl}", True, lvl_col)
@@ -2002,7 +2064,7 @@ class ClickerUI:
                     cost_s = self._font_small.render("NIVEAU MAX", True, GOLD)
                 else:
                     cost_s = self._font_small.render(
-                        f"Amél. : {_fmt_number(cost)} Or",
+                        f"Amél: {_fmt_number(cost)} Or",
                         True,
                         GREEN_OK if affordable else RED_ERR,
                     )
@@ -2022,18 +2084,18 @@ class ClickerUI:
         gold = float(state.get("gold", 0))
         current_age = int(state.get("age", 1))
         mouse_pos = pygame.mouse.get_pos()
-        tree_age_req = int(self._agent.troop_upgrades_config.get("age_required", 4))
+        tree_age_req = int(self._agent.troop_upgrades_config.get("age_required", 5))
         tree_unlocked = current_age >= tree_age_req
         if not tree_unlocked and self._right_tab == "tree":
             self._right_tab = "shop"
 
-        # Onglets Boutique / Arbre Troupes (Âge 4)
+        # Onglets Boutique / Arbre Troupes (Âge 5)
         for t_rect, t_id, t_lbl, enabled in (
             (self.tab_shop_rect, "shop", "Boutique", True),
             (
                 self.tab_tree_rect,
                 "tree",
-                "Arbre Troupes (Âge 4)" if tree_unlocked else "Arbre Troupes (Âge 4 requis)",
+                f"Arbre Troupes (Âge {tree_age_req})" if tree_unlocked else f"Arbre Troupes (Âge {tree_age_req} requis)",
                 tree_unlocked,
             ),
         ):
@@ -2231,7 +2293,7 @@ class ClickerUI:
                 self.screen.blit(t_spr, t_spr.get_rect(center=(b_rect.right - 26, b_rect.centery)))
 
             t_name = self._font_body_bold.render(
-                str(cfg.get("name", turret_id)), True, TEXT if unlocked else (222, 210, 196)
+                str(cfg.get("name", turret_id))[:12], True, TEXT if unlocked else (222, 210, 196)
             )
             self.screen.blit(t_name, (b_rect.x + 10, b_rect.y + 6))
 
@@ -2307,6 +2369,11 @@ class ClickerUI:
         self.screen.blit(hint, hint.get_rect(center=(text_cx, hero.y + 108)))
 
         mouse_pos = pygame.mouse.get_pos()
+
+        if self._test_mode:
+            self._draw_menu_test_panel(mouse_pos)
+            self._draw_menu_audio_panel(mouse_pos)
+            return
 
         # Carte 1 : 1 Joueur (vs IA)
         card_w = 486
@@ -2551,6 +2618,83 @@ class ClickerUI:
         )
 
         # Panneau Paramètres Audio complets (Musique & Effets Sonores indépendants + Sliders)
+        self._draw_menu_audio_panel(mouse_pos)
+
+    def _draw_menu_test_panel(self, mouse_pos: tuple[int, int]) -> None:
+        """Panneau dédié au Mode Test Sandbox (sélection d'Âge + argent illimité + bot miroir)."""
+        panel_x = WIDTH // 2 - 490
+        panel_y = 166
+        panel_w = 980
+        panel_h = 408
+        panel_rect = pygame.Rect(panel_x, panel_y, panel_w, panel_h)
+        self._draw_ornate_panel(
+            self.screen, panel_rect, PANEL_ALT, PANEL_BOT, GOLD, radius=14, border_width=2, rivets=True
+        )
+        self.screen.blit(
+            self._font_title.render("MODE TEST SANDBOX — SÉLECTION D'ÂGE", True, GOLD),
+            (panel_x + 28, panel_y + 22),
+        )
+        self.screen.blit(
+            self._font_body.render(
+                "Or & XP illimités · Sort chargé en permanence · Bot Miroir (J2 reproduit toutes les actions de J1)",
+                True,
+                TEXT,
+            ),
+            (panel_x + 28, panel_y + 58),
+        )
+        ai_connected = self._agent.ai_connected
+        ai_col = GREEN_OK if ai_connected else AMBER_WAIT
+        ai_txt = (
+            "Bot Miroir (EnemyAIAgent --mirror) connecté sur le bus"
+            if ai_connected
+            else "En attente du Bot Miroir (EnemyAIAgent --mirror)..."
+        )
+        pygame.draw.circle(self.screen, ai_col, (panel_x + 36, panel_y + 96), 5)
+        self.screen.blit(self._font_small.render(ai_txt, True, ai_col), (panel_x + 48, panel_y + 88))
+
+        ages_by_level = {
+            int(a["level"]): a for a in self._agent.ages_config
+        }
+        for a_rect, age_lvl in self.menu_test_age_buttons:
+            is_sel = self._selected_test_age == age_lvl
+            hov = a_rect.collidepoint(mouse_pos)
+            self._draw_ornate_panel(
+                self.screen,
+                a_rect,
+                (58, 92, 142) if is_sel else (CARD_HOVER if hov else CARD),
+                (34, 58, 96) if is_sel else (CARD_HOVER_BOT if hov else CARD_BOT),
+                GOLD if is_sel else BORDER_BRIGHT,
+                radius=10,
+                border_width=2 if is_sel else 1,
+                glow_col=P1_BLUE if is_sel else None,
+            )
+            age_cfg = ages_by_level.get(age_lvl, {})
+            age_name = str(age_cfg.get("name", f"Âge {age_lvl}"))
+            hdv_sp = self._get_scaled_sprite(f"hdv_age_{age_lvl}_p{self._agent.player_id}", 82)
+            if hdv_sp is not None:
+                self.screen.blit(hdv_sp, hdv_sp.get_rect(center=(a_rect.centerx, a_rect.y + 62)))
+            lbl_lvl = self._font_body_bold.render(f"ÂGE {age_lvl}", True, GOLD if is_sel else TEXT)
+            self.screen.blit(lbl_lvl, lbl_lvl.get_rect(center=(a_rect.centerx, a_rect.y + 122)))
+            lbl_name = self._font_small.render(age_name[:20], True, TEXT if is_sel else MUTED)
+            self.screen.blit(lbl_name, lbl_name.get_rect(center=(a_rect.centerx, a_rect.y + 146)))
+
+        sel_name = str(ages_by_level.get(self._selected_test_age, {}).get("name", f"Âge {self._selected_test_age}"))
+        hov_start = self.menu_test_start_btn_rect.collidepoint(mouse_pos)
+        self._draw_metallic_button(
+            self.screen,
+            self.menu_test_start_btn_rect,
+            (86, 208, 146),
+            (46, 152, 98),
+            GREEN_GLOW,
+            f"Lancer en Âge {self._selected_test_age} — {sel_name}",
+            self._font_heading,
+            (12, 18, 26),
+            hovered=hov_start,
+            radius=10,
+            border_width=2,
+        )
+
+    def _draw_menu_audio_panel(self, mouse_pos: tuple[int, int]) -> None:
         ap = self.menu_audio_panel_rect
         self._draw_ornate_panel(
             self.screen, ap, PANEL, PANEL_BOT, BORDER_BRIGHT, radius=14, border_width=2, rivets=True

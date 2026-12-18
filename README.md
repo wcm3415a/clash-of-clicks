@@ -36,6 +36,15 @@ Option de difficulté IA (`easy`, `medium`, `hard`, défaut `medium`) :
 ./scripts/launch_1v1.sh --device en0 --port 5670
 ```
 
+### Mode Test Sandbox (Sélection d'Âge + Or/XP illimités + Bot Miroir)
+Ce mode est **exclusivement accessible** via le script `launch_test.sh` (menu de sélection directe de l'Âge 1 à 5, argent/XP illimités, sort chargé en permanence et bot J2 miroir qui reproduit toutes les actions de J1).
+
+Lancement complet **avec Ingescape Whiteboard en une seule commande** :
+```bash
+./scripts/launch_test.sh --with-whiteboard --device en0 --port 5670
+```
+*(Sans `--with-whiteboard` si Whiteboard est déjà ouvert manuellement.)*
+
 ### Mode 2 Joueurs en Réseau LAN (2 PC distincts)
 Sur le **PC 1 (Hébergeur / Host)** — lance `Whiteboard` puis uniquement les 4 agents P1 + moteur + affichage central (sans IA ni P2 local) :
 ```bash

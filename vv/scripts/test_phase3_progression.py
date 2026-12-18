@@ -570,7 +570,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
             self.assertIn(link["destinationIO"]["name"], {i["name"] for i in dst_cls["inputs"]})
 
     def test_req07_four_ages_progression_and_unlocks(self) -> None:
-        """REQ-07: Passage 4 âges (seuils Or/XP, PV max HDV, soin heal_on_upgrade, slots)."""
+        """REQ-07: Passage 5 âges (seuils Or/XP, PV max HDV, soin heal_on_upgrade, 3 slots/âge)."""
         sys_agents = _wire_solo_vs_ai(MOCK_BUS)
         econ_p1: ClickEconomy = sys_agents["econ_p1"]
         ctrl_p1: InputController = sys_agents["ctrl_p1"]
@@ -578,87 +578,99 @@ class TestPhase3ProgressionVV(unittest.TestCase):
 
         # En Âge 1, unités Âge 2 verrouillées et passage Âge 2 rejeté sans Or/XP
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-        ctrl_p1.emit_action_request("troop", "geant")
+        ctrl_p1.emit_action_request("troop", "asterix")
         self.assertIn("âge 2", ctrl_p1.get_resources_state()["last_error"].lower())
 
         ctrl_p1.emit_upgrade_age()
         self.assertEqual(ctrl_p1.get_resources_state()["age"], 1)
+        self.assertEqual(len(ctrl_p1.get_resources_state()["turrets"]), 3)
 
         # Réduire légèrement l'HDV P1 pour vérifier le soin lors du passage d'âge
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "velociraptor"}))
         engine._bases[1].hp = 400.0  # simulation de dégâts subis
 
-        # Créditer largement Or & XP et passer de l'Âge 1 -> 2 -> 3 -> 4
+        # Créditer largement Or & XP et passer de l'Âge 1 -> 2 -> 3 -> 4 -> 5
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
-        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 20000, "xp_bonus": 3000}))
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 35000, "xp_bonus": 6000}))
 
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-        for expected_age in (2, 3, 4):
+        for expected_age in (2, 3, 4, 5):
             age_cfg = next(a for a in self.cfg["ages"] if a["level"] == expected_age)
             ctrl_p1.emit_upgrade_age()
             st = ctrl_p1.get_resources_state()
             ws = engine.get_world_state_dict()
             self.assertEqual(st["age"], expected_age)
-            self.assertEqual(len(st["turrets"]), int(age_cfg["turret_slots"]))
+            self.assertEqual(int(age_cfg["turret_slots"]), 3)
+            self.assertEqual(len(st["turrets"]), 3)
             self.assertEqual(ws["bases"]["p1"]["age"], expected_age)
             self.assertEqual(ws["bases"]["p1"]["max_hp"], int(age_cfg["hdv_max_hp"]))
             if expected_age == 2:
                 self.assertEqual(ws["bases"]["p1"]["hp"], 400 + int(age_cfg["heal_on_upgrade"]))
 
-        # En Âge 4, P.E.K.K.A débloqué et recrutable
-        ctrl_p1.emit_action_request("troop", "pekka")
+        # En Âge 5, Marcheur AT-ST débloqué et recrutable
+        ctrl_p1.emit_action_request("troop", "at_st")
         ws = engine.get_world_state_dict()
-        self.assertTrue(any(u["type"] == "pekka" for u in ws["units"]))
+        self.assertTrue(any(u["type"] == "at_st" for u in ws["units"]))
 
     def test_req07_turrets_buy_sell_air_aoe_and_inferno_ramp(self) -> None:
-        """REQ-07: Tourelles (achat, revente 50%, targets_air, AoE mortier, ramp-up tour_enfer)."""
+        """REQ-07: Tourelles (achat, 3 slots dès Âge 1, revente 50%, targets_air, AoE trébuchet, ramp-up turbolaser)."""
         sys_agents = _wire_solo_vs_ai(MOCK_BUS)
         econ_p1: ClickEconomy = sys_agents["econ_p1"]
         ctrl_p1: InputController = sys_agents["ctrl_p1"]
         engine: GameEngine = sys_agents["engine"]
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
-        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 20000, "xp_bonus": 3000}))
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 40000, "xp_bonus": 6000}))
 
-        # 1. Achat Tour d'Archers (150 Or) puis revente (remboursement 50% = 75 Or)
+        # 1. Achat Tour Électrique JP (150 Or) puis revente (remboursement 50% = 75 Or)
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
         gold_before = ctrl_p1.get_resources_state()["gold"]
-        ctrl_p1.emit_buy_turret("tour_archers", slot=0)
+        ctrl_p1.emit_buy_turret("tour_jurassic", slot=0)
         self.assertEqual(ctrl_p1.get_resources_state()["gold"], gold_before - 150)
-        self.assertEqual(engine.get_world_state_dict()["bases"]["p1"]["turrets"], ["tour_archers"])
+        self.assertEqual(engine.get_world_state_dict()["bases"]["p1"]["turrets"], ["tour_jurassic"])
 
         ctrl_p1.emit_sell_turret(0)
         self.assertEqual(ctrl_p1.get_resources_state()["gold"], gold_before - 75)
         self.assertEqual(engine.get_world_state_dict()["bases"]["p1"]["turrets"], [])
 
-        # 2. Monter Âge 4 pour 3 slots et tester Canon (sol only) vs Dragon (is_air)
-        for _ in range(3):
+        # Monter 3 tourelles simultanément dès l'Âge 1 (3 slots dédiés)
+        for s_i in range(3):
+            ctrl_p1.emit_buy_turret("tour_jurassic", slot=s_i)
+        self.assertEqual(
+            engine.get_world_state_dict()["bases"]["p1"]["turret_slots"],
+            ["tour_jurassic", "tour_jurassic", "tour_jurassic"],
+        )
+        for s_i in range(3):
+            ctrl_p1.emit_sell_turret(s_i)
+
+        # 2. Monter Âge 5 et tester Catapulte (sol only) vs Iron Man (is_air)
+        for _ in range(4):
             ctrl_p1.emit_upgrade_age()
-        ctrl_p1.emit_buy_turret("canon", slot=0)
+        ctrl_p1.emit_buy_turret("catapulte_gauloise", slot=0)
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "dragon"}))
-        # Placer le dragon à portée du canon P1 (x=150)
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "iron_man"}))
+        # Placer Iron Man à portée de la catapulte P1 (x=150)
         engine._units[0].x = 150.0
         hp_before = engine._units[0].hp
         engine.step(0.05)
-        # Canon (targets_air=False) ne doit PAS toucher le dragon
+        # Catapulte (targets_air=False) ne doit PAS toucher Iron Man (is_air=True)
         self.assertEqual(engine._units[0].hp, hp_before)
 
-        # Ajouter Tour de l'Enfer (targets_air=True, ramp_up_multiplier=1.15) en slot 1
+        # Ajouter Turbolaser Impérial (targets_air=True, damage=110, ramp_up_multiplier=1.15) en slot 1
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-        ctrl_p1.emit_buy_turret("tour_enfer", slot=1)
+        ctrl_p1.emit_buy_turret("turbolaser_sw", slot=1)
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        engine.step(0.5)  # 1er tir : 55 dégâts
+        engine.step(0.5)  # 1er tir : 110 dégâts
         dmg1 = hp_before - engine._units[0].hp
-        self.assertAlmostEqual(dmg1, 55.0, places=2)
+        self.assertAlmostEqual(dmg1, 110.0, places=2)
         hp_after_1 = engine._units[0].hp
-        engine.step(0.5)  # 2e tir : 55 * 1.15 = 63.25 dégâts
+        engine.step(0.5)  # 2e tir : 110 * 1.15 = 126.5 dégâts
         dmg2 = hp_after_1 - engine._units[0].hp
-        self.assertAlmostEqual(dmg2, 55.0 * 1.15, places=2)
+        self.assertAlmostEqual(dmg2, 110.0 * 1.15, places=2)
 
-        # 3. Mortier AoE (aoe_radius=85) sur deux unités sol groupées
+        # 3. Trébuchet du Gondor AoE (aoe_radius=85, damage=130) sur deux unités sol groupées
         engine.on_reset_game()
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         econ_p1.on_reset_game()
@@ -666,36 +678,36 @@ class TestPhase3ProgressionVV(unittest.TestCase):
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
         for _ in range(2):
             ctrl_p1.emit_upgrade_age()  # Âge 3
-        ctrl_p1.emit_buy_turret("mortier", slot=0)
+        ctrl_p1.emit_buy_turret("trebuchet_lotr", slot=0)
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "velociraptor"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "velociraptor"}))
         engine._units[0].x = 200.0
         engine._units[1].x = 240.0  # dans aoe_radius=85
         engine.step(0.05)
-        # 1er obus (120 dégâts AoE) sur 2 barbares (180 PV) -> 60 PV restants chacun
+        # 1er tir (130 dégâts AoE) sur 2 vélociraptors (140 PV) -> 10 PV restants chacun
         self.assertEqual(len(engine.get_world_state_dict()["units"]), 2)
         for u in engine._units:
-            self.assertAlmostEqual(u.hp, 60.0, places=2)
-        # 2e obus après rechargement mortier -> les 2 barbares éliminés
+            self.assertAlmostEqual(u.hp, 10.0, places=2)
+        # 2e tir après rechargement Trébuchet -> les 2 vélociraptors éliminés
         engine.step(2.3)
         self.assertEqual(engine.get_world_state_dict()["units"], [])
 
     def test_req06_all_12_units_special_behaviors(self) -> None:
-        """REQ-06/07: 12 unités offensives spawnables + chevalier, archimage (AoE/distance), is_air."""
+        """REQ-06/07: 15 unités offensives spawnables + mêlée résistante, AoE/distance, is_air."""
         sys_agents = _wire_solo_vs_ai(MOCK_BUS)
         engine: GameEngine = sys_agents["engine"]
 
-        # 1. Vérifier que les 12 unités de config.json sont acceptées par GameEngine
-        self.assertEqual(len(self.cfg["units"]), 12)
+        # 1. Vérifier que les 15 unités de config.json sont acceptées par GameEngine
+        self.assertEqual(len(self.cfg["units"]), 15)
         MOCK_BUS.set_active_agent("GameEngineAgent")
         for u_cfg in self.cfg["units"]:
             ok = engine.on_validated_action(
                 1, json.dumps({"player_id": 1, "category": "troop", "item_id": u_cfg["id"]})
             )
             self.assertTrue(ok, f"Spawn échoué pour {u_cfg['id']}")
-        self.assertEqual(len(engine.get_world_state_dict()["units"]), 12)
+        self.assertEqual(len(engine.get_world_state_dict()["units"]), 15)
 
         # Vérifier que chaque unité attaque efficacement l'HDV ennemi
         for u_cfg in self.cfg["units"]:
@@ -713,10 +725,10 @@ class TestPhase3ProgressionVV(unittest.TestCase):
                 f"L'unité {u_cfg['id']} n'a pas infligé de dégâts à l'HDV ennemi",
             )
 
-        # 2. Chevalier (corps-à-corps résistant Âge 2) bat un Barbare et survit
+        # 2. Astérix (mêlée Âge 2) bat un Vélociraptor et survit
         engine.on_reset_game()
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "chevalier"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "asterix"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "velociraptor"}))
         for _ in range(600):
             engine.step(0.05)
             units = engine.get_world_state_dict()["units"]
@@ -724,39 +736,38 @@ class TestPhase3ProgressionVV(unittest.TestCase):
                 break
         remaining = engine.get_world_state_dict()["units"]
         self.assertEqual(len(remaining), 1)
-        self.assertEqual(remaining[0]["type"], "chevalier")
+        self.assertEqual(remaining[0]["type"], "asterix")
         self.assertEqual(remaining[0]["owner"], 1)
 
-        # 3. Archimage (distance AoE Âge 3) touche plusieurs ennemis dont aérien (Dragon)
+        # 3. Iron Man (distance AoE Âge 4) touche plusieurs ennemis dont aérien (Mandalorien)
         engine.on_reset_game()
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "archimage"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "archer"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "dragon"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "iron_man"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "dilophosaure"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "mandalorien"}))
         engine._units[0].x = 400.0
         engine._units[1].x = 530.0
-        engine._units[2].x = 550.0  # dans aoe_radius=65 de 530 et portée 175
-        dragon_hp_before = engine._units[2].hp
+        engine._units[2].x = 550.0  # dans aoe_radius=55 de 530 et portée 175
+        mando_hp_before = engine._units[2].hp
         engine.step(0.05)
-        # 1er tir (74 AoE) : Archer (105 PV -> 31 PV), Dragon blessé de 74 PV
-        self.assertAlmostEqual(engine._units[1].hp, 31.0, places=2)
-        self.assertAlmostEqual(engine._units[2].hp, dragon_hp_before - 74.0, places=2)
-        engine.step(1.1)
-        # 2e tir : Archer éliminé, il reste Archimage + Dragon
+        # 1er tir (155 AoE) : Dilophosaure (105 PV) tué instantanément, Mandalorien blessé de 155 PV
         self.assertEqual(len(engine.get_world_state_dict()["units"]), 2)
-        self.assertAlmostEqual(engine._units[1].hp, dragon_hp_before - 148.0, places=2)
+        self.assertAlmostEqual(engine._units[1].hp, mando_hp_before - 155.0, places=2)
+        engine.step(1.1)
+        # 2e tir : Mandalorien blessé encore de 155 PV
+        self.assertAlmostEqual(engine._units[1].hp, mando_hp_before - 310.0, places=2)
 
-        # 4. Unité sol mêlée ne touche pas une unité is_air (Dragon)
+        # 4. Unité sol mêlée ne touche pas une unité is_air (Iron Man)
         engine.on_reset_game()
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "barbare"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "dragon"}))
-        barb, drag = engine._units[0], engine._units[1]
-        barb.x = 500.0
-        drag.x = 500.0
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "velociraptor"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "iron_man"}))
+        rap, iman = engine._units[0], engine._units[1]
+        rap.x = 500.0
+        iman.x = 500.0
         engine.step(0.05)
-        self.assertEqual(drag.hp, drag.max_hp)
+        self.assertEqual(iman.hp, iman.max_hp)
 
     def test_req07_four_spells_cooldown_and_effects(self) -> None:
-        """REQ-07: Recharge cooldown_sec et exécution des 4 sorts ultimes."""
+        """REQ-07: Recharge cooldown_sec et exécution des 5 sorts ultimes."""
         sys_agents = _wire_solo_vs_ai(MOCK_BUS)
         econ_p1: ClickEconomy = sys_agents["econ_p1"]
         ctrl_p1: InputController = sys_agents["ctrl_p1"]
@@ -764,44 +775,44 @@ class TestPhase3ProgressionVV(unittest.TestCase):
 
         # Rejet si pas encore chargé
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-        ctrl_p1.emit_cast_spell("pluie_fleches")
+        ctrl_p1.emit_cast_spell("eruption_volcan")
         self.assertIn("chargé", ctrl_p1.get_resources_state()["last_error"].lower())
 
-        # Simuler 30 ticks de 1s (cooldown pluie_fleches = 30s)
+        # Simuler 30 ticks de 1s (cooldown eruption_volcan = 30s)
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         for _ in range(30):
             MOCK_BUS.fire_timer(econ_p1)
         self.assertGreaterEqual(ctrl_p1.get_resources_state()["spell_charge"], 1.0)
 
-        # Lancer pluie_fleches sur un gobelin ennemi (115 PV, sort=75 dégâts sur 2s)
+        # Lancer eruption_volcan sur un velociraptor ennemi (140 PV, sort=80 dégâts sur 2.2s)
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "gobelin"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "velociraptor"}))
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-        ctrl_p1.emit_cast_spell("pluie_fleches")
+        ctrl_p1.emit_cast_spell("eruption_volcan")
         self.assertEqual(ctrl_p1.get_resources_state()["spell_charge"], 0.0)
         active = engine.get_world_state_dict()["active_spells"]
         self.assertEqual(len(active), 1)
         self.assertIn("progress", active[0])
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        for _ in range(45):  # 2.25s -> sort appliqué et expiré
+        for _ in range(48):  # 2.4s -> sort appliqué et expiré
             engine.step(0.05)
         self.assertEqual(engine.get_world_state_dict()["active_spells"], [])
-        self.assertAlmostEqual(engine._units[0].hp, 40.0, places=1)
+        self.assertAlmostEqual(engine._units[0].hp, 60.0, places=1)
 
-        # Tester sort_foudre (600 dégâts sur 3 ennemis les plus forts) & sort_guerison
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "geant"}))
+        # Tester foudre_gandalf (650 dégâts sur 3 ennemis les plus forts) & potion_magique
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "trex"}))
         engine._units[1].hp = 100.0
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "sort_foudre"}))
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "sort_guerison"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "foudre_gandalf"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "potion_magique"}))
         engine.step(0.5)
-        # Gobelin (40 PV) tué par foudre, géant soigné par sort_guerison
+        # Vélociraptor (60 PV) tué par foudre_gandalf, T-Rex soigné par potion_magique
         self.assertFalse(any(u["owner"] == 2 for u in engine.get_world_state_dict()["units"]))
         self.assertGreater(engine._units[0].hp, 100.0)
 
-        # Tester pluie_meteores (J2 vers J1 : dégâts unités + siège HDV P1)
+        # Tester etoile_mort (J2 vers J1 : dégâts unités + siège HDV P1)
         p1_hp_before = engine._bases[1].hp
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "spell", "item_id": "pluie_meteores"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "spell", "item_id": "etoile_mort"}))
         for _ in range(65):
             engine.step(0.05)
         self.assertLess(engine._bases[1].hp, p1_hp_before)
@@ -816,12 +827,12 @@ class TestPhase3ProgressionVV(unittest.TestCase):
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
-        for _ in range(30):
+        for _ in range(34):
             MOCK_BUS.fire_timer(econ_p1)
 
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
         ctrl_p1.emit_upgrade_age()
-        ctrl_p1.emit_buy_turret("canon", slot=0)
+        ctrl_p1.emit_buy_turret("catapulte_gauloise", slot=0)
         ctrl_p1.emit_cast_spell()
 
         MOCK_BUS.set_active_agent("CentralDisplayAgent")
@@ -832,7 +843,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
         self.assertEqual(len(display.spell_element_ids), 1)
         chat_msgs = wb.native_inputs.get("chatMessage", [])
         self.assertTrue(any("Âge 2" in m for m in chat_msgs))
-        self.assertTrue(any("Canon" in m for m in chat_msgs))
+        self.assertTrue(any("Catapulte" in m for m in chat_msgs))
 
         # Dirty checking : tick suivant identique -> 0 appel RPC
         before = display.rpc_updates_sent
@@ -856,7 +867,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
-        for _ in range(30):
+        for _ in range(34):
             MOCK_BUS.fire_timer(econ_p1)
 
         ui = ClickerUI(ctrl_p1)
@@ -869,13 +880,13 @@ class TestPhase3ProgressionVV(unittest.TestCase):
             # La bascule automatique sur Âge 2 affiche les 3 unités d'Âge 2
             self.assertEqual(
                 [item_id for _r, _c, item_id in ui.troop_buttons],
-                ["geant", "chevalier", "sorcier"],
+                ["asterix", "panoramix", "obelix"],
             )
 
             # 2. Achat puis revente tourelle via Pygame UI
-            canon_btn = next(r for r, tid in ui.turret_buy_buttons if tid == "canon")
-            self.assertEqual(ui.handle_click(canon_btn.center), "turret:canon")
-            self.assertEqual(engine.get_world_state_dict()["bases"]["p1"]["turrets"], ["canon"])
+            cat_btn = next(r for r, tid in ui.turret_buy_buttons if tid == "catapulte_gauloise")
+            self.assertEqual(ui.handle_click(cat_btn.center), "turret:catapulte_gauloise")
+            self.assertEqual(engine.get_world_state_dict()["bases"]["p1"]["turrets"], ["catapulte_gauloise"])
 
             slot0_btn = ui.turret_slot_buttons[0][0]
             self.assertEqual(ui.handle_click(slot0_btn.center), "turret:sell:0")
@@ -883,7 +894,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
 
             # 3. Déclenchement sort ultime via spell_rect + rendu complet
             res_spell = ui.handle_click(ui.spell_rect.center)
-            self.assertEqual(res_spell, "spell:sort_guerison")
+            self.assertEqual(res_spell, "spell:potion_magique")
             ui.update(0.016)
             ui.render()
         finally:

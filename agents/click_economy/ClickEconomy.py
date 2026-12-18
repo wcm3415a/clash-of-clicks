@@ -44,9 +44,11 @@ class ClickEconomy(metaclass=Singleton):
         self,
         player_id: int = 1,
         config_path: Path | str | None = None,
+        test_mode: bool = False,
     ) -> None:
         self._lock = threading.RLock()
         self._player_id: int = int(player_id)
+        self._test_mode: bool = bool(test_mode)
         self._config_path: Path = (
             Path(config_path) if config_path is not None else _default_config_path()
         )
@@ -66,7 +68,7 @@ class ClickEconomy(metaclass=Singleton):
         self._max_units_per_player: int = int(sim.get("max_units_per_player", 25))
 
         tu_cfg = self._config.get("troop_upgrades", {})
-        self._troop_upgrade_age_req: int = int(tu_cfg.get("age_required", 4))
+        self._troop_upgrade_age_req: int = int(tu_cfg.get("age_required", 5))
         self._troop_upgrade_max_level: int = int(tu_cfg.get("max_level", 5))
         self._troop_upgrade_cost_mult: float = float(tu_cfg.get("base_cost_multiplier", 6.0))
         self._troop_upgrade_min_cost: int = int(tu_cfg.get("min_base_cost", 400))
@@ -101,10 +103,10 @@ class ClickEconomy(metaclass=Singleton):
             return json.load(handle)
 
     def _init_state(self) -> None:
-        self._gold: float = self._starting_gold
+        self._gold: float = 999_999_999.0 if self._test_mode else self._starting_gold
         self._gold_per_sec: float = 0.0
         self._gold_per_click: int = self._base_gold_per_click
-        self._xp: int = 0
+        self._xp: int = 999_999 if self._test_mode else 0
         self._age: int = 1
         self._buildings: dict[str, int] = {
             item_id: 0 for item_id in self._buildings_cfg
@@ -114,7 +116,7 @@ class ClickEconomy(metaclass=Singleton):
         }
         age1_slots = int(self._ages_by_level.get(1, {}).get("turret_slots", 1))
         self._turrets: list[str | None] = [None] * age1_slots
-        self._spell_charge: float = 0.0
+        self._spell_charge: float = 1.0 if self._test_mode else 0.0
         self._total_clicks: int = 0
         self._troops_deployed: int = 0
         self._active_unit_count: int = 0
@@ -132,6 +134,20 @@ class ClickEconomy(metaclass=Singleton):
     @property
     def player_id(self) -> int:
         return self._player_id
+
+    @property
+    def test_mode(self) -> bool:
+        return self._test_mode
+
+    def _refill_test_resources(self) -> None:
+        """Maintient l'or, l'XP et la charge de sort au maximum en mode test."""
+        if not self._test_mode:
+            return
+        if self._gold < 999_999_999.0:
+            self._gold = 999_999_999.0
+        if self._xp < 999_999:
+            self._xp = 999_999
+        self._spell_charge = 1.0
 
     @property
     def paused(self) -> bool:
@@ -235,6 +251,7 @@ class ClickEconomy(metaclass=Singleton):
 
     def publish_resources_state(self) -> str:
         with self._lock:
+            self._refill_test_resources()
             payload = json.dumps(self.get_state_dict(), ensure_ascii=False)
             self.resources_state_o = payload
             return payload
@@ -508,6 +525,24 @@ class ClickEconomy(metaclass=Singleton):
         return True
 
     def _handle_age(self, item_id: str) -> bool:
+        if self._test_mode and item_id:
+            target_cfg: dict[str, Any] | None = None
+            for lvl, cfg in self._ages_by_level.items():
+                if item_id in (cfg["id"], str(lvl)):
+                    target_cfg = cfg
+                    break
+            if target_cfg is None:
+                return self._reject(f"Âge cible invalide: {item_id}")
+            target_level = int(target_cfg["level"])
+            self._age = target_level
+            new_slots = int(target_cfg.get("turret_slots", len(self._turrets)))
+            while len(self._turrets) < new_slots:
+                self._turrets.append(None)
+            self._last_error = ""
+            self.publish_resources_state()
+            self._publish_validated_action("age", target_cfg["id"])
+            return True
+
         next_level = self._age + 1
         next_age_cfg = self._ages_by_level.get(next_level)
         if next_age_cfg is None:

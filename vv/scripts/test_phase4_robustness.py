@@ -691,9 +691,9 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
             self.assertEqual(ui.handle_click(ui.age_upgrade_rect.center), "age:age_2")
             for _ in range(4):
-                ctrl_p1.emit_action_request("troop", "geant")
+                ctrl_p1.emit_action_request("troop", "obelix")
             for _ in range(3):
-                ctrl_p1.emit_action_request("troop", "sorcier")
+                ctrl_p1.emit_action_request("troop", "asterix")
 
             # Faire tourner la simulation complète (GameEngine + EnemyAI + CentralDisplay) jusqu'à p1_win
             for step_idx in range(2200):
@@ -798,7 +798,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             # 3. Rejouabilité : démarrer une 2e partie immédiatement
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
             ctrl_p1.emit_click_farm()
-            ctrl_p1.emit_action_request("troop", "barbare")
+            ctrl_p1.emit_action_request("troop", "velociraptor")
             self.assertEqual(engine.match_status, "running")
             self.assertEqual(len(engine.get_world_state_dict()["units"]), 1)
         finally:
@@ -821,10 +821,10 @@ class TestPhase4RobustnessVV(unittest.TestCase):
 
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
         ctrl_p1.emit_upgrade_age()
-        ctrl_p1.emit_buy_turret("canon", slot=0)
+        ctrl_p1.emit_buy_turret("catapulte_gauloise", slot=0)
         ctrl_p1.emit_cast_spell()
-        ctrl_p1.emit_action_request("troop", "geant")
-        ctrl_p1.emit_action_request("troop", "sorcier")
+        ctrl_p1.emit_action_request("troop", "asterix")
+        ctrl_p1.emit_action_request("troop", "panoramix")
 
         MOCK_BUS.set_active_agent("CentralDisplayAgent")
         MOCK_BUS.fire_timer(display)
@@ -882,7 +882,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         # Simuler une avancée de P2 (Âge 2 + tourelle) avant coupure de EnemyAIAgent
         MOCK_BUS.set_active_agent("GameEngineAgent")
         engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "age", "item_id": "age_2"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "turret", "item_id": "canon", "slot": 0}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "turret", "item_id": "catapulte_gauloise", "slot": 0}))
 
         # Arrêt brutal de EnemyAIAgent
         MOCK_BUS.mark_agent_offline("EnemyAIAgent")
@@ -902,9 +902,9 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         MOCK_BUS.trigger_agent_event("GameEngineAgent", MOCK_BUS.AGENT_KNOWS_US, "EnemyAIAgent")
         MOCK_BUS.trigger_agent_event("EnemyAIAgent", MOCK_BUS.AGENT_KNOWS_US, "GameEngineAgent")
 
-        # Vérifier resynchronisation de l'âge et des tourelles P2 sur la nouvelle instance
+        # Vérifier resynchronisation de l'âge et des 3 slots tourelles P2 sur la nouvelle instance
         self.assertEqual(new_ai.get_state_dict()["age"], 2)
-        self.assertEqual(new_ai.get_state_dict()["turrets"], ["canon", ""])
+        self.assertEqual(new_ai.get_state_dict()["turrets"], ["catapulte_gauloise", "", ""])
 
         # La nouvelle IA reprend ses déploiements normalement
         for _ in range(15):
@@ -923,7 +923,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         for _ in range(25):
             ctrl_p1.emit_click_farm()
         ctrl_p1.emit_action_request("building", "mine_or_1")
-        ctrl_p1.emit_action_request("troop", "barbare")
+        ctrl_p1.emit_action_request("troop", "velociraptor")
         self.assertEqual(engine.match_status, "running")
 
         # Coupure de InputControllerAgent_P1
@@ -1039,11 +1039,11 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             self.assertFalse(ui.show_menu)
             self.assertEqual(ui.selected_mode, "lan")
 
-            # Achat de bâtiments de farm + passage d'âges pour tester le rendu Mon Village
+            # Achat de bâtiments de farm + passage des 5 âges pour tester le rendu Mon Village
             MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
             econ_p1.on_kill_reward(json.dumps({"gold_bonus": 50000, "xp_bonus": 5000}))
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-            for _ in range(3):
+            for _ in range(4):
                 ctrl_p1.emit_upgrade_age()
             for b_cfg in self.cfg["farm_buildings"]:
                 for _ in range(3):
@@ -1053,8 +1053,8 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             ui.render()
 
             # Whiteboard : unités distinctes + mini-barres PV + dirty checking
-            ctrl_p1.emit_action_request("troop", "chevalier")
-            ctrl_p1.emit_action_request("troop", "archimage")
+            ctrl_p1.emit_action_request("troop", "aragorn")
+            ctrl_p1.emit_action_request("troop", "legolas")
             MOCK_BUS.set_active_agent("CentralDisplayAgent")
             MOCK_BUS.fire_timer(display)
             expected_decor = 4 if display.using_illustrated_bg else 12
@@ -1079,7 +1079,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         """Sprites 2.5D PNG, rendu addImage sur Whiteboard avec dirty checking et repli addShape."""
         sprites_dir = ROOT_DIR / "assets" / "sprites"
         png_files = list(sprites_dir.glob("*.png"))
-        self.assertEqual(len(png_files), 69)
+        self.assertEqual(len(png_files), 144)
         for p in png_files:
             self.assertTrue(p.read_bytes().startswith(b"\x89PNG"))
 
@@ -1091,13 +1091,13 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         wb = MOCK_BUS.whiteboard
 
         self.assertTrue(display.using_sprites)
-        self.assertEqual(display.loaded_sprite_count, 69)
+        self.assertEqual(display.loaded_sprite_count, 144)
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-        ctrl_p1.emit_buy_turret("tour_archers", slot=0)
-        ctrl_p1.emit_action_request("troop", "barbare")
+        ctrl_p1.emit_buy_turret("tour_jurassic", slot=0)
+        ctrl_p1.emit_action_request("troop", "velociraptor")
 
         MOCK_BUS.set_active_agent("CentralDisplayAgent")
         MOCK_BUS.fire_timer(display)
@@ -1142,7 +1142,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 500, "xp_bonus": 0}))
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
         ctrl_p1.emit_action_request("building", "mine_or_1")
-        ctrl_p1.emit_action_request("troop", "barbare")
+        ctrl_p1.emit_action_request("troop", "velociraptor")
         self.assertFalse(engine.paused)
 
         # Ouverture avec show_menu=True -> pause automatique
@@ -1236,7 +1236,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
 
             # 2. Déploiement ennemi + dégâts subis sur notre unité/HDV
             MOCK_BUS.set_active_agent("GameEngineAgent")
-            engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
+            engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "velociraptor"}))
             ui.update(0.05)
             self.assertIn("enemy_deploy", ui.sfx_history)
 
@@ -1268,7 +1268,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
                     source_x=0.0,
                     target_x=0.3,
                     turret_slot=0,
-                    style="cannonball",
+                    style="menhir",
                 )
             )
             engine.publish_world_state()
@@ -1281,14 +1281,14 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             ui.update(0.05)
             self.assertIn("unit_death", ui.sfx_history)
 
-            # 3. Passage d'âge + Sort ciblé (Pluie de Flèches)
+            # 3. Passage d'âge + Sort ciblé (Éruption Volcanique)
             MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
             econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
             econ_p1._spell_charge = 1.0
             econ_p1.publish_resources_state()
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
             ui.handle_click(ui.spell_rect.center)
-            self.assertIn("spell_arrows", ui.sfx_history)
+            self.assertIn("spell_meteor", ui.sfx_history)
             ui.handle_click(ui.age_upgrade_rect.center)
             ui.update(0.05)
             self.assertIn("age_up", ui.sfx_history)
@@ -1310,12 +1310,12 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             ui.close()
 
     def test_v2_sprites_high_res_and_aspect_ratio(self) -> None:
-        """Amélioration 1 : 68 sprites haute résolution et ratio exact sans déformation dans addImage."""
+        """Amélioration 1 : 144 sprites haute résolution (5 âges/fonds + fermes par âge) et ratio exact sans déformation."""
         import struct
 
         sprites_dir = ROOT_DIR / "assets" / "sprites"
         png_files = sorted(sprites_dir.glob("*.png"))
-        self.assertEqual(len(png_files), 69)
+        self.assertEqual(len(png_files), 144)
 
         natural_sizes: dict[str, tuple[int, int]] = {}
         for p in png_files:
@@ -1323,7 +1323,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
             nat_w, nat_h = struct.unpack(">II", raw[16:24])
             natural_sizes[p.stem] = (nat_w, nat_h)
-            if p.stem == "bg_battlefield":
+            if p.stem == "bg_battlefield" or p.stem.startswith("bg_age_"):
                 self.assertEqual((nat_w, nat_h), (1440, 820))
             elif p.stem.startswith("hdv_"):
                 self.assertEqual((nat_w, nat_h), (256, 304))
@@ -1337,6 +1337,12 @@ class TestPhase4RobustnessVV(unittest.TestCase):
                 self.assertGreaterEqual(nat_w, 48)
                 self.assertGreaterEqual(nat_h, 48)
 
+        for b_cfg in self.cfg["farm_buildings"]:
+            bid = b_cfg["id"]
+            for age_idx in range(1, 6):
+                for pid in (1, 2):
+                    self.assertIn(f"farm_{bid}_age_{age_idx}_p{pid}", natural_sizes)
+
         agents = _wire_solo_system(MOCK_BUS)
         ctrl_p1: InputController = agents["ctrl_p1"]
         econ_p1: ClickEconomy = agents["econ_p1"]
@@ -1348,8 +1354,8 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
         ctrl_p1.emit_upgrade_age()
-        ctrl_p1.emit_buy_turret("canon", slot=0)
-        ctrl_p1.emit_action_request("troop", "chevalier")
+        ctrl_p1.emit_buy_turret("catapulte_gauloise", slot=0)
+        ctrl_p1.emit_action_request("troop", "asterix")
 
         MOCK_BUS.set_active_agent("CentralDisplayAgent")
         MOCK_BUS.fire_timer(display)
@@ -1369,13 +1375,13 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             elif tok == "BASE_P2":
                 nat_w, nat_h = natural_sizes["hdv_age_1_p2"]
             elif tok and tok.startswith("TURRET:"):
-                nat_w, nat_h = natural_sizes["turret_canon_p1"]
+                nat_w, nat_h = natural_sizes["turret_catapulte_gauloise_p1"]
             else:
-                nat_w, nat_h = natural_sizes["unit_chevalier_p1"]
+                nat_w, nat_h = natural_sizes["unit_asterix_p1"]
             self.assertAlmostEqual(w_arg / h_arg, nat_w / nat_h, places=2)
 
     def test_v2_attacks_exposure_and_whiteboard_animations(self) -> None:
-        """Amélioration 2 : Attaques actives (melee/ranged/4 tourelles), animations Whiteboard et nettoyage."""
+        """Amélioration 2 : Attaques actives (melee/ranged/5 tourelles), animations Whiteboard et nettoyage."""
         agents = _wire_solo_system(MOCK_BUS)
         econ_p1: ClickEconomy = agents["econ_p1"]
         ctrl_p1: InputController = agents["ctrl_p1"]
@@ -1385,23 +1391,22 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         wb = MOCK_BUS.whiteboard
 
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
-        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 30000, "xp_bonus": 5000}))
+        econ_p1.on_kill_reward(json.dumps({"gold_bonus": 50000, "xp_bonus": 8000}))
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-        for _ in range(3):
-            ctrl_p1.emit_upgrade_age()  # Âge 4 -> 3 slots
+        for _ in range(4):
+            ctrl_p1.emit_upgrade_age()  # Âge 5
 
-        # Tester les 4 types de tourelles (3 en slot + 1 via revente/remplacement)
-        ctrl_p1.emit_buy_turret("tour_archers", slot=0)
-        ctrl_p1.emit_buy_turret("canon", slot=1)
-        ctrl_p1.emit_buy_turret("mortier", slot=2)
+        ctrl_p1.emit_buy_turret("tour_jurassic", slot=0)
+        ctrl_p1.emit_buy_turret("catapulte_gauloise", slot=1)
+        ctrl_p1.emit_buy_turret("trebuchet_lotr", slot=2)
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "barbare"}))
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "archer"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "geant"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "velociraptor"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "dilophosaure"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "obelix"}))
         engine._units[0].x = 200.0
         engine._units[1].x = 120.0
-        engine._units[2].x = 215.0  # à portée des 3 tourelles P1, du barbare melee et de l'archer ranged
+        engine._units[2].x = 215.0  # à portée des 3 tourelles P1, du velociraptor et du dilophosaure
         engine.step(0.05)
 
         ws = engine.get_world_state_dict()
@@ -1410,10 +1415,10 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             {"melee", "ranged", "turret_archer", "turret_canon", "turret_mortier"}.issubset(atk_types)
         )
 
-        # Remplacer slot 0 par tour_enfer et vérifier turret_enfer
+        # Remplacer slot 0 par turbolaser_sw et vérifier turret_enfer
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
         ctrl_p1.emit_sell_turret(0)
-        ctrl_p1.emit_buy_turret("tour_enfer", slot=0)
+        ctrl_p1.emit_buy_turret("turbolaser_sw", slot=0)
         MOCK_BUS.set_active_agent("GameEngineAgent")
         engine.step(0.05)
         ws2 = engine.get_world_state_dict()
@@ -1440,7 +1445,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertEqual(len(wb.elements), display.total_tracked_elements)
 
     def test_v2_spells_audit_and_progressive_animations(self) -> None:
-        """Amélioration 3 : Audit des 4 sorts (J1 & J2, lane vide incluse) et animations progressives."""
+        """Amélioration 3 : Audit des sorts (J1 & J2, lane vide incluse) et animations progressives."""
         agents = _wire_solo_system(MOCK_BUS)
         engine: GameEngine = agents["engine"]
         display: CentralDisplay = agents["display"]
@@ -1453,9 +1458,9 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         engine._bases[2].hp = 500.0
 
         # 1. Lane vide : chaque sort J1/J2 doit avoir un effet réel (soin HDV ou dégâts HDV)
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "sort_guerison"}))
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "sort_foudre"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "spell", "item_id": "pluie_fleches"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "potion_magique"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "foudre_gandalf"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "spell", "item_id": "eruption_volcan"}))
         engine.step(0.1)
 
         ws = engine.get_world_state_dict()
@@ -1463,7 +1468,6 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         for sp in ws["active_spells"]:
             self.assertGreater(sp["progress"], 0.0)
             self.assertGreater(len(sp["target_xs"]), 0)
-        # J1 HDV soigné par sort_guerison (malgré un petit tic pluie_fleches P2) et J2 HDV foudroyé
         self.assertLess(engine._bases[2].hp, 400.0)
 
         # Animations progressives sur Whiteboard (SPELL:* + SPELL_FX:*)
@@ -1499,7 +1503,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
         ctrl_p1.emit_action_request("click_upgrade", "pioche_bois")
         ctrl_p1.emit_action_request("building", "mine_or_1")
-        ctrl_p1.emit_buy_turret("tour_archers", slot=0)
+        ctrl_p1.emit_buy_turret("tour_jurassic", slot=0)
         ctrl_p1.emit_upgrade_age()
 
         # 2. Upgrades IA (J2) -> chatMessage
@@ -1512,13 +1516,13 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         msgs = wb.native_inputs.get("chatMessage", [])
         self.assertTrue(any("[J1] a amélioré : Pioche en bois (niv. 1)" in m for m in msgs))
         self.assertTrue(any("[J1] a amélioré : Mine d'Or niv. 1 (niv. 1)" in m for m in msgs))
-        self.assertTrue(any("[J1] a construit : Tour d'Archers" in m for m in msgs))
+        self.assertTrue(any("[J1] a construit : Tour Électrique JP" in m for m in msgs))
         self.assertTrue(any("[J1] passe à l'Âge 2" in m for m in msgs))
         self.assertTrue(any("[J2] a amélioré :" in m for m in msgs))
 
         # 2b. Un événement kill ne doit pas spammer le chat Whiteboard
         MOCK_BUS.set_active_agent("CentralDisplayAgent")
-        kill_label = "J1 élimine Barbare (+15 Or, +12 XP)"
+        kill_label = "J1 élimine Vélociraptor (+15 Or, +12 XP)"
         display.on_world_state(
             json.dumps(
                 {
@@ -1631,8 +1635,8 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         ctrl_p1.emit_upgrade_age()
         ctrl_p1.emit_action_request("building", "mine_or_1")
         ctrl_p1.emit_action_request("building", "ferme_clics")
-        ctrl_p1.emit_buy_turret("canon", slot=0)
-        ctrl_p1.emit_action_request("troop", "barbare")
+        ctrl_p1.emit_buy_turret("catapulte_gauloise", slot=0)
+        ctrl_p1.emit_action_request("troop", "velociraptor")
 
         # L'IA achète aussi des bâtiments de ressources côté J2
         MOCK_BUS.set_active_agent("EnemyAIAgent")
@@ -1711,7 +1715,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
             econ_p1.on_kill_reward(json.dumps({"gold_bonus": 40000, "xp_bonus": 4000}))
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-            for _ in range(3):
+            for _ in range(4):
                 ctrl_p1.emit_upgrade_age()
             for idx, b_cfg in enumerate(self.cfg["farm_buildings"]):
                 for _ in range(1 + idx):
@@ -1736,7 +1740,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         try:
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
             for _ in range(max_u):
-                ctrl_p1.emit_action_request("troop", "barbare")
+                ctrl_p1.emit_action_request("troop", "velociraptor")
 
             self.assertEqual(len(engine.get_world_state_dict()["units"]), max_u)
             self.assertEqual(ctrl_p1.get_army_status(), (max_u, max_u))
@@ -1749,7 +1753,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             ui.render()
 
             # 2. Garde proactive ClickEconomy ne débite pas d'or au-delà du plafond
-            ctrl_p1.emit_action_request("troop", "barbare")
+            ctrl_p1.emit_action_request("troop", "velociraptor")
             self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_at_cap)
             self.assertIn("armée pleine", ctrl_p1.get_resources_state()["last_error"].lower())
             self.assertEqual(len(engine.get_world_state_dict()["units"]), max_u)
@@ -1758,7 +1762,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             # GameEngine rejette et rembourse intégralement via kill_reward(unit_cap_reached)
             with econ_p1._lock:
                 econ_p1._active_unit_count = 0
-            ctrl_p1.emit_action_request("troop", "barbare")
+            ctrl_p1.emit_action_request("troop", "velociraptor")
             self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_at_cap)
             self.assertEqual(len(engine.get_world_state_dict()["units"]), max_u)
         finally:
@@ -1786,18 +1790,18 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 40000, "xp_bonus": 5000}))
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-        for _ in range(3):
+        for _ in range(4):
             ctrl_p1.emit_upgrade_age()
         ctrl_p1.emit_action_request("building", "mine_or_1")
         ctrl_p1.emit_action_request("building", "mine_or_1")
         ctrl_p1.emit_action_request("building", "ferme_clics")
-        ctrl_p1.emit_buy_turret("canon", slot=0)
-        ctrl_p1.emit_action_request("troop", "archer")
-        ctrl_p1.emit_action_request("troop", "sorcier")
+        ctrl_p1.emit_buy_turret("catapulte_gauloise", slot=0)
+        ctrl_p1.emit_action_request("troop", "dilophosaure")
+        ctrl_p1.emit_action_request("troop", "panoramix")
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "pluie_meteores"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "velociraptor"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "etoile_mort"}))
         for u in engine._units:
             if u.owner == 2:
                 u.x = 220.0
@@ -1845,7 +1849,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertEqual(wb.elements, {})
 
     def test_v3_age4_troop_upgrade_tree(self) -> None:
-        """v3 Amélioration 5 : Arbre d'amélioration des troupes à l'Âge 4 (+PV/+Dégâts réels + UI)."""
+        """v3 Amélioration 5 : Arbre d'amélioration des troupes à l'Âge 5 (+PV/+Dégâts réels + UI)."""
         agents = _wire_solo_system(MOCK_BUS)
         econ_p1: ClickEconomy = agents["econ_p1"]
         ctrl_p1: InputController = agents["ctrl_p1"]
@@ -1855,62 +1859,62 @@ class TestPhase4RobustnessVV(unittest.TestCase):
 
         ui = ClickerUI(ctrl_p1, show_menu=False, port=5670, device="en0", enable_audio=False)
         try:
-            # 1. Verrouillé avant l'Âge 4
+            # 1. Verrouillé avant l'Âge 5
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-            ctrl_p1.emit_upgrade_troop("barbare")
-            self.assertIn("âge 4", ctrl_p1.get_resources_state()["last_error"].lower())
+            ctrl_p1.emit_upgrade_troop("velociraptor")
+            self.assertIn("âge 5", ctrl_p1.get_resources_state()["last_error"].lower())
             self.assertIsNone(ui.handle_click(ui.tab_tree_rect.center))
             self.assertEqual(ui.right_tab, "shop")
 
-            # 2. Passage à l'Âge 4 -> onglet débloqué & 12 nœuds en 3 branches
+            # 2. Passage à l'Âge 5 -> onglet débloqué & 15 nœuds en 3 branches
             MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
-            econ_p1.on_kill_reward(json.dumps({"gold_bonus": 150000, "xp_bonus": 6000}))
+            econ_p1.on_kill_reward(json.dumps({"gold_bonus": 200000, "xp_bonus": 10000}))
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-            for _ in range(3):
+            for _ in range(4):
                 ctrl_p1.emit_upgrade_age()
-            self.assertEqual(ctrl_p1.get_resources_state()["age"], 4)
-            self.assertEqual(len(ui.troop_tree_buttons), 12)
+            self.assertEqual(ctrl_p1.get_resources_state()["age"], 5)
+            self.assertEqual(len(ui.troop_tree_buttons), 15)
             self.assertEqual(ui.handle_click(ui.tab_tree_rect.center), "tab:tree")
             self.assertEqual(ui.right_tab, "tree")
             ui.render()
 
-            # 3. Amélioration du Barbare Niv.1 -> Niv.3 via l'UI + notification chat
-            barb_rect = next(r for r, u in ui.troop_tree_buttons if u == "barbare")
-            c1 = ctrl_p1.get_troop_upgrade_cost("barbare")
+            # 3. Amélioration du Vélociraptor Niv.1 -> Niv.3 via l'UI + notification chat
+            rap_rect = next(r for r, u in ui.troop_tree_buttons if u == "velociraptor")
+            c1 = ctrl_p1.get_troop_upgrade_cost("velociraptor")
             gold_before = float(ctrl_p1.get_resources_state()["gold"])
-            self.assertEqual(ui.handle_click(barb_rect.center), "troop_upgrade:barbare")
-            self.assertEqual(ctrl_p1.get_troop_level("barbare"), 2)
+            self.assertEqual(ui.handle_click(rap_rect.center), "troop_upgrade:velociraptor")
+            self.assertEqual(ctrl_p1.get_troop_level("velociraptor"), 2)
             self.assertAlmostEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_before - c1, places=1)
 
-            c2 = ctrl_p1.get_troop_upgrade_cost("barbare")
-            self.assertEqual(ui.handle_click(barb_rect.center), "troop_upgrade:barbare")
-            self.assertEqual(ctrl_p1.get_troop_level("barbare"), 3)
+            c2 = ctrl_p1.get_troop_upgrade_cost("velociraptor")
+            self.assertEqual(ui.handle_click(rap_rect.center), "troop_upgrade:velociraptor")
+            self.assertEqual(ctrl_p1.get_troop_level("velociraptor"), 3)
             self.assertAlmostEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_before - c1 - c2, places=1)
 
             # 4. Vérification stats effectives dans GameEngine (Niv.3 -> +30% PV & Dégâts)
-            ctrl_p1.emit_action_request("troop", "barbare")
+            ctrl_p1.emit_action_request("troop", "velociraptor")
             ws = engine.get_world_state_dict()
-            barb_unit = next(u for u in ws["units"] if u["owner"] == 1 and u["type"] == "barbare")
-            barb_cfg = next(u for u in self.cfg["units"] if u["id"] == "barbare")
+            rap_unit = next(u for u in ws["units"] if u["owner"] == 1 and u["type"] == "velociraptor")
+            rap_cfg = next(u for u in self.cfg["units"] if u["id"] == "velociraptor")
             hp_mult = 1.0 + 2 * float(self.cfg["troop_upgrades"]["hp_bonus_per_level"])
             dmg_mult = 1.0 + 2 * float(self.cfg["troop_upgrades"]["damage_bonus_per_level"])
-            self.assertEqual(barb_unit["level"], 3)
-            self.assertEqual(barb_unit["max_hp"], round(float(barb_cfg["hp"]) * hp_mult))
-            self.assertAlmostEqual(engine._units[-1].damage, round(float(barb_cfg["damage"]) * dmg_mult, 2), places=2)
+            self.assertEqual(rap_unit["level"], 3)
+            self.assertEqual(rap_unit["max_hp"], round(float(rap_cfg["hp"]) * hp_mult))
+            self.assertAlmostEqual(engine._units[-1].damage, round(float(rap_cfg["damage"]) * dmg_mult, 2), places=2)
 
             # 5. Notification dans chat Whiteboard + plafond Niv.5 respecté
             MOCK_BUS.set_active_agent("CentralDisplayAgent")
             MOCK_BUS.fire_timer(display)
             msgs = wb.native_inputs.get("chatMessage", [])
-            self.assertTrue(any("[J1] a amélioré : Barbare (Niv. 3)" in m for m in msgs))
+            self.assertTrue(any("[J1] a amélioré : Vélociraptor (Niv. 3)" in m for m in msgs))
 
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
             for _ in range(4):
-                ctrl_p1.emit_upgrade_troop("dragon")
-            self.assertEqual(ctrl_p1.get_troop_level("dragon"), 5)
+                ctrl_p1.emit_upgrade_troop("at_st")
+            self.assertEqual(ctrl_p1.get_troop_level("at_st"), 5)
             gold_max = float(ctrl_p1.get_resources_state()["gold"])
-            ctrl_p1.emit_upgrade_troop("dragon")
-            self.assertEqual(ctrl_p1.get_troop_level("dragon"), 5)
+            ctrl_p1.emit_upgrade_troop("at_st")
+            self.assertEqual(ctrl_p1.get_troop_level("at_st"), 5)
             self.assertEqual(float(ctrl_p1.get_resources_state()["gold"]), gold_max)
         finally:
             ui.close()
@@ -1925,11 +1929,11 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         display.set_hybrid_canvas(False)
         wb = MOCK_BUS.whiteboard
 
-        # Peuple la scène avec tous les types d'éléments (HDV Âge 4, 6 fermes, tourelles, unités sol/air, sorts, attaques, fin de partie)
+        # Peuple la scène avec tous les types d'éléments (HDV Âge 5, 6 fermes, tourelles, unités sol/air, sorts, attaques, fin de partie)
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 200000, "xp_bonus": 10000}))
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-        for _ in range(3):
+        for _ in range(4):
             ctrl_p1.emit_upgrade_age()
         for b_id in (
             "mine_or_1",
@@ -1940,15 +1944,15 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             "banque_clan",
         ):
             ctrl_p1.emit_action_request("building", b_id)
-        ctrl_p1.emit_buy_turret("mortier", slot=0)
-        ctrl_p1.emit_buy_turret("tour_enfer", slot=1)
-        ctrl_p1.emit_action_request("troop", "golem")
-        ctrl_p1.emit_action_request("troop", "dragon")
+        ctrl_p1.emit_buy_turret("trebuchet_lotr", slot=0)
+        ctrl_p1.emit_buy_turret("turbolaser_sw", slot=1)
+        ctrl_p1.emit_action_request("troop", "at_st")
+        ctrl_p1.emit_action_request("troop", "mandalorien")
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "barbare"}))
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "sort_foudre"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "spell", "item_id": "pluie_meteores"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "velociraptor"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "spell", "item_id": "foudre_gandalf"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "spell", "item_id": "etoile_mort"}))
         for _ in range(4):
             engine.step(0.05)
 
@@ -2157,7 +2161,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 5000, "xp_bonus": 500}))
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
         ctrl_p1.emit_upgrade_age()
-        ctrl_p1.emit_action_request("troop", "chevalier")
+        ctrl_p1.emit_action_request("troop", "asterix")
         MOCK_BUS.set_active_agent("GameEngineAgent")
         for _ in range(5):
             MOCK_BUS.fire_timer(engine)
@@ -2205,13 +2209,13 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertTrue(any(c[0] == "remove" and c[1] == (9001,) for c in wb.service_calls))
 
     def test_articulated_rigs_and_fallback(self) -> None:
-        """Rigs articulés 2D (12 unités × 5 membres), rendu WebP animé et repli sur sprite complet."""
+        """Rigs articulés 2D (15 unités × 5 membres), rendu WebP animé et repli sur sprite complet."""
         import base64
         from scene_renderer import RIG_PARTS, BattlefieldRenderer
 
         rig_root = ROOT_DIR / "assets" / "sprites" / "rig"
         unit_ids = [str(u["id"]) for u in self.cfg["units"]]
-        self.assertEqual(len(unit_ids), 12)
+        self.assertEqual(len(unit_ids), 15)
         for uid in unit_ids:
             u_dir = rig_root / uid
             self.assertTrue(u_dir.is_dir(), f"Dossier rig manquant pour {uid}")
@@ -2227,13 +2231,13 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         ws = {
             "match_status": "running",
             "bases": {
-                "p1": {"hp": 900, "max_hp": 1000, "age": 2, "turret_slots": ["canon"], "buildings": {"mine_or_1": 1}},
-                "p2": {"hp": 850, "max_hp": 1000, "age": 3, "turret_slots": ["tour_enfer"], "buildings": {}},
+                "p1": {"hp": 900, "max_hp": 1000, "age": 2, "turret_slots": ["catapulte_gauloise"], "buildings": {"mine_or_1": 1}},
+                "p2": {"hp": 850, "max_hp": 1000, "age": 5, "turret_slots": ["turbolaser_sw"], "buildings": {}},
             },
             "units": [
-                {"id": "u1", "type": "barbare", "owner": 1, "x": 0.30, "hp": 80, "max_hp": 100, "state": "moving"},
-                {"id": "u2", "type": "chevalier", "owner": 1, "x": 0.45, "hp": 120, "max_hp": 150, "state": "attacking"},
-                {"id": "u3", "type": "dragon", "owner": 2, "x": 0.65, "hp": 200, "max_hp": 240, "state": "moving", "is_air": True},
+                {"id": "u1", "type": "velociraptor", "owner": 1, "x": 0.30, "hp": 80, "max_hp": 100, "state": "moving"},
+                {"id": "u2", "type": "aragorn", "owner": 1, "x": 0.45, "hp": 120, "max_hp": 150, "state": "attacking"},
+                {"id": "u3", "type": "iron_man", "owner": 2, "x": 0.65, "hp": 200, "max_hp": 240, "state": "moving", "is_air": True},
             ],
             "attacks": [{"id": "a1", "type": "melee", "owner": 1, "source_uid": "u2", "progress": 0.5, "source_x": 0.45, "target_x": 0.5}],
             "active_spells": [],
@@ -2242,12 +2246,12 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertEqual((raw1[:4], raw1[8:12]), (b"RIFF", b"WEBP"))
 
         # Repli transparent sur unit_<id>_p<1|2>.png si un rig est absent
-        saved = renderer._rigs.pop("barbare")
+        saved = renderer._rigs.pop("velociraptor")
         try:
             raw2 = base64.b64decode(renderer.render_webp_b64(ws, 5, ["mine_or_1"], {}))
             self.assertEqual((raw2[:4], raw2[8:12]), (b"RIFF", b"WEBP"))
         finally:
-            renderer._rigs["barbare"] = saved
+            renderer._rigs["velociraptor"] = saved
 
     def test_spells_keep_scene_visible_and_farms_baked_once(self) -> None:
         """Non-régression : aucun sort ne masque la scène et les bâtiments collines sont mis en cache."""
@@ -2269,12 +2273,12 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             "elapsed_sec": 42,
             "paused": False,
             "bases": {
-                "p1": {"hp": 950, "max_hp": 1000, "age": 3, "turret_slots": ["canon", "mortier"], "buildings": dict(all_farms)},
-                "p2": {"hp": 880, "max_hp": 1000, "age": 2, "turret_slots": ["tourelle_archers"], "buildings": {"mine_or_1": 1, "ferme_clics": 1}},
+                "p1": {"hp": 950, "max_hp": 1000, "age": 3, "turret_slots": ["catapulte_gauloise", "trebuchet_lotr"], "buildings": dict(all_farms)},
+                "p2": {"hp": 880, "max_hp": 1000, "age": 2, "turret_slots": ["tour_jurassic"], "buildings": {"mine_or_1": 1, "ferme_clics": 1}},
             },
             "units": [
-                {"id": "u1", "type": "chevalier", "owner": 1, "x": 0.35, "hp": 150, "max_hp": 200, "state": "moving"},
-                {"id": "u2", "type": "golem", "owner": 2, "x": 0.65, "hp": 320, "max_hp": 400, "state": "moving"},
+                {"id": "u1", "type": "aragorn", "owner": 1, "x": 0.35, "hp": 150, "max_hp": 200, "state": "moving"},
+                {"id": "u2", "type": "at_st", "owner": 2, "x": 0.65, "hp": 320, "max_hp": 400, "state": "moving"},
             ],
             "attacks": [],
             "active_spells": [],
@@ -2292,7 +2296,7 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertIs(renderer._static_back_rgba, cached_static)
 
         # Chaque sort doit conserver les détails du décor (écart-type élevé, aucun écrasement uni)
-        for sp_id in ("pluie_fleches", "sort_guerison", "sort_foudre", "pluie_meteores"):
+        for sp_id in ("eruption_volcan", "potion_magique", "foudre_gandalf", "frappe_thor", "etoile_mort"):
             ws_sp = dict(ws)
             ws_sp["active_spells"] = [
                 {"id": sp_id, "name": sp_id, "owner": 1, "progress": 0.45, "target_xs": [0.3, 0.5, 0.7]}
@@ -2300,16 +2304,20 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             raw = base64.b64decode(renderer.render_webp_b64(ws_sp, 3, farm_order, units_cfg, ages_by_level=ages))
             img = Image.open(io.BytesIO(raw)).convert("RGB")
             arr = np.array(img, dtype=np.float32)
-            # Zone champ de bataille centrale (collines + châteaux + route)
             mid_std = float(np.std(arr[140:380, 20:-20, :]))
             self.assertGreater(mid_std, 28.0, f"Scène écrasée pendant le sort {sp_id} (std={mid_std:.2f})")
 
     def test_hdv_and_turrets_baked_permanently(self) -> None:
-        """HDV et tourelles incrustés une seule fois dans le décor (cache permanent + incrémental)."""
+        """HDV, 3 tourelles par âge (1..5), fond dynamique max(P1, P2) et cache incrémental."""
+        import base64
+        import io
+        from PIL import Image
+        import numpy as np
         from scene_renderer import BattlefieldRenderer
 
         renderer = BattlefieldRenderer(ROOT_DIR / "assets" / "sprites")
         self.assertTrue(renderer.available)
+        self.assertEqual(set(renderer._bg_srcs_492.keys()), {1, 2, 3, 4, 5})
         farm_order = [b["id"] for b in self.cfg["farm_buildings"]]
         units_cfg = {u["id"]: u for u in self.cfg["units"]}
         ages = {int(a["level"]): a for a in self.cfg["ages"]}
@@ -2319,8 +2327,8 @@ class TestPhase4RobustnessVV(unittest.TestCase):
             "elapsed_sec": 10,
             "paused": False,
             "bases": {
-                "p1": {"hp": 1000, "max_hp": 1000, "age": 3, "turret_slots": ["canon", None, None], "buildings": {"mine_or_1": 1}},
-                "p2": {"hp": 1000, "max_hp": 1000, "age": 3, "turret_slots": ["tourelle_archers", None, None], "buildings": {}},
+                "p1": {"hp": 1000, "max_hp": 1000, "age": 3, "turret_slots": ["catapulte_gauloise", None, None], "buildings": {"mine_or_1": 1}},
+                "p2": {"hp": 1000, "max_hp": 1000, "age": 3, "turret_slots": ["tour_jurassic", None, None], "buildings": {}},
             },
             "units": [],
             "attacks": [],
@@ -2329,7 +2337,8 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         renderer.render_webp_b64(ws, 1, farm_order, units_cfg, ages_by_level=ages)
         struct_cache = renderer._terrain_with_structures
         self.assertIsNotNone(struct_cache)
-        self.assertEqual(renderer._drawn_turrets, {"p1:0": "canon", "p2:0": "tourelle_archers"})
+        self.assertEqual(renderer._drawn_turrets, {"p1:0": "catapulte_gauloise", "p2:0": "tour_jurassic"})
+        self.assertEqual(renderer._current_bg_age, 3)
 
         # Changement de chrono et PV -> même objet _terrain_with_structures (zéro recalcul HDV/tourelles)
         ws["elapsed_sec"] = 11
@@ -2338,16 +2347,48 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         self.assertIs(renderer._terrain_with_structures, struct_cache)
 
         # Ajout d'une nouvelle tourelle sur un slot libre -> incrustation incrémentale en place
-        ws["bases"]["p1"]["turret_slots"][1] = "mortier"
+        ws["bases"]["p1"]["turret_slots"][1] = "trebuchet_lotr"
         renderer.render_webp_b64(ws, 3, farm_order, units_cfg, ages_by_level=ages)
         self.assertIs(renderer._terrain_with_structures, struct_cache)
-        self.assertEqual(renderer._drawn_turrets.get("p1:1"), "mortier")
+        self.assertEqual(renderer._drawn_turrets.get("p1:1"), "trebuchet_lotr")
 
-        # Passage d'Âge -> reconstruction propre avec le nouveau château
+        # Passage d'Âge -> nouveau château + nouveau fond d'âge + bâtiments de ressources adaptés à l'âge
+        self.assertIn((1, "mine_or_1", 3), renderer._drawn_farms)
+        farms_before = renderer._terrain_with_farms
         ws["bases"]["p1"]["age"] = 4
-        renderer.render_webp_b64(ws, 4, farm_order, units_cfg, ages_by_level=ages)
+        raw_age4 = base64.b64decode(renderer.render_webp_b64(ws, 4, farm_order, units_cfg, ages_by_level=ages))
         self.assertIsNot(renderer._terrain_with_structures, struct_cache)
-        self.assertEqual(renderer._drawn_turrets.get("p1:1"), "mortier")
+        self.assertIsNot(renderer._terrain_with_farms, farms_before)
+        self.assertIn((1, "mine_or_1", 4), renderer._drawn_farms)
+        self.assertEqual(renderer._drawn_turrets.get("p1:1"), "trebuchet_lotr")
+        self.assertEqual(renderer._current_bg_age, 4)
+
+        # P2 atteint l'Âge 5 pendant que P1 est Âge 1 -> fond bascule sur bg_age_5 (max(p1, p2)) + 3 slots vérifiés sur les 5 âges
+        for test_age in range(1, 6):
+            ws_age = {
+                "match_status": "running",
+                "elapsed_sec": 20 + test_age,
+                "paused": False,
+                "bases": {
+                    "p1": {"hp": 1000, "max_hp": 1000, "age": 1, "turret_slots": ["tour_jurassic", "catapulte_gauloise", "turbolaser_sw"], "buildings": {}},
+                    "p2": {"hp": 1000, "max_hp": 1000, "age": test_age, "turret_slots": ["tour_jurassic", "tourelle_stark", "turbolaser_sw"], "buildings": {}},
+                },
+                "units": [],
+                "attacks": [],
+                "active_spells": [],
+            }
+            raw_cur = base64.b64decode(renderer.render_webp_b64(ws_age, 10 + test_age, farm_order, units_cfg, ages_by_level=ages))
+            self.assertEqual(renderer._current_bg_age, test_age)
+            self.assertEqual(len(renderer._static_turret_boxes), 6)
+            for t_key, (ix, iy, tw, th) in renderer._static_turret_boxes.items():
+                self.assertGreaterEqual(ix, 0.0, f"{t_key} âge {test_age} hors cadre")
+                self.assertGreaterEqual(iy, 0.0, f"{t_key} âge {test_age} hors cadre")
+                self.assertLessEqual(ix + tw, 864.0, f"{t_key} âge {test_age} déborde à droite")
+                self.assertLessEqual(iy + th, 492.0, f"{t_key} âge {test_age} déborde en bas")
+            if test_age == 5:
+                arr4 = np.array(Image.open(io.BytesIO(raw_age4)).convert("RGB"), dtype=np.float32)
+                arr5 = np.array(Image.open(io.BytesIO(raw_cur)).convert("RGB"), dtype=np.float32)
+                self.assertGreater(float(np.mean(np.abs(arr5 - arr4))), 5.0)
 
 
 def _terminate_proc(proc: subprocess.Popen[Any]) -> None:

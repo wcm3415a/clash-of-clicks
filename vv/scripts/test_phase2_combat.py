@@ -673,16 +673,16 @@ class TestPhase2CombatVV(unittest.TestCase):
         self.assertEqual(engine.engine_tick_ms, 33)
         self.assertEqual(engine.get_world_state_dict()["match_status"], "waiting")
 
-        # Créditer de l'Or aux deux joueurs et spawner Barbare P1 vs Archer P2
+        # Créditer de l'Or aux deux joueurs et spawner Vélociraptor P1 (portée 26) vs Dilophosaure P2 (portée 150)
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P1")
         econ_p1.on_kill_reward(json.dumps({"gold_bonus": 1000, "xp_bonus": 0}))
         MOCK_BUS.set_active_agent("ClickEconomyAgent_P2")
         econ_p2.on_kill_reward(json.dumps({"gold_bonus": 1000, "xp_bonus": 0}))
 
         MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-        ctrl_p1.emit_action_request("troop", "barbare")
+        ctrl_p1.emit_action_request("troop", "velociraptor")
         MOCK_BUS.set_active_agent("InputControllerAgent_P2")
-        ctrl_p2.emit_action_request("troop", "archer")
+        ctrl_p2.emit_action_request("troop", "dilophosaure")
 
         ws = engine.get_world_state_dict()
         self.assertEqual(ws["match_status"], "running")
@@ -713,7 +713,7 @@ class TestPhase2CombatVV(unittest.TestCase):
         engine.on_reset_game()
         for _ in range(30):
             engine.on_validated_action(
-                1, json.dumps({"player_id": 1, "category": "troop", "item_id": "barbare"})
+                1, json.dumps({"player_id": 1, "category": "troop", "item_id": "velociraptor"})
             )
         self.assertEqual(
             len(engine.get_world_state_dict()["units"]),
@@ -730,10 +730,11 @@ class TestPhase2CombatVV(unittest.TestCase):
         xp_before = econ_p1.get_state_dict()["xp"]
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        # 2 barbares P1 contre 1 gobelin P2 (le gobelin meurt rapidement et rapporte 25 Or / 10 XP)
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "barbare"}))
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "barbare"}))
-        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "gobelin"}))
+        # 3 vélociraptors P1 contre 1 dilophosaure P2 (le dilophosaure meurt rapidement)
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "velociraptor"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "velociraptor"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "velociraptor"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "dilophosaure"}))
 
         MOCK_BUS.events_log.clear()
         for _ in range(500):
@@ -741,14 +742,14 @@ class TestPhase2CombatVV(unittest.TestCase):
             if econ_p1.get_state_dict()["xp"] > xp_before:
                 break
 
-        gob_cfg = next(u for u in self.cfg["units"] if u["id"] == "gobelin")
+        dilo_cfg = next(u for u in self.cfg["units"] if u["id"] == "dilophosaure")
         self.assertEqual(
             econ_p1.get_state_dict()["gold"],
-            gold_before + int(gob_cfg["kill_reward_gold"]),
+            gold_before + int(dilo_cfg["kill_reward_gold"]),
         )
         self.assertEqual(
             econ_p1.get_state_dict()["xp"],
-            xp_before + int(gob_cfg["kill_reward_xp"]),
+            xp_before + int(dilo_cfg["kill_reward_xp"]),
         )
 
     def test_req08_hdv_victory_and_global_reset(self) -> None:
@@ -765,11 +766,11 @@ class TestPhase2CombatVV(unittest.TestCase):
         self.assertEqual(econ_p1.get_state_dict()["gold"], 51)
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        for _ in range(5):
-            engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "barbare"}))
+        for _ in range(6):
+            engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "velociraptor"}))
 
         # Simuler jusqu'à destruction de l'HDV P2
-        for _ in range(1400):
+        for _ in range(1800):
             MOCK_BUS.fire_timer(engine)
             if engine.match_status == "p1_win":
                 break
@@ -781,7 +782,7 @@ class TestPhase2CombatVV(unittest.TestCase):
 
         # Action post-victoire ignorée
         self.assertFalse(
-            engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "barbare"}))
+            engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "velociraptor"}))
         )
 
         # Reset global depuis P1
@@ -824,7 +825,7 @@ class TestPhase2CombatVV(unittest.TestCase):
 
         # Spawn d'une unité et déplacement -> addShape puis moveTo + chatMessage sur événement
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "archer"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "dilophosaure"}))
 
         MOCK_BUS.set_active_agent("CentralDisplayAgent")
         MOCK_BUS.fire_timer(display)
@@ -864,21 +865,21 @@ class TestPhase2CombatVV(unittest.TestCase):
             self.assertEqual(len(ui.troop_buttons), 3)
             self.assertEqual(
                 [item_id for _r, _c, item_id in ui.troop_buttons],
-                ["barbare", "archer", "gobelin"],
+                ["velociraptor", "dilophosaure", "trex"],
             )
 
-            # Clic sur Barbare (coût 30 <= 50 Or initial)
-            barb_rect = ui.troop_buttons[0][0]
+            # Clic sur Vélociraptor (coût 30 <= 50 Or initial)
+            rap_rect = ui.troop_buttons[0][0]
             MOCK_BUS.set_active_agent("InputControllerAgent_P1")
-            action = ui.handle_click(barb_rect.center)
-            self.assertEqual(action, "troop:barbare")
+            action = ui.handle_click(rap_rect.center)
+            self.assertEqual(action, "troop:velociraptor")
             self.assertEqual(ctrl_p1.get_resources_state()["gold"], 20)
 
             # GameEngine a spawné l'unité et InputController a reçu world_state
             ws = ctrl_p1.get_world_state()
             self.assertEqual(ws["match_status"], "running")
             self.assertEqual(len(ws["units"]), 1)
-            self.assertEqual(ws["units"][0]["type"], "barbare")
+            self.assertEqual(ws["units"][0]["type"], "velociraptor")
 
             # Avancer et effectuer le rendu Pygame complet sans erreur
             MOCK_BUS.set_active_agent("GameEngineAgent")
@@ -897,7 +898,7 @@ class TestPhase2CombatVV(unittest.TestCase):
         wb = MOCK_BUS.whiteboard
 
         MOCK_BUS.set_active_agent("GameEngineAgent")
-        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "barbare"}))
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "velociraptor"}))
         MOCK_BUS.set_active_agent("CentralDisplayAgent")
         MOCK_BUS.fire_timer(display)
         self.assertEqual(len(display.static_element_ids), 10)
