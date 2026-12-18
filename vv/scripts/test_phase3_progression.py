@@ -717,7 +717,14 @@ class TestPhase3ProgressionVV(unittest.TestCase):
             )
             engine._units[0].x = engine.lane_length - min(15.0, float(u_cfg["range"]))
             hp_before = engine.get_world_state_dict()["bases"]["p2"]["hp"]
-            engine.step(0.05)
+            steps = (
+                12
+                if u_cfg["id"]
+                in ("trex", "velociraptor", "dilophosaure", "asterix", "panoramix", "obelix")
+                else 1
+            )
+            for _ in range(steps):
+                engine.step(0.05)
             hp_after = engine.get_world_state_dict()["bases"]["p2"]["hp"]
             self.assertLess(
                 hp_after,

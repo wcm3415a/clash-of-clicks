@@ -3059,6 +3059,8 @@ class CentralDisplay(metaclass=Singleton):
                 round(float(u.get("x", 0.0)), 4),
                 int(u.get("hp", 0)),
                 str(u.get("state", "")),
+                str(u.get("anim_state", "")),
+                round(float(u.get("anim_frame", 0.0)), 1),
             )
             for uid, u in sorted(alive_by_uid.items())
         )

@@ -31,6 +31,17 @@ def _default_config_path() -> Path:
     return Path(__file__).resolve().parents[2] / "config" / "config.json"
 
 
+# unit_type -> (fps, moving_frames, attacking_frames, impact_frame)
+SKELETAL_UNIT_ANIM_SPECS: dict[str, tuple[float, float, float, float]] = {
+    "trex": (15.0, 16.0, 15.0, 8.0),
+    "velociraptor": (15.0, 12.0, 14.0, 7.0),
+    "dilophosaure": (15.0, 14.0, 14.0, 7.0),
+    "asterix": (15.0, 10.0, 12.0, 6.0),
+    "panoramix": (15.0, 14.0, 14.0, 7.0),
+    "obelix": (15.0, 14.0, 15.0, 8.0),
+}
+
+
 @dataclass
 class TurretState:
     slot: int
@@ -113,6 +124,9 @@ class UnitState:
     kill_reward_xp: int
     state: str = "moving"
     level: int = 1
+    anim_frame: float = 0.0
+    attack_windup_active: bool = False
+    attack_impact_done: bool = False
 
 
 class GameEngine(metaclass=Singleton):
@@ -273,8 +287,9 @@ class GameEngine(metaclass=Singleton):
                 "max_units": self._max_units_per_player,
             }
 
-        units_list = [
-            {
+        units_list = []
+        for u in self._units:
+            entry: dict[str, Any] = {
                 "id": u.uid,
                 "owner": u.owner,
                 "type": u.unit_type,
@@ -285,8 +300,12 @@ class GameEngine(metaclass=Singleton):
                 "is_air": u.is_air,
                 "level": u.level,
             }
-            for u in self._units
-        ]
+            if u.unit_type in SKELETAL_UNIT_ANIM_SPECS:
+                entry["anim_frame"] = round(u.anim_frame, 3)
+                entry["anim_state"] = (
+                    "attacking" if u.state == "attacking" else "moving"
+                )
+            units_list.append(entry)
 
         spells_list = [
             {
@@ -1063,6 +1082,34 @@ class GameEngine(metaclass=Singleton):
                 else:
                     unit.state = "attacking"
 
+                skel_spec = SKELETAL_UNIT_ANIM_SPECS.get(unit.unit_type)
+                if skel_spec is not None:
+                    anim_fps, move_frames, _atk_frames, _imp_frame = skel_spec
+                    if unit.state == "moving":
+                        if unit.attack_windup_active and unit.attack_impact_done:
+                            cd = (
+                                1.0 / unit.attack_speed
+                                if unit.attack_speed > 0.0
+                                else 1.0
+                            )
+                            unit.attack_cooldown = max(
+                                unit.attack_cooldown, cd - (unit.anim_frame / anim_fps)
+                            )
+                        unit.anim_frame = (
+                            unit.anim_frame + dt_sec * anim_fps
+                        ) % move_frames
+                        unit.attack_windup_active = False
+                        unit.attack_impact_done = False
+                    else:
+                        if not unit.attack_windup_active and unit.attack_cooldown <= 0.0:
+                            unit.attack_windup_active = True
+                            unit.anim_frame = 0.0
+                            unit.attack_impact_done = False
+                        if unit.attack_windup_active:
+                            unit.anim_frame += dt_sec * anim_fps
+                        else:
+                            unit.anim_frame = 0.0
+
             # 2. Résolution simultanée des dégâts/soins (unités, tourelles, sorts)
             unit_damage: dict[str, float] = {}
             unit_heal: dict[str, float] = {}
@@ -1070,14 +1117,35 @@ class GameEngine(metaclass=Singleton):
             base_heal: dict[int, float] = {1: 0.0, 2: 0.0}
 
             for unit in self._units:
-                if unit.state != "attacking" or unit.attack_cooldown > 0.0:
+                if unit.state != "attacking":
                     continue
                 target_kind, target_unit = targets[unit.uid]
                 if target_kind == "none":
                     continue
 
                 cooldown = 1.0 / unit.attack_speed if unit.attack_speed > 0.0 else 1.0
-                unit.attack_cooldown = cooldown
+                skel_spec = SKELETAL_UNIT_ANIM_SPECS.get(unit.unit_type)
+                if skel_spec is not None:
+                    anim_fps, _move_frames, atk_frames, imp_frame = skel_spec
+                    should_strike = (
+                        unit.attack_windup_active
+                        and (not unit.attack_impact_done)
+                        and unit.anim_frame >= imp_frame
+                    )
+                    if unit.attack_windup_active and unit.anim_frame >= atk_frames:
+                        unit.attack_windup_active = False
+                        unit.anim_frame = 0.0
+                        unit.attack_impact_done = False
+                        unit.attack_cooldown = max(
+                            0.0, cooldown - (atk_frames / anim_fps)
+                        )
+                    if not should_strike:
+                        continue
+                    unit.attack_impact_done = True
+                else:
+                    if unit.attack_cooldown > 0.0:
+                        continue
+                    unit.attack_cooldown = cooldown
                 enemy_owner = 2 if unit.owner == 1 else 1
                 enemy_base_x = self._lane_length if unit.owner == 1 else 0.0
 

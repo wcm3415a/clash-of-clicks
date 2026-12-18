@@ -63,6 +63,15 @@ class EnemyAI(metaclass=Singleton):
         self._decision_interval_sec: float = float(profile["decision_interval_sec"])
         self._economy_weight: float = float(profile["economy_weight"])
         self._military_weight: float = float(profile["military_weight"])
+        self._heavy_unit_cooldown_sec: float = float(
+            profile.get("heavy_unit_cooldown_sec", 14.0)
+        )
+        self._heavy_unit_min_elapsed_sec: float = float(
+            profile.get("heavy_unit_min_elapsed_sec", 15.0)
+        )
+        self._max_simultaneous_heavy: int = int(
+            profile.get("max_simultaneous_heavy", 1)
+        )
 
         sim = self._config["simulation"]
         self._ai_tick_ms: int = 500
@@ -90,6 +99,16 @@ class EnemyAI(metaclass=Singleton):
             item["id"]: item for item in self._buildings_list
         }
         self._units_list: list[dict[str, Any]] = list(self._config.get("units", []))
+        units_by_age: dict[int, list[dict[str, Any]]] = {}
+        for unit_cfg in self._units_list:
+            units_by_age.setdefault(int(unit_cfg.get("age_required", 1)), []).append(
+                unit_cfg
+            )
+        self._heavy_unit_ids: set[str] = {
+            str(max(age_units, key=lambda u: int(u["cost"]))["id"])
+            for age_units in units_by_age.values()
+            if len(age_units) >= 2
+        }
         self._turrets_list: list[dict[str, Any]] = list(self._config.get("turrets", []))
         self._spells_list: list[dict[str, Any]] = list(self._config.get("spells", []))
 
@@ -124,6 +143,8 @@ class EnemyAI(metaclass=Singleton):
         self._actions_emitted: int = 0
         self._total_clicks: float = 0.0
         self._troops_deployed: int = 0
+        self._elapsed_sec: float = 0.0
+        self._heavy_unit_cooldowns: dict[str, float] = {}
 
     # --- Properties ---
     @property
@@ -335,7 +356,14 @@ class EnemyAI(metaclass=Singleton):
             if status in ("p1_win", "p2_win"):
                 return
 
-            # 1. Revenus (clics simulés + bâtiments passifs) & recharge du sort
+            # 1. Revenus (clics simulés + bâtiments passifs), horloge & recharge du sort
+            self._elapsed_sec += dt_sec
+            for u_id in list(self._heavy_unit_cooldowns):
+                rem = self._heavy_unit_cooldowns[u_id] - dt_sec
+                if rem <= 0.0:
+                    del self._heavy_unit_cooldowns[u_id]
+                else:
+                    self._heavy_unit_cooldowns[u_id] = rem
             self._total_clicks += self._clicks_per_sec * dt_sec
             self._gold += (
                 self._clicks_per_sec * self._gold_per_click + self._gold_per_sec
@@ -428,7 +456,9 @@ class EnemyAI(metaclass=Singleton):
             self._econ_priority_score -= self._military_weight
             return True
 
-        if len(ally_units) < self._max_units_per_player and self._try_recruit_unit():
+        if len(ally_units) < self._max_units_per_player and self._try_recruit_unit(
+            ally_units
+        ):
             self._econ_priority_score += self._economy_weight
             return True
 
@@ -473,7 +503,9 @@ class EnemyAI(metaclass=Singleton):
         self._emit_validated_action(category, item_id, level=new_level)
         return True
 
-    def _try_recruit_unit(self) -> bool:
+    def _try_recruit_unit(
+        self, ally_units: list[dict[str, Any]] | None = None
+    ) -> bool:
         unlocked = [
             u
             for u in self._units_list
@@ -482,9 +514,51 @@ class EnemyAI(metaclass=Singleton):
         ]
         if not unlocked:
             return False
-        # Préférer l'unité la plus avancée/puissante disponible
-        best = max(unlocked, key=lambda u: (int(u["age_required"]), int(u["cost"])))
-        self._gold -= int(best["cost"])
+
+        on_field = (
+            ally_units
+            if ally_units is not None
+            else [
+                u
+                for u in self._world_state.get("units", [])
+                if isinstance(u, dict) and int(u.get("owner", 0)) == self._player_id
+            ]
+        )
+        heavy_candidates = [
+            u
+            for u in unlocked
+            if str(u["id"]) in self._heavy_unit_ids
+            and self._elapsed_sec >= self._heavy_unit_min_elapsed_sec
+            and self._troops_deployed >= 2
+            and self._troops_deployed % 3 == 2
+            and self._heavy_unit_cooldowns.get(str(u["id"]), 0.0) <= 0.0
+            and sum(
+                1 for au in on_field if str(au.get("type", "")) == str(u["id"])
+            )
+            < self._max_simultaneous_heavy
+        ]
+        if heavy_candidates:
+            chosen = max(
+                heavy_candidates,
+                key=lambda u: (int(u["age_required"]), int(u["cost"])),
+            )
+            self._heavy_unit_cooldowns[str(chosen["id"])] = (
+                self._heavy_unit_cooldown_sec
+            )
+        else:
+            non_heavy = [
+                u for u in unlocked if str(u["id"]) not in self._heavy_unit_ids
+            ]
+            if not non_heavy:
+                return False
+            max_age = max(int(u.get("age_required", 1)) for u in non_heavy)
+            tier_pool = sorted(
+                [u for u in non_heavy if int(u.get("age_required", 1)) == max_age],
+                key=lambda u: int(u["cost"]),
+            )
+            chosen = tier_pool[self._troops_deployed % len(tier_pool)]
+
+        self._gold -= int(chosen["cost"])
         self._troops_deployed += 1
-        self._emit_validated_action("troop", str(best["id"]))
+        self._emit_validated_action("troop", str(chosen["id"]))
         return True

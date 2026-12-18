@@ -1,0 +1,2808 @@
+{
+  "meta": {
+    "name": "Panoramix_Druid_2D_Realistic_Rig",
+    "version": "1.0",
+    "style": "Photorealistic Humorous 2.5D PBR Cut-Out (Golden Sickle + Magic Potion Vial + Druid Cloak + Mistletoe)",
+    "default_facing": "right",
+    "flip_note": "To face LEFT (J2), mirror horizontally around root_x (scale_x = -1).",
+    "faction_j1_color": "#1E64E8",
+    "faction_j2_recolor_hint": "Shift blue HSV hue band (H in [195..250] deg, S > 0.30) to red (H ~ 2 deg, #E8241E). Automatically switches J1 royal-blue cloak, cuffs & robe hem to classic Panoramix red for J2!",
+    "fps": 15,
+    "angle_unit": "degrees_clockwise",
+    "coordinate_system": "x_right_y_down",
+    "canvas_reference": {
+      "width": 340,
+      "height": 340,
+      "root_x": 166.0,
+      "root_y": 200.0,
+      "ground_y": 312.0
+    }
+  },
+  "bones": {
+    "torso": {
+      "image": "torso.png",
+      "parent": null,
+      "width": 70,
+      "height": 124,
+      "pivot_x": 31.0,
+      "pivot_y": 79.0,
+      "offset_x": 0.0,
+      "offset_y": 0.0,
+      "z_index": 7
+    },
+    "cape_back": {
+      "image": "cape_back.png",
+      "parent": "torso",
+      "width": 75,
+      "height": 162,
+      "pivot_x": 59.0,
+      "pivot_y": 13.0,
+      "offset_x": -12.0,
+      "offset_y": -66.0,
+      "z_index": 1
+    },
+    "head": {
+      "image": "head.png",
+      "parent": "torso",
+      "width": 90,
+      "height": 72,
+      "pivot_x": 42.0,
+      "pivot_y": 59.0,
+      "offset_x": 8.0,
+      "offset_y": -74.0,
+      "z_index": 8
+    },
+    "beard": {
+      "image": "beard.png",
+      "parent": "head",
+      "width": 52,
+      "height": 115,
+      "pivot_x": 21.0,
+      "pivot_y": 14.0,
+      "offset_x": 10.0,
+      "offset_y": -4.0,
+      "z_index": 9
+    },
+    "arm_back": {
+      "image": "arm_back.png",
+      "parent": "torso",
+      "width": 68,
+      "height": 76,
+      "pivot_x": 13.0,
+      "pivot_y": 14.0,
+      "offset_x": 18.0,
+      "offset_y": -60.0,
+      "z_index": 2
+    },
+    "arm_front": {
+      "image": "arm_front.png",
+      "parent": "torso",
+      "width": 45,
+      "height": 75,
+      "pivot_x": 24.0,
+      "pivot_y": 17.0,
+      "offset_x": -8.0,
+      "offset_y": -58.0,
+      "z_index": 10
+    },
+    "forearm_front": {
+      "image": "forearm_front.png",
+      "parent": "arm_front",
+      "width": 116,
+      "height": 62,
+      "pivot_x": 17.0,
+      "pivot_y": 21.0,
+      "offset_x": -4.0,
+      "offset_y": 42.0,
+      "z_index": 11
+    },
+    "thigh_front": {
+      "image": "thigh_front.png",
+      "parent": "torso",
+      "width": 51,
+      "height": 85,
+      "pivot_x": 25.0,
+      "pivot_y": 19.0,
+      "offset_x": -2.0,
+      "offset_y": 14.0,
+      "z_index": 6
+    },
+    "shin_front": {
+      "image": "shin_front.png",
+      "parent": "thigh_front",
+      "width": 61,
+      "height": 73,
+      "pivot_x": 22.0,
+      "pivot_y": 16.0,
+      "offset_x": 1.0,
+      "offset_y": 48.0,
+      "z_index": 5
+    },
+    "thigh_back": {
+      "image": "thigh_back.png",
+      "parent": "torso",
+      "width": 51,
+      "height": 85,
+      "pivot_x": 25.0,
+      "pivot_y": 19.0,
+      "offset_x": 10.0,
+      "offset_y": 12.0,
+      "z_index": 4
+    },
+    "shin_back": {
+      "image": "shin_back.png",
+      "parent": "thigh_back",
+      "width": 61,
+      "height": 73,
+      "pivot_x": 22.0,
+      "pivot_y": 16.0,
+      "offset_x": 1.0,
+      "offset_y": 48.0,
+      "z_index": 3
+    }
+  },
+  "animations": {
+    "idle": {
+      "fps": 15,
+      "loop": true,
+      "frame_count": 16,
+      "keyframes": [
+        {
+          "frame": 0,
+          "bones": {
+            "torso": {
+              "angle": 0.0,
+              "dx": 0.7,
+              "dy": 0.0
+            },
+            "cape_back": {
+              "angle": -5.02,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": 1.45,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -4.56,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -8.16,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -6.44,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -5.69,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 1,
+          "bones": {
+            "torso": {
+              "angle": 0.57,
+              "dx": 0.65,
+              "dy": 0.04
+            },
+            "cape_back": {
+              "angle": -3.78,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": 0.61,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -3.63,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -6.48,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -7.97,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -7.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -1.26,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 0.69,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -1.18,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 0.61,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 2,
+          "bones": {
+            "torso": {
+              "angle": 1.06,
+              "dx": 0.49,
+              "dy": 0.07
+            },
+            "cape_back": {
+              "angle": -1.96,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -0.32,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -2.15,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -4.73,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -9.5,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -9.37,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -2.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 1.27,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -2.19,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 1.13,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 3,
+          "bones": {
+            "torso": {
+              "angle": 1.39,
+              "dx": 0.27,
+              "dy": 0.1
+            },
+            "cape_back": {
+              "angle": 0.15,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -1.21,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -0.34,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -3.18,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -10.81,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -11.51,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -3.05,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 1.66,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -2.87,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 1.48,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 4,
+          "bones": {
+            "torso": {
+              "angle": 1.5,
+              "dx": 0.0,
+              "dy": 0.11
+            },
+            "cape_back": {
+              "angle": 2.25,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -1.91,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 1.51,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -2.05,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -11.68,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -13.42,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -3.3,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 1.8,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -3.1,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 1.6,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 5,
+          "bones": {
+            "torso": {
+              "angle": 1.39,
+              "dx": -0.27,
+              "dy": 0.1
+            },
+            "cape_back": {
+              "angle": 4.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -2.32,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 3.14,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -1.53,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -12.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -14.81,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -3.05,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 1.66,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -2.87,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 1.48,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 6,
+          "bones": {
+            "torso": {
+              "angle": 1.06,
+              "dx": -0.49,
+              "dy": 0.07
+            },
+            "cape_back": {
+              "angle": 5.14,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -2.38,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 4.29,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -1.68,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -11.71,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -15.46,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -2.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 1.27,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -2.19,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 1.13,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 7,
+          "bones": {
+            "torso": {
+              "angle": 0.57,
+              "dx": -0.65,
+              "dy": 0.04
+            },
+            "cape_back": {
+              "angle": 5.5,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -2.07,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 4.79,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -2.5,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -10.85,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -15.29,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -1.26,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 0.69,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -1.18,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 0.61,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 8,
+          "bones": {
+            "torso": {
+              "angle": 0.0,
+              "dx": -0.7,
+              "dy": 0.0
+            },
+            "cape_back": {
+              "angle": 5.02,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -1.45,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 4.56,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -3.84,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -9.56,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -14.31,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 9,
+          "bones": {
+            "torso": {
+              "angle": -0.57,
+              "dx": -0.65,
+              "dy": -0.03
+            },
+            "cape_back": {
+              "angle": 3.78,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -0.61,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 3.63,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -5.52,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -8.03,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -12.67,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 1.26,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": -0.69,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 1.18,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -0.61,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 10,
+          "bones": {
+            "torso": {
+              "angle": -1.06,
+              "dx": -0.49,
+              "dy": -0.04
+            },
+            "cape_back": {
+              "angle": 1.96,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": 0.32,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 2.15,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -7.27,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -6.5,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -10.63,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 2.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": -1.27,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 2.19,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -1.13,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 11,
+          "bones": {
+            "torso": {
+              "angle": -1.39,
+              "dx": -0.27,
+              "dy": -0.05
+            },
+            "cape_back": {
+              "angle": -0.15,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": 1.21,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 0.34,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -8.82,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -5.19,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -8.49,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 3.05,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": -1.66,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 2.87,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -1.48,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 12,
+          "bones": {
+            "torso": {
+              "angle": -1.5,
+              "dx": -0.0,
+              "dy": -0.06
+            },
+            "cape_back": {
+              "angle": -2.25,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": 1.91,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -1.51,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -9.95,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -4.32,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -6.58,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 3.3,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": -1.8,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 3.1,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -1.6,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 13,
+          "bones": {
+            "torso": {
+              "angle": -1.39,
+              "dx": 0.27,
+              "dy": -0.05
+            },
+            "cape_back": {
+              "angle": -4.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": 2.32,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -3.14,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -10.47,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -4.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -5.19,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 3.05,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": -1.66,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 2.87,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -1.48,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 14,
+          "bones": {
+            "torso": {
+              "angle": -1.06,
+              "dx": 0.49,
+              "dy": -0.04
+            },
+            "cape_back": {
+              "angle": -5.14,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": 2.38,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -4.29,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -10.32,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -4.29,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -4.54,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 2.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": -1.27,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 2.19,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -1.13,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 15,
+          "bones": {
+            "torso": {
+              "angle": -0.57,
+              "dx": 0.65,
+              "dy": -0.03
+            },
+            "cape_back": {
+              "angle": -5.5,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": 2.07,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -4.79,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -9.5,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -5.15,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -4.71,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 1.26,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": -0.69,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 1.18,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -0.61,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        }
+      ]
+    },
+    "moving": {
+      "fps": 15,
+      "loop": true,
+      "frame_count": 14,
+      "keyframes": [
+        {
+          "frame": 0,
+          "bones": {
+            "torso": {
+              "angle": 3.46,
+              "dx": -0.48,
+              "dy": -3.54
+            },
+            "cape_back": {
+              "angle": 5.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -0.9,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -0.98,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -17.18,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -6.42,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -17.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -23.73,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 2.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 18.81,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 12.75,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 1,
+          "bones": {
+            "torso": {
+              "angle": 5.54,
+              "dx": 1.54,
+              "dy": -3.53
+            },
+            "cape_back": {
+              "angle": 10.48,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -3.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 2.9,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -23.67,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": 0.88,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -13.51,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -19.88,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 5.01,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 16.98,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 15.26,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 2,
+          "bones": {
+            "torso": {
+              "angle": 6.84,
+              "dx": 2.4,
+              "dy": -6.71
+            },
+            "cape_back": {
+              "angle": 18.28,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -5.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 10.62,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -28.24,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": 6.02,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -9.23,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -13.38,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 9.41,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 4.01,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 22.16,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 3,
+          "bones": {
+            "torso": {
+              "angle": 6.38,
+              "dx": 1.45,
+              "dy": -7.29
+            },
+            "cape_back": {
+              "angle": 22.86,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -6.65,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 16.36,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -30.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": 7.99,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -5.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -9.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 8.92,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -5.8,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 27.78,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 4,
+          "bones": {
+            "torso": {
+              "angle": 4.5,
+              "dx": -0.59,
+              "dy": -3.91
+            },
+            "cape_back": {
+              "angle": 20.77,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -5.04,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 15.81,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -28.58,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": 6.4,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -4.15,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 0.14,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 4.64,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -12.07,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 20.85,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 5,
+          "bones": {
+            "torso": {
+              "angle": 2.63,
+              "dx": -2.19,
+              "dy": -4.34
+            },
+            "cape_back": {
+              "angle": 13.58,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -2.26,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 9.38,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -24.28,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": 1.56,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -4.37,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 6.69,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 2.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -24.15,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 7.22,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 6,
+          "bones": {
+            "torso": {
+              "angle": 2.16,
+              "dx": -2.14,
+              "dy": -6.02
+            },
+            "cape_back": {
+              "angle": 6.71,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -0.42,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 1.9,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -17.94,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -5.57,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -6.5,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 11.85,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 6.22,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -24.34,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 4.52,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 7,
+          "bones": {
+            "torso": {
+              "angle": 3.46,
+              "dx": -0.48,
+              "dy": -4.82
+            },
+            "cape_back": {
+              "angle": 5.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -0.9,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -0.98,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -10.82,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -13.58,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -10.11,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 18.81,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 12.75,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -23.73,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 2.0,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 8,
+          "bones": {
+            "torso": {
+              "angle": 5.54,
+              "dx": 1.54,
+              "dy": -4.36
+            },
+            "cape_back": {
+              "angle": 10.48,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -3.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 2.9,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -4.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -20.88,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -14.49,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 16.98,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 15.26,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -19.88,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 5.01,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 9,
+          "bones": {
+            "torso": {
+              "angle": 6.84,
+              "dx": 2.4,
+              "dy": -7.26
+            },
+            "cape_back": {
+              "angle": 18.28,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -5.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 10.62,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 0.24,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -26.02,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -18.77,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 4.01,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 22.16,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -13.38,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 9.41,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 10,
+          "bones": {
+            "torso": {
+              "angle": 6.38,
+              "dx": 1.45,
+              "dy": -7.95
+            },
+            "cape_back": {
+              "angle": 22.86,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -6.65,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 16.36,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 2.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -27.99,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -22.11,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -5.8,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 27.78,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": -9.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 8.92,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 11,
+          "bones": {
+            "torso": {
+              "angle": 4.5,
+              "dx": -0.59,
+              "dy": -4.8
+            },
+            "cape_back": {
+              "angle": 20.77,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -5.04,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 15.81,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 0.58,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -26.4,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -23.85,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -12.07,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 20.85,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 0.14,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 4.64,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 12,
+          "bones": {
+            "torso": {
+              "angle": 2.63,
+              "dx": -2.19,
+              "dy": -2.89
+            },
+            "cape_back": {
+              "angle": 13.58,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -2.26,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 9.38,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -3.72,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -21.56,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -23.63,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -24.15,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 7.22,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 6.69,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 2.0,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 13,
+          "bones": {
+            "torso": {
+              "angle": 2.16,
+              "dx": -2.14,
+              "dy": -4.47
+            },
+            "cape_back": {
+              "angle": 6.71,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -0.42,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 1.9,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -10.06,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -14.43,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -21.5,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -24.34,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 4.52,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 11.85,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 6.22,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        }
+      ]
+    },
+    "attacking": {
+      "fps": 15,
+      "loop": true,
+      "frame_count": 14,
+      "impact_frame": 7,
+      "keyframes": [
+        {
+          "frame": 0,
+          "bones": {
+            "torso": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "cape_back": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 1,
+          "bones": {
+            "torso": {
+              "angle": -2.07,
+              "dx": -4.0,
+              "dy": -0.25
+            },
+            "cape_back": {
+              "angle": -2.59,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -1.81,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -3.11,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -14.26,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -31.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -12.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -1.56,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 1.88,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 1.25,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 0.62,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 2,
+          "bones": {
+            "torso": {
+              "angle": -5.93,
+              "dx": -8.0,
+              "dy": 0.08
+            },
+            "cape_back": {
+              "angle": -7.41,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -5.19,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -8.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -40.74,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -62.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -24.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -5.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 6.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 4.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 2.0,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 3,
+          "bones": {
+            "torso": {
+              "angle": -8.0,
+              "dx": -9.0,
+              "dy": 1.09
+            },
+            "cape_back": {
+              "angle": -10.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -7.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -12.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -55.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -90.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -30.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -8.44,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 10.12,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 6.75,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 3.38,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 4,
+          "bones": {
+            "torso": {
+              "angle": -3.0,
+              "dx": -10.0,
+              "dy": -1.44
+            },
+            "cape_back": {
+              "angle": -0.67,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -6.84,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": -3.7,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -58.5,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -118.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -36.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -10.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 12.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 8.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 4.0,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 5,
+          "bones": {
+            "torso": {
+              "angle": 2.0,
+              "dx": 2.0,
+              "dy": -3.3
+            },
+            "cape_back": {
+              "angle": 16.67,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -6.5,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 11.7,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -62.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -122.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -32.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -13.63,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 13.04,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 11.63,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 1.41,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 6,
+          "bones": {
+            "torso": {
+              "angle": 8.0,
+              "dx": 14.0,
+              "dy": -2.47
+            },
+            "cape_back": {
+              "angle": 26.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -6.16,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 20.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": -24.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -70.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": -8.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -20.37,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 14.96,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 18.37,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -3.41,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 7,
+          "bones": {
+            "torso": {
+              "angle": 14.0,
+              "dx": 24.0,
+              "dy": -1.06
+            },
+            "cape_back": {
+              "angle": 31.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -6.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 24.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 14.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -24.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": 24.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -24.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 16.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 22.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -6.0,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 8,
+          "bones": {
+            "torso": {
+              "angle": 11.0,
+              "dx": 20.0,
+              "dy": -1.76
+            },
+            "cape_back": {
+              "angle": 36.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -4.96,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 28.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 11.93,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -16.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": 28.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -20.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 13.93,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 18.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -5.22,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 9,
+          "bones": {
+            "torso": {
+              "angle": 7.5,
+              "dx": 14.5,
+              "dy": -3.03
+            },
+            "cape_back": {
+              "angle": 27.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -3.04,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 20.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 8.07,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -13.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": 19.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -15.11,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 10.07,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 13.11,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -3.78,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 10,
+          "bones": {
+            "torso": {
+              "angle": 4.0,
+              "dx": 9.0,
+              "dy": -2.29
+            },
+            "cape_back": {
+              "angle": 18.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -2.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 12.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 6.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -10.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": 10.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -12.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 8.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 10.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -3.0,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 11,
+          "bones": {
+            "torso": {
+              "angle": 2.96,
+              "dx": 6.67,
+              "dy": -1.64
+            },
+            "cape_back": {
+              "angle": 13.33,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -1.48,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 8.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 4.44,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -7.41,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": 7.41,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -8.89,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 5.93,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 7.41,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -2.22,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 12,
+          "bones": {
+            "torso": {
+              "angle": 1.04,
+              "dx": 2.33,
+              "dy": 0.11
+            },
+            "cape_back": {
+              "angle": 4.67,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": -0.52,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 3.11,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 1.56,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": -2.59,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": 2.59,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": -3.11,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 2.07,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 2.59,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": -0.78,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        },
+        {
+          "frame": 13,
+          "bones": {
+            "torso": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "cape_back": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "head": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "beard": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_back": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "arm_front": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "forearm_front": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_front": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_front": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "thigh_back": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            },
+            "shin_back": {
+              "angle": 0.0,
+              "dx": 0.0,
+              "dy": 0.0
+            }
+          }
+        }
+      ]
+    }
+  }
+}

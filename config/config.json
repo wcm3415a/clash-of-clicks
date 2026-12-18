@@ -567,19 +567,28 @@
       "clicks_per_sec": 2.0,
       "decision_interval_sec": 4.0,
       "economy_weight": 0.6,
-      "military_weight": 0.4
+      "military_weight": 0.4,
+      "heavy_unit_cooldown_sec": 20.0,
+      "heavy_unit_min_elapsed_sec": 20.0,
+      "max_simultaneous_heavy": 1
     },
     "medium": {
       "clicks_per_sec": 4.5,
       "decision_interval_sec": 2.5,
       "economy_weight": 0.5,
-      "military_weight": 0.5
+      "military_weight": 0.5,
+      "heavy_unit_cooldown_sec": 14.0,
+      "heavy_unit_min_elapsed_sec": 15.0,
+      "max_simultaneous_heavy": 1
     },
     "hard": {
       "clicks_per_sec": 7.5,
       "decision_interval_sec": 1.5,
       "economy_weight": 0.4,
-      "military_weight": 0.6
+      "military_weight": 0.6,
+      "heavy_unit_cooldown_sec": 10.0,
+      "heavy_unit_min_elapsed_sec": 10.0,
+      "max_simultaneous_heavy": 2
     }
   }
 }

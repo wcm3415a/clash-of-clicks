@@ -1407,10 +1407,11 @@ class TestPhase4RobustnessVV(unittest.TestCase):
         engine._units[0].x = 200.0
         engine._units[1].x = 120.0
         engine._units[2].x = 215.0  # à portée des 3 tourelles P1, du velociraptor et du dilophosaure
-        engine.step(0.05)
-
-        ws = engine.get_world_state_dict()
-        atk_types = {a["type"] for a in ws["attacks"]}
+        atk_types: set[str] = set()
+        for _ in range(10):
+            engine.step(0.05)
+            ws = engine.get_world_state_dict()
+            atk_types.update(a["type"] for a in ws["attacks"])
         self.assertTrue(
             {"melee", "ranged", "turret_archer", "turret_canon", "turret_mortier"}.issubset(atk_types)
         )

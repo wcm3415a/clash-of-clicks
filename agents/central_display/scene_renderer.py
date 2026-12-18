@@ -25,6 +25,29 @@ except ImportError:  # pragma: no cover - géré par repli natif dans CentralDis
     ImageFont = None  # type: ignore[assignment]
     PIL_AVAILABLE = False
 
+try:
+    from trex_rig_renderer import SkeletalCutoutRig, TRexSkeletalRig
+except ImportError:  # pragma: no cover
+    SkeletalCutoutRig = None  # type: ignore[misc, assignment]
+    TRexSkeletalRig = None  # type: ignore[misc, assignment]
+
+SKELETAL_RIG_DIRS: dict[str, str] = {
+    "trex": "trex_rig",
+    "velociraptor": "raptor_rig",
+    "dilophosaure": "dilophosaurus_rig",
+    "asterix": "asterix_rig",
+    "panoramix": "panoramix_rig",
+    "obelix": "obelix_rig",
+}
+SKELETAL_RIG_REF_HEIGHTS: dict[str, float] = {
+    "trex": 195.0,
+    "velociraptor": 185.0,
+    "dilophosaure": 195.0,
+    "asterix": 200.0,
+    "panoramix": 250.0,
+    "obelix": 260.0,
+}
+
 RIG_PARTS = ("torso", "arm_front", "arm_back", "leg_front", "leg_back")
 
 CANVAS_W = 864
@@ -32,12 +55,12 @@ CANVAS_H = 492
 SCENE_SCALE = CANVAS_W / 960.0
 
 UNIT_SPRITE_HEIGHTS: dict[str, float] = {
-    "velociraptor": 40.0,
-    "dilophosaure": 42.0,
-    "trex": 68.0,
-    "asterix": 38.0,
-    "panoramix": 44.0,
-    "obelix": 64.0,
+    "velociraptor": 42.0,
+    "dilophosaure": 48.0,
+    "trex": 58.0,
+    "asterix": 44.0,
+    "panoramix": 50.0,
+    "obelix": 60.0,
     "aragorn": 46.0,
     "legolas": 44.0,
     "troll": 68.0,
@@ -71,9 +94,9 @@ UNIT_ANIM_SPECS: dict[str, tuple[float, float, float, float]] = {
 # 3 sockets de défense dédiés par Âge (1..5) en coords normalisées HDV P1 (miroir auto pour P2)
 HDV_TURRET_SOCKETS: dict[int, tuple[dict[str, Any], ...]] = {
     1: (
-        {"is_high": True, "rx": 0.80, "ry": 0.78, "target_h": 44.0},
-        {"is_high": True, "rx": 0.42, "ry": 0.56, "target_h": 44.0},
-        {"is_high": True, "rx": 0.40, "ry": 0.24, "target_h": 42.0},
+        {"is_high": True, "rx": 0.74, "ry": 0.56, "target_h": 40.0, "fg_box": (0.56, 0.49, 0.92, 0.62)},
+        {"is_high": True, "rx": 0.22, "ry": 0.60, "target_h": 40.0},
+        {"is_high": True, "rx": 0.45, "ry": 0.42, "target_h": 36.0, "fg_box": (0.28, 0.36, 0.64, 0.47)},
     ),
     2: (
         {"is_high": True, "rx": 0.82, "ry": 0.57, "target_h": 44.0},
@@ -95,6 +118,13 @@ HDV_TURRET_SOCKETS: dict[int, tuple[dict[str, Any], ...]] = {
         {"is_high": True, "rx": 0.52, "ry": 0.46, "target_h": 44.0},
         {"is_high": True, "rx": 0.52, "ry": 0.24, "target_h": 42.0},
     ),
+}
+
+
+FARM_SLOTS_BY_AGE: dict[int, dict[str, tuple[float, float, float]]] = {
+    1: {
+        "mine_or_1": (292.0, 290.0, 74.0),
+    },
 }
 
 
@@ -120,6 +150,10 @@ class BattlefieldRenderer:
         self._bg_offset_y: int = 0
         self._sprites: dict[str, Any] = {}
         self._rigs: dict[str, dict[str, Any]] = {}
+        self._skeletal_rigs: dict[str, Any] = {}
+        self._trex_rig: Any = None
+        self._raptor_rig: Any = None
+        self._dilophosaure_rig: Any = None
         self._scaled_cache: dict[tuple[str, int, int], Any] = {}
         self._rig_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
         self._rot_limb_cache: dict[tuple[int, int, float, float], tuple[Any, float, float]] = {}
@@ -214,7 +248,7 @@ class BattlefieldRenderer:
                 continue
             try:
                 im = Image.open(png_path).convert("RGBA")
-                if png_path.stem.startswith(("hdv_", "turret_", "farm_", "unit_iron_man", "unit_mandalorien")):
+                if png_path.stem.startswith(("hdv_", "turret_", "farm_", "unit_iron_man", "unit_mandalorien", "unit_velociraptor", "unit_dilophosaure", "unit_trex")):
                     im = self._strip_baked_shadow(im)
                 self._sprites[png_path.stem] = im
             except Exception:
@@ -235,6 +269,19 @@ class BattlefieldRenderer:
                             break
                 if len(parts) == len(RIG_PARTS):
                     self._rigs[unit_dir.name] = parts
+
+        self._skeletal_rigs.clear()
+        if SkeletalCutoutRig is not None:
+            for unit_id, folder_name in SKELETAL_RIG_DIRS.items():
+                rig_dir = self._sprites_dir.parent / folder_name
+                if (rig_dir / "rig.json").is_file():
+                    try:
+                        self._skeletal_rigs[unit_id] = SkeletalCutoutRig(rig_dir)
+                    except Exception:
+                        continue
+        self._trex_rig = self._skeletal_rigs.get("trex")
+        self._raptor_rig = self._skeletal_rigs.get("velociraptor")
+        self._dilophosaure_rig = self._skeletal_rigs.get("dilophosaure")
 
         try:
             self._font_badge = ImageFont.truetype("arialbd.ttf", 11)
@@ -611,7 +658,10 @@ class BattlefieldRenderer:
         slot_by_order = {b: idx for idx, b in enumerate(farm_order)}
         placed: list[tuple[float, int, str, int, float, float, float]] = []
         for pid, b_id, age_lvl in missing:
-            if b_id in fixed_slots:
+            age_slots = FARM_SLOTS_BY_AGE.get(age_lvl, fixed_slots)
+            if b_id in age_slots:
+                cx_p1, base_y, target_h = age_slots[b_id]
+            elif b_id in fixed_slots:
                 cx_p1, base_y, target_h = fixed_slots[b_id]
             else:
                 idx = slot_by_order.get(b_id, 0) % len(fallback_slots)
@@ -1017,14 +1067,15 @@ class BattlefieldRenderer:
 
             uid_hash = sum((i + 1) * ord(ch) for i, ch in enumerate(uid))
             depth_y = ((uid_hash % 17) - 8) * 0.85
-            lunge_dx = melee_lunge.get(uid, 0.0)
+            is_skeletal = u_type in self._skeletal_rigs
+            lunge_dx = 0.0 if is_skeletal else melee_lunge.get(uid, 0.0)
 
             freq, amp, max_rot, max_sq = UNIT_ANIM_SPECS.get(u_type, (0.45, 3.5, 4.0, 0.04))
             gait_dy = 0.0
             rot_deg = 0.0
             squash = 0.0
             phase = (world_seq * freq + (uid_hash % 13) * 0.45) if is_air else (x_norm * 135.0 + (uid_hash % 13) * 0.45)
-            if status == "running":
+            if status == "running" and not is_skeletal:
                 if u_state == "moving":
                     sin_p = math.sin(phase)
                     gait_dy = (sin_p * amp) if is_air else (-abs(sin_p) * amp)
@@ -1077,41 +1128,75 @@ class BattlefieldRenderer:
             air_off = 54.0 if is_air else 0.0
 
             base_h = UNIT_SPRITE_HEIGHTS.get(u_type, 44.0)
-            rig_res = self._draw_articulated_unit(
-                canvas,
-                u_type,
-                owner,
-                cx,
-                ground_y,
-                air_off,
-                gait_dy,
-                phase,
-                u_state,
-                status,
-                attack_prog_by_uid.get(uid),
-                base_h,
-            )
-            if rig_res is not None:
-                top_y, bar_max_w = rig_res
-            else:
-                spr = self._get_scaled(f"unit_{u_type}_p{owner}", base_h)
-                if spr is not None:
-                    sw_px = max(8, int(round(spr.width * (1.0 + squash))))
-                    sh_px = max(8, int(round(spr.height * (1.0 - squash))))
-                    anim_spr = spr if (sw_px == spr.width and sh_px == spr.height) else spr.resize((sw_px, sh_px), Image.Resampling.BILINEAR)
-                    if abs(rot_deg) >= 0.6:
-                        anim_spr = anim_spr.rotate(rot_deg, resample=Image.Resampling.BILINEAR, expand=True)
-                    ix = cx - anim_spr.width * 0.5
-                    iy = max(4.0, ground_y - air_off + gait_dy - anim_spr.height)
-                    self._paste_rgba(canvas, anim_spr, ix, iy)
-                    top_y = iy
-                    bar_max_w = max(24.0, min(46.0, spr.width * 0.62))
+            skel_rig = self._skeletal_rigs.get(u_type)
+            if skel_rig is not None:
+                raw_anim = (
+                    "idle"
+                    if (status != "running" or paused)
+                    else str(u.get("anim_state", u_state))
+                )
+                anim_name = (
+                    raw_anim
+                    if raw_anim in ("idle", "moving", "attacking")
+                    else "moving"
+                )
+                if "anim_frame" in u and u["anim_frame"] is not None:
+                    frame_float = float(u["anim_frame"])
+                elif anim_name == "attacking" and uid in attack_prog_by_uid:
+                    atk_len = len(skel_rig.animations["attacking"]["keyframes"])
+                    frame_float = float(attack_prog_by_uid[uid]) * max(1.0, atk_len - 1.0)
                 else:
-                    col = (66, 165, 245, 255) if owner == 1 else (239, 83, 80, 255)
-                    ix, iy = cx - 14.0, ground_y - air_off + gait_dy - 32.0
-                    dyn_draw.rounded_rectangle((ix, iy, ix + 28, iy + 32), radius=6, fill=col, outline=(255, 213, 79, 255), width=2)
-                    top_y = iy
-                    bar_max_w = 28.0
+                    frame_float = float(world_seq) + (uid_hash % 7) * 0.7
+                ref_h = SKELETAL_RIG_REF_HEIGHTS.get(u_type, 175.0)
+                scale = base_h / ref_h
+                skel_img, lrx, lgy, _ltop = skel_rig.render_sprite(
+                    anim_name, frame_float, scale=scale, owner=owner
+                )
+                ix = cx - lrx
+                iy = ground_y - lgy
+                self._paste_rgba(canvas, skel_img, ix, iy)
+                top_y = ground_y - base_h
+                bar_max_w = max(24.0, min(56.0, skel_img.width * 0.42))
+            else:
+                rig_res = (
+                    None
+                    if u_type in ("velociraptor", "dilophosaure", "trex")
+                    else self._draw_articulated_unit(
+                        canvas,
+                        u_type,
+                        owner,
+                        cx,
+                        ground_y,
+                        air_off,
+                        gait_dy,
+                        phase,
+                        u_state,
+                        status,
+                        attack_prog_by_uid.get(uid),
+                        base_h,
+                    )
+                )
+                if rig_res is not None:
+                    top_y, bar_max_w = rig_res
+                else:
+                    spr = self._get_scaled(f"unit_{u_type}_p{owner}", base_h)
+                    if spr is not None:
+                        sw_px = max(8, int(round(spr.width * (1.0 + squash))))
+                        sh_px = max(8, int(round(spr.height * (1.0 - squash))))
+                        anim_spr = spr if (sw_px == spr.width and sh_px == spr.height) else spr.resize((sw_px, sh_px), Image.Resampling.BILINEAR)
+                        if abs(rot_deg) >= 0.6:
+                            anim_spr = anim_spr.rotate(rot_deg, resample=Image.Resampling.BILINEAR, expand=True)
+                        ix = cx - anim_spr.width * 0.5
+                        iy = max(4.0, ground_y - air_off + gait_dy - anim_spr.height)
+                        self._paste_rgba(canvas, anim_spr, ix, iy)
+                        top_y = iy
+                        bar_max_w = max(24.0, min(46.0, spr.width * 0.62))
+                    else:
+                        col = (66, 165, 245, 255) if owner == 1 else (239, 83, 80, 255)
+                        ix, iy = cx - 14.0, ground_y - air_off + gait_dy - 32.0
+                        dyn_draw.rounded_rectangle((ix, iy, ix + 28, iy + 32), radius=6, fill=col, outline=(255, 213, 79, 255), width=2)
+                        top_y = iy
+                        bar_max_w = 28.0
 
             u_hp = max(0, int(u.get("hp", 1)))
             u_max = max(1, int(u.get("max_hp", 1)))

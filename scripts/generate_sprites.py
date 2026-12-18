@@ -1328,6 +1328,13 @@ def render_unit_sprite(unit_id: str, player_id: int) -> Image.Image:
 def render_farm_sprite(building_id: str, player_id: int, age: int | None = None) -> Image.Image:
     tw, th = TARGET_SIZES["farm"]
     target_age = 1 if age is None else max(1, min(5, int(age)))
+    raw_age_path = RAW_DIR / f"farm_{building_id}_age_{target_age}.png"
+    raw_default_path = RAW_DIR / f"farm_{building_id}.png"
+    chosen_raw = raw_age_path if raw_age_path.exists() else (raw_default_path if target_age == 1 and raw_default_path.exists() else None)
+    if chosen_raw is not None:
+        with Image.open(chosen_raw) as raw:
+            subj = _extract_subject_rgba(raw)
+        return _compose_final_sprite(subj, tw, th, player_id, is_air=False)
     master = render_svg_to_image(build_farm_svg(building_id, target_age), size=864)
     return _compose_final_sprite(master, tw, th, player_id, is_air=False)
 
