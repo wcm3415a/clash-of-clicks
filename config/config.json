@@ -417,6 +417,24 @@
       "kill_reward_gold": 1350,
       "kill_reward_xp": 780,
       "shape_color": "#78909C"
+    },
+    {
+      "id": "dark_vador",
+      "name": "Dark Vador",
+      "age_required": 5,
+      "cost": 5500,
+      "hp": 11500,
+      "damage": 480,
+      "attack_speed": 0.7,
+      "range": 40.0,
+      "speed": 26.0,
+      "aoe_radius": 75.0,
+      "is_air": false,
+      "is_healer": false,
+      "is_explosive": false,
+      "kill_reward_gold": 2500,
+      "kill_reward_xp": 1400,
+      "shape_color": "#D32F2F"
     }
   ],
   "turrets": [
@@ -558,7 +576,7 @@
         "id": "elite",
         "name": "Géants & Tanks",
         "color": "#AB47BC",
-        "units": ["trex", "obelix", "troll", "hulk", "at_st"]
+        "units": ["trex", "obelix", "troll", "hulk", "at_st", "dark_vador"]
       }
     ]
   },

@@ -41,6 +41,7 @@ SKELETAL_RIG_DIRS: dict[str, str] = {
     "aragorn": "aragorn_rig",
     "legolas": "legolas_rig",
     "troll": "dwarf_rig",
+    "dark_vador": "vader_rig",
 }
 SKELETAL_RIG_REF_HEIGHTS: dict[str, float] = {
     "trex": 195.0,
@@ -52,6 +53,7 @@ SKELETAL_RIG_REF_HEIGHTS: dict[str, float] = {
     "aragorn": 430.0,
     "legolas": 420.0,
     "troll": 230.0,
+    "dark_vador": 250.0,
 }
 BASE_RIG_DIRS: dict[int, str] = {
     1: "jurassic_base_rig",
@@ -81,6 +83,7 @@ UNIT_SPRITE_HEIGHTS: dict[str, float] = {
     "jedi": 46.0,
     "mandalorien": 48.0,
     "at_st": 72.0,
+    "dark_vador": 62.0,
 }
 
 # (cadence rad/pas, amplitude rebond px, amplitude rotation degrés, squash max)
@@ -134,7 +137,12 @@ HDV_TURRET_SOCKETS: dict[int, tuple[dict[str, Any], ...]] = {
 
 FARM_SLOTS_BY_AGE: dict[int, dict[str, tuple[float, float, float]]] = {
     1: {
-        "mine_or_1": (292.0, 290.0, 74.0),
+        "mine_or_1": (262.0, 276.0, 74.0),
+    },
+    2: {
+        "ferme_clics": (281.0, 226.0, 74.0),
+        "mine_or_1": (212.0, 261.0, 66.0),
+        "cabane_ouvrier": (339.0, 276.0, 64.0),
     },
 }
 

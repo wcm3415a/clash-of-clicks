@@ -42,6 +42,7 @@ SKELETAL_UNIT_ANIM_SPECS: dict[str, tuple[float, float, float, float]] = {
     "aragorn": (15.0, 12.0, 14.0, 7.0),
     "legolas": (15.0, 12.0, 14.0, 7.0),
     "troll": (15.0, 14.0, 15.0, 8.0),
+    "dark_vador": (15.0, 14.0, 15.0, 8.0),
 }
 
 
@@ -851,7 +852,7 @@ class GameEngine(metaclass=Singleton):
             style = "repulsor"
         elif unit.unit_type in ("mandalorien", "at_st"):
             style = "laser"
-        elif unit.unit_type == "jedi":
+        elif unit.unit_type in ("jedi", "dark_vador"):
             style = "lightsaber"
         elif unit.aoe_radius > 0.0:
             style = "aoe_cleave"

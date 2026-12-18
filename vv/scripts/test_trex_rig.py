@@ -645,5 +645,62 @@ class TestAge3LotrSkeletalRigs(unittest.TestCase):
             self.assertLess(target.hp, hp_init, f"{unit_id} did not hit at impact_frame={exp_impact}")
 
 
+class TestDarkVadorAge5(unittest.TestCase):
+    def test_vader_rig_and_game_engine_lightsaber_impact(self) -> None:
+        rig_dir = ROOT_DIR / "assets" / "vader_rig"
+        self.assertTrue((rig_dir / "rig.json").is_file())
+        rig = TRexSkeletalRig(rig_dir)
+        self.assertEqual(len(rig.bones), 11)
+        self.assertEqual(rig.impact_frame, 8)
+        self.assertAlmostEqual(rig.ground_offset_px, 100.0, places=3)
+        self.assertEqual([int(rig.bones[n]["z_index"]) for n in rig.draw_order], list(range(1, 12)))
+
+        img_j1, lrx1, lgy1, _ = rig.render_sprite("attacking", 8.0, scale=0.25, owner=1)
+        img_j2, lrx2, lgy2, _ = rig.render_sprite("attacking", 8.0, scale=0.25, owner=2)
+        self.assertEqual(img_j1.size, img_j2.size)
+        self.assertAlmostEqual(lrx1, lrx2, places=3)
+        self.assertAlmostEqual(lgy1, lgy2, places=3)
+        a1 = img_j1.getchannel("A").tobytes()
+        a2 = img_j2.transpose(Image.Transpose.FLIP_LEFT_RIGHT).getchannel("A").tobytes()
+        self.assertEqual(sum(abs(x - y) for x, y in zip(a1, a2)), 0)
+
+        renderer = BattlefieldRenderer(SPRITES_DIR)
+        self.assertIn("dark_vador", renderer._skeletal_rigs)
+
+        _ensure_stub_ingescape()
+        if str(GAME_ENGINE_DIR) not in sys.path:
+            sys.path.insert(0, str(GAME_ENGINE_DIR))
+        from GameEngine import GameEngine  # noqa: E402
+
+        engine = GameEngine(ROOT_DIR / "config" / "config.json")
+        engine.on_reset_game()
+        engine._match_status = "running"
+        engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": "dark_vador"}))
+        engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "at_st"}))
+        vader, target = engine._units[0], engine._units[1]
+        vader.x = 400.0
+        target.x = 420.0
+        hp_init = target.hp
+
+        dt = 1.0 / 60.0
+        for _ in range(31):
+            engine.step(dt)
+            self.assertLess(vader.anim_frame, 8.0)
+            self.assertEqual(target.hp, hp_init)
+
+        engine.step(dt)
+        self.assertGreaterEqual(vader.anim_frame, 8.0)
+        self.assertLess(target.hp, hp_init)
+        ws = engine.get_world_state_dict()
+        self.assertTrue(any(a["style"] == "lightsaber" for a in ws["attacks"]))
+
+    def test_ui_displays_4_troop_buttons_for_age_5(self) -> None:
+        cfg = json.loads((ROOT_DIR / "config" / "config.json").read_text(encoding="utf-8"))
+        age5_units = [u for u in cfg["units"] if int(u["age_required"]) == 5]
+        self.assertEqual(len(age5_units), 4)
+        self.assertEqual(age5_units[-1]["id"], "dark_vador")
+        self.assertEqual(age5_units[-1]["cost"], 5500)
+
+
 if __name__ == "__main__":
     unittest.main()

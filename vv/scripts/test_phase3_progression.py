@@ -699,15 +699,15 @@ class TestPhase3ProgressionVV(unittest.TestCase):
         sys_agents = _wire_solo_vs_ai(MOCK_BUS)
         engine: GameEngine = sys_agents["engine"]
 
-        # 1. Vérifier que les 15 unités de config.json sont acceptées par GameEngine
-        self.assertEqual(len(self.cfg["units"]), 15)
+        # 1. Vérifier que les 16 unités de config.json sont acceptées par GameEngine
+        self.assertEqual(len(self.cfg["units"]), 16)
         MOCK_BUS.set_active_agent("GameEngineAgent")
         for u_cfg in self.cfg["units"]:
             ok = engine.on_validated_action(
                 1, json.dumps({"player_id": 1, "category": "troop", "item_id": u_cfg["id"]})
             )
             self.assertTrue(ok, f"Spawn échoué pour {u_cfg['id']}")
-        self.assertEqual(len(engine.get_world_state_dict()["units"]), 15)
+        self.assertEqual(len(engine.get_world_state_dict()["units"]), 16)
 
         # Vérifier que chaque unité attaque efficacement l'HDV ennemi
         for u_cfg in self.cfg["units"]:
@@ -730,6 +730,7 @@ class TestPhase3ProgressionVV(unittest.TestCase):
                     "aragorn",
                     "legolas",
                     "troll",
+                    "dark_vador",
                 )
                 else 1
             )

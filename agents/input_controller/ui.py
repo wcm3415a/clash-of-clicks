@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -272,6 +273,105 @@ class ClickerUI:
     def right_tab(self) -> str:
         return self._right_tab
 
+    @staticmethod
+    def _render_rig_portrait_surface(
+        rig_dir: Path, player_id: int, has_display: bool
+    ) -> pygame.Surface | None:
+        """Assemble la pose idle (frame 0) d'un rig squelettique en portrait Pygame RGBA."""
+        try:
+            from PIL import Image
+        except ImportError:
+            return None
+        try:
+            data = json.loads((rig_dir / "rig.json").read_text(encoding="utf-8"))
+            bones: dict[str, dict[str, Any]] = data["bones"]
+            canvas_ref = data.get("meta", {}).get("canvas_reference", {})
+            cw = int(canvas_ref.get("width", 420))
+            ch = int(canvas_ref.get("height", 320))
+            rx = float(canvas_ref.get("root_x", cw * 0.5))
+            ry = float(canvas_ref.get("root_y", ch * 0.5))
+            kfs = data.get("animations", {}).get("idle", {}).get("keyframes", [])
+            pose = kfs[0]["bones"] if kfs else {}
+
+            ordered: list[str] = []
+            visited: set[str] = set()
+
+            def _visit(name: str) -> None:
+                if name in visited:
+                    return
+                parent = bones[name]["parent"]
+                if parent is not None:
+                    _visit(str(parent))
+                visited.add(name)
+                ordered.append(name)
+
+            for b_name in bones:
+                _visit(b_name)
+
+            world: dict[str, tuple[float, float, float]] = {}
+            for name in ordered:
+                b = bones[name]
+                k = pose.get(name, {})
+                dx = float(k.get("dx", 0.0))
+                dy = float(k.get("dy", 0.0))
+                ang = float(k.get("angle", 0.0))
+                parent = b["parent"]
+                if parent is None:
+                    world[name] = (rx + dx, ry + dy, ang)
+                else:
+                    px, py, pang = world[str(parent)]
+                    rad = math.radians(pang)
+                    c, s = math.cos(rad), math.sin(rad)
+                    lx = float(b["offset_x"]) + dx
+                    ly = float(b["offset_y"]) + dy
+                    world[name] = (px + lx * c - ly * s, py + lx * s + ly * c, pang + ang)
+
+            canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+            for name in sorted(bones.keys(), key=lambda n: int(bones[n]["z_index"])):
+                b = bones[name]
+                im = Image.open(rig_dir / b["image"]).convert("RGBA")
+                wx, wy, wang = world[name]
+                px, py = float(b["pivot_x"]), float(b["pivot_y"])
+                rad = math.radians(-wang)
+                c, s = math.cos(rad), math.sin(rad)
+                affine = (c, -s, px - c * wx + s * wy, s, c, py - s * wx - c * wy)
+                warped = im.transform((cw, ch), Image.Transform.AFFINE, affine, resample=Image.Resampling.BILINEAR)
+                canvas = Image.alpha_composite(canvas, warped)
+
+            bbox = canvas.getbbox()
+            if bbox:
+                canvas = canvas.crop(bbox)
+            if int(player_id) == 2:
+                arr = np.array(canvas, dtype=np.float32)
+                r, g, b_ch, a = arr[..., 0] / 255.0, arr[..., 1] / 255.0, arr[..., 2] / 255.0, arr[..., 3]
+                cmax = np.maximum(np.maximum(r, g), b_ch)
+                cmin = np.minimum(np.minimum(r, g), b_ch)
+                delta = cmax - cmin + 1e-8
+                sat = np.where(cmax > 1e-5, delta / (cmax + 1e-8), 0.0)
+                hue = np.zeros_like(cmax)
+                m_r = cmax == r
+                m_g = (cmax == g) & (~m_r)
+                m_b = (~m_r) & (~m_g)
+                hue[m_r] = 60.0 * (((g[m_r] - b_ch[m_r]) / delta[m_r]) % 6.0)
+                hue[m_g] = 60.0 * (((b_ch[m_g] - r[m_g]) / delta[m_g]) + 2.0)
+                hue[m_b] = 60.0 * (((r[m_b] - g[m_b]) / delta[m_b]) + 4.0)
+                mask = (a > 0) & (hue >= 195.0) & (hue <= 250.0) & (sat > 0.25)
+                if np.any(mask):
+                    v = cmax[mask]
+                    s_val = np.clip(sat[mask] * 1.04, 0.0, 1.0)
+                    c_val = v * s_val
+                    x_val = c_val * (1.0 - abs(((2.0 / 60.0) % 2.0) - 1.0))
+                    m_val = v - c_val
+                    arr[mask, 0] = np.clip((c_val + m_val) * 255.0, 0, 255)
+                    arr[mask, 1] = np.clip((x_val + m_val) * 255.0, 0, 255)
+                    arr[mask, 2] = np.clip(m_val * 255.0, 0, 255)
+                canvas = Image.fromarray(arr.astype(np.uint8), mode="RGBA").transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+
+            surf = pygame.image.fromstring(canvas.tobytes(), canvas.size, "RGBA")
+            return surf.convert_alpha() if has_display else surf
+        except Exception:
+            return None
+
     def _load_village_sprites(self) -> None:
         sprites_dir = Path(__file__).resolve().parents[2] / "assets" / "sprites"
         if not sprites_dir.is_dir():
@@ -310,6 +410,65 @@ class ClickerUI:
                 self._sprite_cache[stem] = surf
             except (pygame.error, OSError):
                 continue
+
+        vader_head = sprites_dir.parent / "vader_rig" / "head.png"
+        if vader_head.is_file():
+            try:
+                v_surf = pygame.image.load(str(vader_head))
+                if has_display:
+                    v_surf = v_surf.convert_alpha()
+                self._sprite_cache["unit_dark_vador_p1"] = v_surf
+                self._sprite_cache["unit_dark_vador_p2"] = v_surf
+            except (pygame.error, OSError):
+                pass
+
+        rig_portrait_dirs = {
+            "velociraptor": "raptor_rig",
+            "dilophosaure": "dilophosaurus_rig",
+            "trex": "trex_rig",
+            "asterix": "asterix_rig",
+            "panoramix": "panoramix_rig",
+            "obelix": "obelix_rig",
+            "aragorn": "aragorn_rig",
+            "legolas": "legolas_rig",
+            "troll": "dwarf_rig",
+        }
+        for unit_id, folder_name in rig_portrait_dirs.items():
+            rig_dir = sprites_dir.parent / folder_name
+            if (rig_dir / "rig.json").is_file():
+                p_surf = self._render_rig_portrait_surface(rig_dir, pid, has_display)
+                if p_surf is not None:
+                    self._sprite_cache[f"unit_{unit_id}{suffix}"] = p_surf
+
+        vader_head = sprites_dir.parent / "vader_rig" / "head.png"
+        if vader_head.is_file():
+            try:
+                v_surf = pygame.image.load(str(vader_head))
+                if has_display:
+                    v_surf = v_surf.convert_alpha()
+                self._sprite_cache["unit_dark_vador_p1"] = v_surf
+                self._sprite_cache["unit_dark_vador_p2"] = v_surf
+            except (pygame.error, OSError):
+                pass
+
+        rig_portrait_dirs = {
+            "velociraptor": "raptor_rig",
+            "dilophosaure": "dilophosaurus_rig",
+            "trex": "trex_rig",
+            "asterix": "asterix_rig",
+            "panoramix": "panoramix_rig",
+            "obelix": "obelix_rig",
+            "aragorn": "aragorn_rig",
+            "legolas": "legolas_rig",
+            "troll": "dwarf_rig",
+            "dark_vador": "vader_rig",
+        }
+        for unit_id, folder_name in rig_portrait_dirs.items():
+            rig_dir = sprites_dir.parent / folder_name
+            if (rig_dir / "rig.json").is_file():
+                p_surf = self._render_rig_portrait_surface(rig_dir, pid, has_display)
+                if p_surf is not None:
+                    self._sprite_cache[f"unit_{unit_id}{suffix}"] = p_surf
 
         ui_dir = sprites_dir / "ui"
         if ui_dir.is_dir():
@@ -537,10 +696,14 @@ class ClickerUI:
     def _rebuild_troop_buttons(self, age_level: int) -> None:
         self.troop_buttons.clear()
         troop_y_start = 502
-        troop_h = 64
-        troop_gap = 8
         units = self._agent.get_units_for_age(age_level)
-        for idx, cfg in enumerate(units[:3]):
+        if len(units) >= 4:
+            troop_h = 48
+            troop_gap = 5
+        else:
+            troop_h = 64
+            troop_gap = 8
+        for idx, cfg in enumerate(units[:4]):
             rect = pygame.Rect(
                 30,
                 troop_y_start + idx * (troop_h + troop_gap),
@@ -824,7 +987,7 @@ class ClickerUI:
         return None
 
     def process_events(self) -> None:
-        troop_hotkeys = (pygame.K_1, pygame.K_2, pygame.K_3)
+        troop_hotkeys = (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
@@ -1465,12 +1628,16 @@ class ClickerUI:
             pygame.draw.circle(self.screen, fill_col, (ux, uy), 5)
             pygame.draw.circle(self.screen, outline_col, (ux, uy), 5, width=2)
 
-    def _draw_unit_badge_icon(self, cx: int, cy: int, unit_id: str, swatch: tuple[int, int, int], cfg: dict[str, Any]) -> None:
+    def _draw_unit_badge_icon(
+        self, cx: int, cy: int, unit_id: str, swatch: tuple[int, int, int], cfg: dict[str, Any], box_size: int = 42
+    ) -> None:
         """Portrait encadré or avec sprite HD réel de l'unité (repli géométrique si absent)."""
-        frame = pygame.Rect(cx - 21, cy - 21, 42, 42)
+        half = box_size // 2
+        frame = pygame.Rect(cx - half, cy - half, box_size, box_size)
         self._draw_ornate_panel(self.screen, frame, (34, 46, 64), (20, 28, 40), BORDER_BRIGHT, radius=7)
         pid = self._agent.player_id
-        spr = self._get_scaled_sprite(f"unit_{unit_id}_p{pid}", 38, max_w=38)
+        spr_lim = max(24, box_size - 4)
+        spr = self._get_scaled_sprite(f"unit_{unit_id}_p{pid}", spr_lim, max_w=spr_lim)
         if spr is not None:
             self.screen.blit(spr, spr.get_rect(center=(cx, cy)))
             return
@@ -1702,7 +1869,9 @@ class ClickerUI:
             )
 
             swatch = _hex_to_rgb(str(cfg.get("shape_color", "#FFB300")), GOLD)
-            self._draw_unit_badge_icon(rect.x + 30, rect.centery, unit_id, swatch, cfg)
+            compact_card = rect.height <= 52
+            badge_sz = 36 if compact_card else 42
+            self._draw_unit_badge_icon(rect.x + 28, rect.centery, unit_id, swatch, cfg, box_size=badge_sz)
 
             tags: list[str] = []
             if cfg.get("is_air"):
@@ -1738,9 +1907,13 @@ class ClickerUI:
                 cost_s = self._font_body_bold.render(
                     f"{_fmt_number(cost)} Or", True, GOLD if affordable else RED_ERR
                 )
-            self.screen.blit(name_s, (rect.x + 60, rect.y + 10))
-            self.screen.blit(stats_s, (rect.x + 60, rect.y + 35))
-            self.screen.blit(cost_s, (rect.right - cost_s.get_width() - 12, rect.y + 22))
+            tx_off = rect.x + (54 if compact_card else 60)
+            name_y = rect.y + (6 if compact_card else 10)
+            stats_y = rect.y + (26 if compact_card else 35)
+            cost_y = rect.y + (15 if compact_card else 22)
+            self.screen.blit(name_s, (tx_off, name_y))
+            self.screen.blit(stats_s, (tx_off, stats_y))
+            self.screen.blit(cost_s, (rect.right - cost_s.get_width() - 12, cost_y))
 
         # Encart Chat Arène (bulles parchemin sur le Whiteboard)
         chat_rect = pygame.Rect(30, 718, 382, 100)

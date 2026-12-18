@@ -98,6 +98,7 @@ UNIT_GAIT_SPECS: dict[str, tuple[float, float]] = {
     "jedi": (0.50, 4.5),
     "mandalorien": (0.38, 5.5),
     "at_st": (0.24, 2.5),
+    "dark_vador": (0.28, 3.0),
 }
 
 # (shape_type, width, height, stroke_width, air_offset)
@@ -117,6 +118,7 @@ UNIT_VISUAL_SPECS: dict[str, tuple[str, float, float, float, float]] = {
     "jedi": ("rectangle", 38.0, 48.0, 3.5, 0.0),
     "mandalorien": ("ellipse", 40.0, 48.0, 4.0, 108.0),
     "at_st": ("rectangle", 58.0, 78.0, 4.5, 0.0),
+    "dark_vador": ("rectangle", 58.0, 74.0, 4.5, 0.0),
 }
 
 UNIT_SPRITE_HEIGHTS: dict[str, float] = {
@@ -135,6 +137,7 @@ UNIT_SPRITE_HEIGHTS: dict[str, float] = {
     "jedi": 76.0,
     "mandalorien": 82.0,
     "at_st": 118.0,
+    "dark_vador": 110.0,
 }
 
 FARM_FALLBACK_COLORS: dict[str, str] = {
