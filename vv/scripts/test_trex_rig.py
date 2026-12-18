@@ -521,5 +521,129 @@ class TestAge2GaulishSkeletalRigs(unittest.TestCase):
             self.assertLess(target.hp, hp_init, f"{unit_id} did not hit at impact_frame={exp_impact}")
 
 
+class TestAnimatedBasesRigs(unittest.TestCase):
+    BASE_SPECS = (
+        (1, "jurassic_base_rig"),
+        (2, "gaul_base_rig"),
+    )
+
+    def test_load_both_hd_bases_4_anims_ground_offset_and_recolor_s025(self) -> None:
+        renderer = BattlefieldRenderer(SPRITES_DIR)
+        for age_lvl, folder in self.BASE_SPECS:
+            rig_dir = ROOT_DIR / "assets" / folder
+            self.assertTrue((rig_dir / "rig.json").is_file(), folder)
+            rig = TRexSkeletalRig(rig_dir)
+            self.assertEqual(len(rig.bones), 11, folder)
+            self.assertEqual(len(rig.sprites_j1), 11, folder)
+            self.assertEqual(len(rig.sprites_j2), 11, folder)
+            self.assertEqual(rig.fps, 15, folder)
+            self.assertAlmostEqual(rig.ground_offset_px, 10.0, places=3, msg=folder)
+            self.assertAlmostEqual(rig.sat_threshold, 0.25, places=3, msg=folder)
+            for anim in ("idle", "attacking", "damaged", "spawning"):
+                self.assertIn(anim, rig.animations, f"{folder}:{anim}")
+
+            seen: set[str] = set()
+            for name in rig.topo_order:
+                parent = rig.bones[name]["parent"]
+                if parent is not None:
+                    self.assertIn(parent, seen)
+                seen.add(name)
+            self.assertEqual(
+                [int(rig.bones[n]["z_index"]) for n in rig.draw_order],
+                list(range(1, 12)),
+            )
+
+            img_j1, lrx1, lgy1, _ = rig.render_sprite("spawning", 8.0, scale=0.44, owner=1)
+            img_j2, lrx2, lgy2, _ = rig.render_sprite("spawning", 8.0, scale=0.44, owner=2)
+            self.assertEqual(img_j1.size, img_j2.size)
+            self.assertIsNotNone(img_j1.getbbox())
+            self.assertAlmostEqual(lrx1, lrx2, places=3)
+            self.assertAlmostEqual(lgy1, lgy2, places=3)
+            a1 = img_j1.getchannel("A").tobytes()
+            a2 = img_j2.transpose(Image.Transpose.FLIP_LEFT_RIGHT).getchannel("A").tobytes()
+            self.assertEqual(sum(abs(x - y) for x, y in zip(a1, a2)), 0)
+            self.assertIn(age_lvl, renderer._base_rigs)
+
+        # Vérification seuil S > 0.25 (un bleu ombré S ≈ 0.28 est bien recoloré en rouge)
+        muted_blue = Image.new("RGBA", (4, 4), (105, 118, 146, 255))
+        recolored = recolor_j1_blue_to_j2_red(muted_blue, sat_threshold=0.25)
+        rr, _rg, rb, ra = recolored.getpixel((0, 0))
+        self.assertEqual(ra, 255)
+        self.assertGreater(rr, rb + 20)
+
+
+class TestAge3LotrSkeletalRigs(unittest.TestCase):
+    LOTR_SPECS = (
+        ("aragorn", "aragorn_rig", 12, 267.0, 7, 0.25),
+        ("legolas", "legolas_rig", 12, 248.0, 7, 0.25),
+        ("troll", "dwarf_rig", 11, 94.0, 8, 0.30),
+    )
+
+    def test_load_all_3_age3_rigs_topology_z_index_and_offsets(self) -> None:
+        renderer = BattlefieldRenderer(SPRITES_DIR)
+        for unit_id, folder, exp_bones, exp_offset, exp_impact, exp_sat in self.LOTR_SPECS:
+            rig_dir = ROOT_DIR / "assets" / folder
+            self.assertTrue((rig_dir / "rig.json").is_file(), folder)
+            rig = TRexSkeletalRig(rig_dir)
+            self.assertEqual(len(rig.bones), exp_bones, unit_id)
+            self.assertEqual(len(rig.sprites_j1), exp_bones, unit_id)
+            self.assertEqual(len(rig.sprites_j2), exp_bones, unit_id)
+            self.assertEqual(rig.fps, 15, unit_id)
+            self.assertEqual(rig.impact_frame, exp_impact, unit_id)
+            self.assertAlmostEqual(rig.ground_offset_px, exp_offset, places=3, msg=unit_id)
+            self.assertAlmostEqual(rig.sat_threshold, exp_sat, places=3, msg=unit_id)
+
+            seen: set[str] = set()
+            for name in rig.topo_order:
+                parent = rig.bones[name]["parent"]
+                if parent is not None:
+                    self.assertIn(parent, seen)
+                seen.add(name)
+            self.assertEqual(
+                [int(rig.bones[n]["z_index"]) for n in rig.draw_order],
+                list(range(1, exp_bones + 1)),
+            )
+
+            img_j1, lrx1, lgy1, _ = rig.render_sprite("attacking", float(exp_impact), scale=0.20, owner=1)
+            img_j2, lrx2, lgy2, _ = rig.render_sprite("attacking", float(exp_impact), scale=0.20, owner=2)
+            self.assertEqual(img_j1.size, img_j2.size)
+            self.assertIsNotNone(img_j1.getbbox())
+            self.assertAlmostEqual(lrx1, lrx2, places=3)
+            self.assertAlmostEqual(lgy1, lgy2, places=3)
+            a1 = img_j1.getchannel("A").tobytes()
+            a2 = img_j2.transpose(Image.Transpose.FLIP_LEFT_RIGHT).getchannel("A").tobytes()
+            self.assertEqual(sum(abs(x - y) for x, y in zip(a1, a2)), 0)
+            self.assertIn(unit_id, renderer._skeletal_rigs)
+
+    def test_game_engine_age3_impact_frames(self) -> None:
+        _ensure_stub_ingescape()
+        if str(GAME_ENGINE_DIR) not in sys.path:
+            sys.path.insert(0, str(GAME_ENGINE_DIR))
+        from GameEngine import GameEngine  # noqa: E402
+
+        engine = GameEngine(ROOT_DIR / "config" / "config.json")
+        dt = 1.0 / 60.0
+        for unit_id, _folder, _bones, _offset, exp_impact, _sat in self.LOTR_SPECS:
+            engine.on_reset_game()
+            engine._match_status = "running"
+            engine.on_validated_action(1, json.dumps({"player_id": 1, "category": "troop", "item_id": unit_id}))
+            engine.on_validated_action(2, json.dumps({"player_id": 2, "category": "troop", "item_id": "troll"}))
+            attacker = engine._units[0]
+            target = engine._units[1]
+            attacker.x = 400.0
+            target.x = 420.0
+            hp_init = target.hp
+
+            steps_before = exp_impact * 4 - 1
+            for _ in range(steps_before):
+                engine.step(dt)
+                self.assertLess(attacker.anim_frame, float(exp_impact))
+                self.assertEqual(target.hp, hp_init, f"{unit_id} hit too early")
+
+            engine.step(dt)
+            self.assertGreaterEqual(attacker.anim_frame, float(exp_impact))
+            self.assertLess(target.hp, hp_init, f"{unit_id} did not hit at impact_frame={exp_impact}")
+
+
 if __name__ == "__main__":
     unittest.main()

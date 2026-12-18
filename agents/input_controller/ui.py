@@ -349,11 +349,13 @@ class ClickerUI:
         self._bg_crop_cache[ck] = out
         return out
 
-    def _get_scaled_sprite(self, key: str, target_h: int) -> pygame.Surface | None:
+    def _get_scaled_sprite(
+        self, key: str, target_h: int, max_w: int | None = None
+    ) -> pygame.Surface | None:
         base_surf = self._sprite_cache.get(key)
         if base_surf is None or target_h <= 0:
             return None
-        cache_key = (key, target_h)
+        cache_key = (key, target_h, max_w)
         cached = self._scaled_sprite_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -361,10 +363,15 @@ class ClickerUI:
         if bw <= 0 or bh <= 0:
             return None
         target_w = max(1, int(round(target_h * (bw / float(bh)))))
+        final_h = target_h
+        if max_w is not None and target_w > max_w:
+            scale_f = max_w / float(target_w)
+            target_w = max_w
+            final_h = max(8, int(round(target_h * scale_f)))
         try:
-            scaled = pygame.transform.smoothscale(base_surf, (target_w, target_h))
+            scaled = pygame.transform.smoothscale(base_surf, (target_w, final_h))
         except pygame.error:
-            scaled = pygame.transform.scale(base_surf, (target_w, target_h))
+            scaled = pygame.transform.scale(base_surf, (target_w, final_h))
         self._scaled_sprite_cache[cache_key] = scaled
         return scaled
 
@@ -1426,11 +1433,8 @@ class ClickerUI:
         frame = pygame.Rect(cx - 21, cy - 21, 42, 42)
         self._draw_ornate_panel(self.screen, frame, (34, 46, 64), (20, 28, 40), BORDER_BRIGHT, radius=7)
         pid = self._agent.player_id
-        spr = self._get_scaled_sprite(f"unit_{unit_id}_p{pid}", 38)
+        spr = self._get_scaled_sprite(f"unit_{unit_id}_p{pid}", 38, max_w=38)
         if spr is not None:
-            if spr.get_width() > 38:
-                scale_f = 38.0 / float(spr.get_width())
-                spr = pygame.transform.smoothscale(spr, (38, max(8, int(round(spr.get_height() * scale_f)))))
             self.screen.blit(spr, spr.get_rect(center=(cx, cy)))
             return
         if unit_id in ("trex", "obelix", "troll", "hulk", "at_st", "velociraptor", "asterix", "aragorn", "captain_america", "jedi"):
@@ -1583,13 +1587,8 @@ class ClickerUI:
             "etoile_mort": "fx_inferno_beam",
         }.get(sp_id)
         if sp_fx_key:
-            fx_spr = self._get_scaled_sprite(sp_fx_key, 20)
+            fx_spr = self._get_scaled_sprite(sp_fx_key, 20, max_w=36)
             if fx_spr is not None:
-                if fx_spr.get_width() > 36:
-                    scale_f = 36.0 / float(fx_spr.get_width())
-                    fx_spr = pygame.transform.smoothscale(
-                        fx_spr, (36, max(8, int(round(fx_spr.get_height() * scale_f))))
-                    )
                 self.screen.blit(fx_spr, fx_spr.get_rect(center=(self.spell_rect.right - 22, self.spell_rect.y + 18)))
 
         sp_name = str(spell_cfg["name"]) if spell_cfg else "Sort"

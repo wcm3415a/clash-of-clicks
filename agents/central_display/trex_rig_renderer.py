@@ -15,9 +15,12 @@ except ImportError:  # pragma: no cover
     np = None  # type: ignore[assignment]
 
 
-def recolor_j1_blue_to_j2_red(img_rgba: Image.Image) -> Image.Image:
-    """Recolore la bande bleue J1 (H in [195, 250], S > 0.30) vers le rouge J2 (H ~ 2 deg)."""
+def recolor_j1_blue_to_j2_red(
+    img_rgba: Image.Image, sat_threshold: float = 0.30
+) -> Image.Image:
+    """Recolore la bande bleue J1 (H in [195, 250], S > sat_threshold) vers le rouge J2 (H ~ 2 deg)."""
     rgba = img_rgba.convert("RGBA")
+    s_thr = float(sat_threshold)
     if np is not None:
         arr = np.array(rgba, dtype=np.float32)
         r, g, b, a = (
@@ -39,7 +42,7 @@ def recolor_j1_blue_to_j2_red(img_rgba: Image.Image) -> Image.Image:
         hue[m_g] = 60.0 * (((b[m_g] - r[m_g]) / delta[m_g]) + 2.0)
         hue[m_b] = 60.0 * (((r[m_b] - g[m_b]) / delta[m_b]) + 4.0)
 
-        mask = (a > 0) & (hue >= 195.0) & (hue <= 250.0) & (sat > 0.30)
+        mask = (a > 0) & (hue >= 195.0) & (hue <= 250.0) & (sat > s_thr)
         if np.any(mask):
             new_h = 2.0 / 60.0
             v = cmax[mask]
@@ -63,16 +66,21 @@ def recolor_j1_blue_to_j2_red(img_rgba: Image.Image) -> Image.Image:
                 continue
             h, s, v = colorsys.rgb_to_hsv(ri / 255.0, gi / 255.0, bi / 255.0)
             h_deg = h * 360.0
-            if 195.0 <= h_deg <= 250.0 and s > 0.30:
+            if 195.0 <= h_deg <= 250.0 and s > s_thr:
                 nr, ng, nb = colorsys.hsv_to_rgb(2.0 / 360.0, min(1.0, s * 1.04), v)
                 px[x_pos, y] = (int(round(nr * 255.0)), int(round(ng * 255.0)), int(round(nb * 255.0)), ai)
     return out
 
 
 class TRexSkeletalRig:
-    """Moteur de rendu squelettique 2D cut-out pour le T-Rex (11 os + rig.json)."""
+    """Moteur de rendu squelettique 2D cut-out (unités & bases HD CGI, 11 os + rig.json)."""
 
-    def __init__(self, rig_dir: Path | str, cache_max_size: int = 512) -> None:
+    def __init__(
+        self,
+        rig_dir: Path | str,
+        cache_max_size: int = 512,
+        sat_threshold: float | None = None,
+    ) -> None:
         self.rig_dir = Path(rig_dir)
         rig_path = self.rig_dir / "rig.json"
         with rig_path.open("r", encoding="utf-8") as fp:
@@ -82,10 +90,19 @@ class TRexSkeletalRig:
         self.bones: dict[str, dict[str, Any]] = self.data["bones"]
         self.animations: dict[str, dict[str, Any]] = self.data["animations"]
 
+        if sat_threshold is not None:
+            self.sat_threshold: float = float(sat_threshold)
+        else:
+            hint = str(self.meta.get("faction_j2_recolor_hint", ""))
+            self.sat_threshold = 0.25 if "0.25" in hint else 0.30
+
         canvas_ref = self.meta.get("canvas_reference", {})
         self.ref_width: float = float(canvas_ref.get("width", 390.0))
         self.ref_height: float = float(canvas_ref.get("height", 275.0))
-        self.ground_offset_px: float = float(canvas_ref.get("ground_y", 240.0)) - float(
+        self.ref_ground_y: float = float(
+            canvas_ref.get("ground_y", self.ref_height - 12.0)
+        )
+        self.ground_offset_px: float = self.ref_ground_y - float(
             canvas_ref.get("root_y", 134.0)
         )
         self.fps: int = int(self.meta.get("fps", 15))
@@ -103,7 +120,8 @@ class TRexSkeletalRig:
             for name, bone in self.bones.items()
         }
         self.sprites_j2: dict[str, Image.Image] = {
-            name: recolor_j1_blue_to_j2_red(im) for name, im in self.sprites_j1.items()
+            name: recolor_j1_blue_to_j2_red(im, sat_threshold=self.sat_threshold)
+            for name, im in self.sprites_j1.items()
         }
 
         self._cache_max_size = max(16, int(cache_max_size))
@@ -234,10 +252,10 @@ class TRexSkeletalRig:
         cw = max(32, (int(math.ceil(self.ref_width * sc)) // 2) * 2)
         ch = max(32, int(math.ceil(self.ref_height * sc)))
         local_root_x = cw / 2.0
-        local_ground_y = ch - max(6.0, 12.0 * sc)
+        local_ground_y = self.ref_ground_y * sc
         local_root_y = local_ground_y - self.ground_offset_px * sc
 
-        ss = 2 if sc < 0.65 else 1
+        ss = 2 if (sc < 0.65 and cw < 150) else 1
         work_w = cw * ss
         work_h = ch * ss
         work_sc = sc * ss
@@ -248,30 +266,69 @@ class TRexSkeletalRig:
         scaled_bones = self._get_scaled_bones(owner_key, work_sc)
         canvas = Image.new("RGBA", (work_w, work_h), (0, 0, 0, 0))
         inv_s = 1.0 if work_sc < 0.98 else (1.0 / work_sc)
+        fwd_s = 1.0 if work_sc < 0.98 else work_sc
 
         for name in self.draw_order:
             wx, wy, wang = world[name]
             im, px, py = scaled_bones[name]
+            rad_fwd = math.radians(wang)
+            cf, sf = math.cos(rad_fwd) * fwd_s, math.sin(rad_fwd) * fwd_s
+            iw, ih = float(im.width), float(im.height)
+            c_xs = (
+                wx + (-px) * cf - (-py) * sf,
+                wx + (iw - px) * cf - (-py) * sf,
+                wx + (iw - px) * cf - (ih - py) * sf,
+                wx + (-px) * cf - (ih - py) * sf,
+            )
+            c_ys = (
+                wy + (-px) * sf + (-py) * cf,
+                wy + (iw - px) * sf + (-py) * cf,
+                wy + (iw - px) * sf + (ih - py) * cf,
+                wy + (-px) * sf + (ih - py) * cf,
+            )
+            x0 = max(0, int(math.floor(min(c_xs))) - 2)
+            y0 = max(0, int(math.floor(min(c_ys))) - 2)
+            x1 = min(work_w, int(math.ceil(max(c_xs))) + 2)
+            y1 = min(work_h, int(math.ceil(max(c_ys))) + 2)
+            bw, bh = x1 - x0, y1 - y0
+            if bw <= 0 or bh <= 0:
+                continue
+
             rad = math.radians(-wang)
             c = math.cos(rad) * inv_s
             s = math.sin(rad) * inv_s
-            affine = (c, -s, px - c * wx + s * wy, s, c, py - s * wx - c * wy)
+            rel_wx = wx - x0
+            rel_wy = wy - y0
+            affine = (c, -s, px - c * rel_wx + s * rel_wy, s, c, py - s * rel_wx - c * rel_wy)
             warped = im.transform(
-                (work_w, work_h),
+                (bw, bh),
                 Image.Transform.AFFINE,
                 affine,
                 resample=Image.Resampling.BILINEAR,
             )
-            canvas = Image.alpha_composite(canvas, warped)
+            canvas.alpha_composite(warped, dest=(x0, y0))
 
         if ss > 1:
             canvas = canvas.resize((cw, ch), Image.Resampling.LANCZOS)
 
+        bbox = canvas.getbbox()
+        if bbox is not None:
+            half_w = int(math.ceil(max(local_root_x - bbox[0], bbox[2] - local_root_x))) + 1
+            cx0 = max(0, int(round(local_root_x)) - half_w)
+            cx1 = min(cw, int(round(local_root_x)) + half_w)
+            cy0 = max(0, bbox[1])
+            cy1 = min(ch, bbox[3])
+            if cx1 > cx0 and cy1 > cy0:
+                canvas = canvas.crop((cx0, cy0, cx1, cy1))
+                local_root_x -= cx0
+                local_ground_y -= cy0
+            top_y_in_local = 0.0
+        else:
+            top_y_in_local = 0.0
+
         if owner_key == 2:
             canvas = canvas.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
-        bbox = canvas.getbbox()
-        top_y_in_local = float(bbox[1]) if bbox else 0.0
         result = (canvas, local_root_x, local_ground_y, top_y_in_local)
         self._frame_cache[key] = result
         if len(self._frame_cache) > self._cache_max_size:

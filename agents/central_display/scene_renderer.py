@@ -38,6 +38,9 @@ SKELETAL_RIG_DIRS: dict[str, str] = {
     "asterix": "asterix_rig",
     "panoramix": "panoramix_rig",
     "obelix": "obelix_rig",
+    "aragorn": "aragorn_rig",
+    "legolas": "legolas_rig",
+    "troll": "dwarf_rig",
 }
 SKELETAL_RIG_REF_HEIGHTS: dict[str, float] = {
     "trex": 195.0,
@@ -46,7 +49,15 @@ SKELETAL_RIG_REF_HEIGHTS: dict[str, float] = {
     "asterix": 200.0,
     "panoramix": 250.0,
     "obelix": 260.0,
+    "aragorn": 430.0,
+    "legolas": 420.0,
+    "troll": 230.0,
 }
+BASE_RIG_DIRS: dict[int, str] = {
+    1: "jurassic_base_rig",
+    2: "gaul_base_rig",
+}
+BASE_RIG_SCALE: float = 0.44
 
 RIG_PARTS = ("torso", "arm_front", "arm_back", "leg_front", "leg_back")
 
@@ -61,9 +72,9 @@ UNIT_SPRITE_HEIGHTS: dict[str, float] = {
     "asterix": 44.0,
     "panoramix": 50.0,
     "obelix": 60.0,
-    "aragorn": 46.0,
-    "legolas": 44.0,
-    "troll": 68.0,
+    "aragorn": 50.0,
+    "legolas": 48.0,
+    "troll": 52.0,
     "captain_america": 46.0,
     "iron_man": 50.0,
     "hulk": 70.0,
@@ -151,6 +162,12 @@ class BattlefieldRenderer:
         self._sprites: dict[str, Any] = {}
         self._rigs: dict[str, dict[str, Any]] = {}
         self._skeletal_rigs: dict[str, Any] = {}
+        self._base_rigs: dict[int, Any] = {}
+        self._base_anim_state: dict[int, dict[str, Any]] = {
+            1: {"anim": "idle", "frame": 0.0, "last_hp": None, "last_uids": set()},
+            2: {"anim": "idle", "frame": 0.0, "last_hp": None, "last_uids": set()},
+        }
+        self._base_last_seq: int = -1
         self._trex_rig: Any = None
         self._raptor_rig: Any = None
         self._dilophosaure_rig: Any = None
@@ -271,12 +288,22 @@ class BattlefieldRenderer:
                     self._rigs[unit_dir.name] = parts
 
         self._skeletal_rigs.clear()
+        self._base_rigs.clear()
         if SkeletalCutoutRig is not None:
             for unit_id, folder_name in SKELETAL_RIG_DIRS.items():
                 rig_dir = self._sprites_dir.parent / folder_name
                 if (rig_dir / "rig.json").is_file():
                     try:
                         self._skeletal_rigs[unit_id] = SkeletalCutoutRig(rig_dir)
+                    except Exception:
+                        continue
+            for age_lvl, folder_name in BASE_RIG_DIRS.items():
+                rig_dir = self._sprites_dir.parent / folder_name
+                if (rig_dir / "rig.json").is_file():
+                    try:
+                        self._base_rigs[age_lvl] = SkeletalCutoutRig(
+                            rig_dir, sat_threshold=0.25
+                        )
                     except Exception:
                         continue
         self._trex_rig = self._skeletal_rigs.get("trex")
@@ -880,9 +907,12 @@ class BattlefieldRenderer:
             t_draw = ImageDraw.Draw(terrain, "RGBA")
             need_fg = False
             for t_key, (pid, s_idx, t_id) in missing_turrets:
+                age_lvl = p1_age if pid == 1 else p2_age
+                if age_lvl in self._base_rigs:
+                    self._drawn_turrets[t_key] = t_id
+                    continue
                 hx, hy, h_w_i, h_h_i = self._cached_hdv_boxes.get(pid, (7.0, lane_y - 110.0, 108, 126))
                 pkey = f"p{pid}"
-                age_lvl = p1_age if pid == 1 else p2_age
                 hdv_img = self._cached_hdv_imgs.get(pid)
                 res = self._bake_turret_onto_terrain(
                     terrain, t_draw, pid, pkey, age_lvl, hdv_img, s_idx, t_id, hx, hy, float(h_w_i), float(h_h_i), lane_y
@@ -904,6 +934,20 @@ class BattlefieldRenderer:
         self._static_turret_boxes = {}
 
         for pid, pkey, age_lvl in ((1, "p1", p1_age), (2, "p2", p2_age)):
+            if age_lvl in self._base_rigs:
+                b_w = int(round(self._base_rigs[age_lvl].ref_width * BASE_RIG_SCALE))
+                b_h = int(round(self._base_rigs[age_lvl].ref_height * BASE_RIG_SCALE))
+                base_line_y = lane_y + 14.0
+                root_x = 96.0 if pid == 1 else (CANVAS_W - 96.0)
+                hx = root_x - b_w * 0.5
+                hy = base_line_y - self._base_rigs[age_lvl].ref_ground_y * BASE_RIG_SCALE
+                self._cached_hdv_boxes[pid] = (hx, hy, b_w, b_h)
+                self._cached_hdv_imgs[pid] = None
+                for t_key, (t_pid, _s_idx, t_id) in desired_turrets.items():
+                    if t_pid == pid:
+                        self._drawn_turrets[t_key] = t_id
+                continue
+
             hdv_img = self._get_scaled(f"hdv_age_{age_lvl}_p{pid}", 206.0, max_w=186.0)
             if hdv_img is not None:
                 hdv_img = self._harmonize_team(hdv_img, is_p2=False)
@@ -975,8 +1019,106 @@ class BattlefieldRenderer:
             if hp_val / float(max_hp) < 0.5 and pid in self._cached_hdv_boxes:
                 hdv_smoke.append(self._cached_hdv_boxes[pid])
 
-        self._static_back_rgba = back
+        self._static_back_rgba = back.convert("RGB")
         self._static_hdv_smoke = hdv_smoke
+
+    def _draw_animated_bases(
+        self,
+        canvas: Any,
+        dyn_draw: Any,
+        p1: dict[str, Any],
+        p2: dict[str, Any],
+        units: list[dict[str, Any]],
+        firing_turrets: set[str],
+        status: str,
+        paused: bool,
+        world_seq: int,
+        lane_y: float,
+    ) -> None:
+        """Rend les bases squelettiques HD CGI (Âge 1 Jurassic & Âge 2 Gaulois) et leurs tourelles."""
+        if not self._base_rigs:
+            return
+        advance = (world_seq != self._base_last_seq) and (not paused)
+        self._base_last_seq = world_seq
+        base_line_y = lane_y + 14.0
+
+        for pid, pkey, bdata in ((1, "p1", p1), (2, "p2", p2)):
+            age_lvl = max(1, min(5, int(bdata.get("age", 1))))
+            base_rig = self._base_rigs.get(age_lvl)
+            if base_rig is None:
+                continue
+
+            st = self._base_anim_state[pid]
+            cur_hp = int(bdata.get("hp", 1000))
+            cur_uids = {str(u["id"]) for u in units if int(u.get("owner", 0)) == pid}
+            prev_hp = st["last_hp"]
+            prev_uids: set[str] = st["last_uids"]
+            hp_dropped = (prev_hp is not None) and (cur_hp < prev_hp)
+            unit_spawned = bool(prev_uids) and bool(cur_uids - prev_uids)
+            if (not prev_uids) and bool(cur_uids) and status == "running":
+                unit_spawned = True
+            turret_fired = any(tk.startswith(f"{pkey}:") for tk in firing_turrets)
+
+            st["last_hp"] = cur_hp
+            st["last_uids"] = cur_uids
+
+            override_anim = bdata.get("anim_state")
+            if isinstance(override_anim, str) and override_anim in base_rig.animations:
+                anim_name = override_anim
+                frame_val = float(bdata.get("anim_frame", 0.0))
+            else:
+                if hp_dropped:
+                    st["anim"] = "damaged"
+                    st["frame"] = 0.0
+                elif unit_spawned and st["anim"] != "damaged":
+                    st["anim"] = "spawning"
+                    st["frame"] = 0.0
+                elif turret_fired and st["anim"] == "idle":
+                    st["anim"] = "attacking"
+                    st["frame"] = 0.0
+                elif advance:
+                    st["frame"] += 1.0
+                    cur_anim = str(st["anim"])
+                    f_cnt = len(base_rig.animations.get(cur_anim, base_rig.animations["idle"])["keyframes"])
+                    if cur_anim == "idle":
+                        st["frame"] = st["frame"] % f_cnt
+                    elif st["frame"] >= f_cnt:
+                        st["anim"] = "idle"
+                        st["frame"] = 0.0
+                anim_name = str(st["anim"])
+                frame_val = float(st["frame"])
+
+            b_img, lrx, lgy, _ = base_rig.render_sprite(
+                anim_name, frame_val, scale=BASE_RIG_SCALE, owner=pid
+            )
+            root_x = 96.0 if pid == 1 else (CANVAS_W - 96.0)
+            ix = root_x - lrx
+            iy = base_line_y - lgy
+            self._paste_rgba(canvas, b_img, ix, iy)
+
+            # Tourelles achetées par le joueur superposées proprement sur la base animée
+            raw_slots = bdata.get("turret_slots")
+            slot_list = list(raw_slots) if isinstance(raw_slots, list) else list(bdata.get("turrets", []))
+            hx, hy, h_w, h_h = ix, iy, float(b_img.width), float(b_img.height)
+            age_sockets = HDV_TURRET_SOCKETS.get(age_lvl, HDV_TURRET_SOCKETS[2])
+            for s_idx, t_id in enumerate(slot_list):
+                if not t_id:
+                    continue
+                t_key = f"{pkey}:{s_idx}"
+                spec = age_sockets[s_idx] if s_idx < len(age_sockets) else {"is_high": True, "rx": 0.5, "ry": 0.45, "target_h": 38.0}
+                target_h = float(spec.get("target_h", 38.0))
+                t_img = self._get_scaled(f"turret_{t_id}_p{pid}", target_h)
+                if t_img is None:
+                    continue
+                rx = float(spec.get("rx", 0.5))
+                ry = float(spec.get("ry", 0.5))
+                cx_t = hx + ((1.0 - rx) if pid == 2 else rx) * h_w
+                base_y_t = hy + ry * h_h
+                tx = max(2.0, min(CANVAS_W - t_img.width - 2.0, cx_t - t_img.width * 0.5))
+                ty = max(4.0, min(self._canvas_h - t_img.height - 2.0, base_y_t - t_img.height))
+                self._paste_rgba(canvas, t_img, tx, ty)
+                self._static_turret_centers[t_key] = (str(t_id), tx + t_img.width * 0.5, ty + t_img.height * 0.48)
+                self._static_turret_boxes[t_key] = (tx, ty, t_img.width, t_img.height)
 
     def _rebuild_hud_strip(
         self,
@@ -1054,8 +1196,13 @@ class BattlefieldRenderer:
                     slot = int(raw_slot if raw_slot is not None else atk.get("slot", 0))
                     firing_turrets.add(f"p{int(atk.get('owner', 1))}:{slot}")
 
-        # Couche 4 : Unités triées par profondeur Y + ombres de contact + poussière (direct sur canvas)
+        # Couche 3b : Bases animées HD CGI (Âge 1 Jurassic Park & Âge 2 Village Gaulois)
         units = [u for u in world_state.get("units", []) if isinstance(u, dict) and "id" in u]
+        self._draw_animated_bases(
+            canvas, dyn_draw, p1, p2, units, firing_turrets, status, paused, world_seq, lane_y
+        )
+
+        # Couche 4 : Unités triées par profondeur Y + ombres de contact + poussière (direct sur canvas)
         unit_render_list: list[tuple[float, dict[str, Any], float, float, float, float, float, float]] = []
         for u in units:
             uid = str(u["id"])
@@ -1231,7 +1378,7 @@ class BattlefieldRenderer:
         canvas.paste(self._static_hud_strip, (0, 0), self._static_hud_strip)
 
         buf = io.BytesIO()
-        canvas.save(buf, format="WEBP", quality=60, method=0)
+        canvas.save(buf, format="WEBP", quality=50, method=0)
         return base64.b64encode(buf.getvalue())
 
     def _draw_ground_anchors(

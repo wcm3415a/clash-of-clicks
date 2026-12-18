@@ -39,6 +39,9 @@ SKELETAL_UNIT_ANIM_SPECS: dict[str, tuple[float, float, float, float]] = {
     "asterix": (15.0, 10.0, 12.0, 6.0),
     "panoramix": (15.0, 14.0, 14.0, 7.0),
     "obelix": (15.0, 14.0, 15.0, 8.0),
+    "aragorn": (15.0, 12.0, 14.0, 7.0),
+    "legolas": (15.0, 12.0, 14.0, 7.0),
+    "troll": (15.0, 14.0, 15.0, 8.0),
 }
 
 

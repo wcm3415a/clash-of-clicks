@@ -720,7 +720,17 @@ class TestPhase3ProgressionVV(unittest.TestCase):
             steps = (
                 12
                 if u_cfg["id"]
-                in ("trex", "velociraptor", "dilophosaure", "asterix", "panoramix", "obelix")
+                in (
+                    "trex",
+                    "velociraptor",
+                    "dilophosaure",
+                    "asterix",
+                    "panoramix",
+                    "obelix",
+                    "aragorn",
+                    "legolas",
+                    "troll",
+                )
                 else 1
             )
             for _ in range(steps):
