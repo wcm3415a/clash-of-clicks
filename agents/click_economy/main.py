@@ -12,6 +12,7 @@ from __future__ import annotations
 import getopt
 import json
 import signal
+import socket
 import sys
 import time
 import traceback
@@ -26,12 +27,14 @@ port = 5670
 player_id = 1
 agent_name: str | None = None
 device: str | None = None
+broker: str | None = None
 verbose = False
 auto_map = False
+test_mode = False
 config_path: str | None = None
 is_interrupted = False
 
-short_flag = "hvip:d:n:"
+short_flag = "hvip:d:n:b:"
 long_flag = [
     "help",
     "verbose",
@@ -39,9 +42,11 @@ long_flag = [
     "port=",
     "device=",
     "name=",
+    "broker=",
     "player=",
     "config=",
     "auto-map",
+    "test-mode",
 ]
 
 ingescape_path = Path("~/Documents/Ingescape").expanduser()
@@ -57,8 +62,47 @@ def print_usage() -> None:
     print("--name agent_name : published name for this agent (default: ", default_name, ")")
     print("--player 1|2 : player identifier (default: 1)")
     print("--config path : path to config.json (default: config/config.json)")
+    print("--broker ip[:port] : connect via Ingescape TCP broker instead of UDP device")
     print("--auto-map : automatically map inputs from InputControllerAgent_P<player>")
     print("--interactive_loop : enables interactive loop to pass commands in CLI (default: false)")
+
+
+def _parse_broker_endpoint(raw_broker: str, default_port: int) -> tuple[str, int, str]:
+    cleaned = raw_broker.strip()
+    if cleaned.startswith("tcp://"):
+        cleaned = cleaned[6:]
+    if ":" in cleaned:
+        host_part, port_part = cleaned.rsplit(":", 1)
+        b_port = int(port_part)
+    else:
+        host_part = cleaned
+        b_port = int(default_port)
+    b_host = host_part.strip() or "127.0.0.1"
+    return b_host, b_port, f"tcp://{b_host}:{b_port}"
+
+
+def _detect_outbound_ip(target_host: str, target_port: int) -> str:
+    if target_host in ("127.0.0.1", "localhost"):
+        return "127.0.0.1"
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((target_host, target_port))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("0."):
+                return ip
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
+def _pick_free_tcp_port(avoid: int = 0) -> int:
+    for _ in range(16):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("", 0))
+            cand = int(sock.getsockname()[1])
+            if cand > 0 and cand != avoid:
+                return cand
+    raise RuntimeError("Impossible de trouver un port TCP libre.")
 
 
 def print_usage_help() -> None:
@@ -120,9 +164,12 @@ def on_agent_event_callback(
     try:
         agent_object = my_data
         assert isinstance(agent_object, ClickEconomy)
-        if event == igs.AGENT_KNOWS_US:
-            igs.info(f"Agent connected ({name}): publishing resources_state")
+        if event in (igs.AGENT_KNOWS_US, igs.AGENT_UPDATED_MAPPING):
+            igs.info(f"Agent connected/mapped ({name}): publishing resources_state")
             agent_object.publish_resources_state()
+            agent_object.schedule_resync()
+        elif event == igs.AGENT_EXITED:
+            igs.info(f"Agent disconnected ({name}): economy continues cleanly")
     except Exception:
         print(traceback.format_exc())
 
@@ -176,6 +223,30 @@ def reset_game_input_callback(
         print(traceback.format_exc())
 
 
+def game_paused_input_callback(
+    io_type: int, name: str, value_type: int, value: Any, my_data: Any
+) -> None:
+    del io_type, name, value_type
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, ClickEconomy)
+        agent_object.on_game_paused(value)
+    except Exception:
+        print(traceback.format_exc())
+
+
+def world_state_input_callback(
+    io_type: int, name: str, value_type: int, value: Any, my_data: Any
+) -> None:
+    del io_type, name, value_type
+    try:
+        agent_object = my_data
+        assert isinstance(agent_object, ClickEconomy)
+        agent_object.on_world_state(value)
+    except Exception:
+        print(traceback.format_exc())
+
+
 def timer_timeout(timer_id: int, my_data: Any) -> None:
     del timer_id
     try:
@@ -211,6 +282,8 @@ if __name__ == "__main__":
             device = a
         elif o in ("-n", "--name"):
             agent_name = a
+        elif o in ("-b", "--broker"):
+            broker = a
         elif o == "--player":
             player_id = int(a)
             player_explicit = True
@@ -218,6 +291,8 @@ if __name__ == "__main__":
             config_path = a
         elif o == "--auto-map":
             auto_map = True
+        elif o == "--test-mode":
+            test_mode = True
         else:
             assert False, "unhandled option"
 
@@ -239,7 +314,7 @@ if __name__ == "__main__":
 
     igs.debug(f"Ingescape version: {igs.version()} (protocol v{igs.protocol()})")
 
-    if device is None:
+    if broker is None and device is None:
         list_devices = igs.net_devices_list()
         list_addresses = igs.net_addresses_list()
         if len(list_devices) == 1:
@@ -272,7 +347,7 @@ if __name__ == "__main__":
                 print_usage()
             sys.exit(1)
 
-    agent = ClickEconomy(player_id=player_id, config_path=config_path)
+    agent = ClickEconomy(player_id=player_id, config_path=config_path, test_mode=test_mode)
 
     igs.observe_agent_events(on_agent_event_callback, agent)
 
@@ -284,17 +359,34 @@ if __name__ == "__main__":
     igs.observe_input("kill_reward", kill_reward_input_callback, agent)
     igs.input_create("reset_game", igs.IMPULSION_T, None)
     igs.observe_input("reset_game", reset_game_input_callback, agent)
+    igs.input_create("game_paused", igs.BOOL_T, False)
+    igs.observe_input("game_paused", game_paused_input_callback, agent)
+    igs.input_create("world_state", igs.STRING_T, None)
+    igs.observe_input("world_state", world_state_input_callback, agent)
 
     igs.output_create("resources_state", igs.STRING_T, None)
     igs.output_create("validated_action", igs.STRING_T, None)
 
     if auto_map:
         source_agent = f"InputControllerAgent_P{player_id}"
+        other_input = f"InputControllerAgent_P{2 if player_id == 1 else 1}"
         igs.mapping_add("click_farm", source_agent, "click_farm")
         igs.mapping_add("action_request", source_agent, "action_request")
         igs.mapping_add("reset_game", source_agent, "reset_game")
+        igs.mapping_add("reset_game", other_input, "reset_game")
+        igs.mapping_add("game_paused", source_agent, "game_paused")
+        igs.mapping_add("game_paused", other_input, "game_paused")
+        igs.mapping_add("kill_reward", "GameEngineAgent", f"kill_reward_p{player_id}")
+        igs.mapping_add("world_state", "GameEngineAgent", "world_state")
 
-    igs.start_with_device(device, port)
+    if broker is not None:
+        b_host, b_port, b_endpoint = _parse_broker_endpoint(broker, port)
+        igs.broker_add(b_endpoint)
+        local_ip = _detect_outbound_ip(b_host, b_port)
+        agent_port = _pick_free_tcp_port()
+        igs.start_with_brokers(f"tcp://{local_ip}:{agent_port}")
+    else:
+        igs.start_with_device(device, port)
     signal.signal(signal.SIGINT, signal_handler)
 
     agent.publish_resources_state()

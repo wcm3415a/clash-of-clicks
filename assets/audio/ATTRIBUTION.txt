@@ -1,0 +1,20 @@
+Clash of Clicks — Audio Attribution & Assets MP3
+================================================
+
+1. Piste musicale principale ("Age of War") :
+   - Fichier intégré : `assets/audio/age_of_war/01. Age of War - Theme Song.mp3`
+   - Titre original : "Glorious Morning"
+   - Compositeur : Waterflame (Christian Wastesson)
+   - Licence : Creative Commons Attribution-NonCommercial-ShareAlike (CC BY-NC-SA 3.0)
+   - Source officielle : https://www.newgrounds.com/audio/listen/91476
+
+2. Effets sonores MP3 intégrés (`assets/audio/age_of_war/`) :
+   - Chargés directement par `agents/input_controller/audio.py` via `pygame.mixer` :
+     - Clics, achats & passages d'âge (`07. 269.mp3`, `12. 342.mp3`, `15. 470.mp3`, `25. 745.mp3`)
+     - Combats mêlée, arcs, magie, canons, mortiers, dragons & tour de l'enfer
+       (`08. Sword Slice 1.mp3`, `09. Knife SLash 1.mp3`, `14. 382.mp3`, `20. 680.mp3`,
+       `23. cannon.mp3`, `13. A large shot by a cannon..mp3`, `18. 316.mp3`, `24. 733.mp3`)
+     - Sorts, dégâts, morts d'unités/cavalerie & fin de partie
+       (`02. 234.mp3`, `03. 235.mp3`, `04. 240.mp3`, `05. 239.mp3`, `06. 243.mp3`,
+       `10. 242.mp3`, `11. 241.mp3`, `16. 451 (Horse Crying).mp3`, `22. 591.mp3`)
+   - Aucune musique ou bruitage synthétisé procéduralement n'est utilisé.

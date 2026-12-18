@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 *.log
 .venv/
+Whiteboard-win64/
+UPSSITECH_RSI_2026.igslicense
+ClockWhiteboard-exemple/
